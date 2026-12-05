@@ -1,0 +1,19 @@
+[package]
+name = "quantic-wallet"
+description = "Cartera: semilla de 24 palabras, derivación KMAC256 endurecida, direcciones qtc1, firma híbrida, política de confirmaciones"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-script.workspace = true
+bip39.workspace = true
+bech32.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "quantic-mempool"
+description = "Mempool: política de retransmisión, orden por propina, selección para plantillas de bloque"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-script.workspace = true
+quantic-consensus.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

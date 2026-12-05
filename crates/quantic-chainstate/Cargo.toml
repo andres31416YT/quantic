@@ -1,0 +1,18 @@
+[package]
+name = "quantic-chainstate"
+description = "Conjunto UTXO, índice de bloques, aplicar/deshacer bloques, poda"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-consensus.workspace = true
+quantic-storage.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+
+[lints]
+workspace = true
