@@ -1,0 +1,5 @@
+# Umbrales para el nodo: funciones de consenso cortas y legibles.
+too-many-arguments-threshold = 6
+cognitive-complexity-threshold = 25
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
