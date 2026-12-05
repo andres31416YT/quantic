@@ -1,0 +1,48 @@
+[package]
+name = "quantic-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+quantic-primitives = { path = "../crates/quantic-primitives" }
+quantic-p2p = { path = "../crates/quantic-p2p" }
+quantic-script = { path = "../crates/quantic-script" }
+quantic-consensus = { path = "../crates/quantic-consensus" }
+ruint = "1"
+
+[[bin]]
+name = "decode_tx"
+path = "fuzz_targets/decode_tx.rs"
+test = false
+doc = false
+
+[workspace]
+
+[[bin]]
+name = "decode_block"
+path = "fuzz_targets/decode_block.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decode_message"
+path = "fuzz_targets/decode_message.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "verify_input"
+path = "fuzz_targets/verify_input.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "auxpow"
+path = "fuzz_targets/auxpow.rs"
+test = false
+doc = false

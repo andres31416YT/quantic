@@ -1,0 +1,5 @@
+# Consenso y criptografía: dos revisores obligatorios (SUPUESTO: reemplazar por los usuarios reales)
+/crates/quantic-consensus/  @quantic/consensus
+/crates/quantic-crypto/     @quantic/crypto
+/crates/quantic-script/     @quantic/consensus
+/spec/                      @quantic/consensus

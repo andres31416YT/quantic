@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule: { interval: weekly }
+    ignore:
+      # Criptografía fijada: se actualiza a mano con revisión de seguridad.
+      - dependency-name: "ml-dsa"
+      - dependency-name: "slh-dsa"
+      - dependency-name: "ml-kem"
+      - dependency-name: "k256"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly }
