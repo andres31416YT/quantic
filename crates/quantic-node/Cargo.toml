@@ -1,0 +1,39 @@
+[package]
+name = "quantic-node"
+description = "quanticd: nodo completo de Quantic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "quanticd"
+path = "src/main.rs"
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-consensus.workspace = true
+quantic-chainstate.workspace = true
+quantic-storage.workspace = true
+quantic-mempool.workspace = true
+quantic-p2p.workspace = true
+quantic-rpc.workspace = true
+tokio.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+parking_lot.workspace = true
+anyhow.workspace = true
+hex.workspace = true
+
+[features]
+default = []
+# Producción: compilar con --features production
+production = ["quantic-storage/rocksdb", "quantic-crypto/dual-verify"]
+
+[lints]
+workspace = true

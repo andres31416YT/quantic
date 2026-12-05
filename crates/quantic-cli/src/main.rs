@@ -1,0 +1,69 @@
+//! quantic-cli — llama al RPC de quanticd y opera la cartera local.
+use clap::{Parser, Subcommand};
+use quantic_crypto::slhdsa;
+use quantic_wallet::{Wallet, address, builder::commitment};
+use serde_json::{Value, json};
+
+#[derive(Parser)]
+#[command(name = "quantic-cli", version, about = "Cliente de Quantic")]
+struct Cli {
+    /// URL del RPC.
+    #[arg(long, default_value = "http://127.0.0.1:9734")]
+    rpc: String,
+    /// Token (contenido de <datadir>/.cookie).
+    #[arg(long, env = "QUANTIC_RPC_TOKEN", default_value = "")]
+    token: String,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Llama un método RPC con parámetros JSON.
+    Rpc { method: String, params: Vec<String> },
+    /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
+    NewWallet,
+    /// Muestra la dirección `index` de una frase (lee la frase de QUANTIC_MNEMONIC).
+    Address {
+        #[arg(long, default_value_t = 0)]
+        index: u32,
+        #[arg(long, default_value = "qtc")]
+        hrp: String,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Rpc { method, params } => {
+            let params: Vec<Value> = params
+                .iter()
+                .map(|p| serde_json::from_str(p).unwrap_or(json!(p)))
+                .collect();
+            let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            let resp: Value = reqwest::Client::new()
+                .post(&cli.rpc)
+                .bearer_auth(&cli.token)
+                .json(&body)
+                .send()
+                .await?
+                .json()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+        }
+        Cmd::NewWallet => {
+            let (_, phrase) = Wallet::generate()?;
+            println!("{phrase}");
+        }
+        Cmd::Address { index, hrp } => {
+            let phrase = std::env::var("QUANTIC_MNEMONIC")?;
+            let w = Wallet::from_mnemonic(&phrase, "")?;
+            let k = w.keys(0, index, slhdsa::Params::Sha2_192s)?;
+            let a = address::encode(&hrp, &commitment(&k))
+                .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
+            println!("{a}");
+        }
+    }
+    Ok(())
+}
