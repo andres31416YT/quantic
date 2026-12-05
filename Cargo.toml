@@ -5,6 +5,12 @@ members = [
     "crates/quantic-crypto",
     "crates/quantic-script",
     "crates/quantic-consensus",
+    "crates/quantic-chainstate",
+    "crates/quantic-storage",
+    "crates/quantic-mempool",
+    "crates/quantic-p2p",
+    "crates/quantic-rpc",
+    "crates/quantic-wallet",
 ]
 
 [workspace.package]

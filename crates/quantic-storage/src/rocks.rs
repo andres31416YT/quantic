@@ -1,0 +1,70 @@
+//! Backend RocksDB: una familia de columnas por [`Column`], compresión zstd en bloques,
+//! LZ4 en UTXO (lecturas calientes), WAL sincronizado al confirmar cada bloque.
+use std::path::Path;
+
+use rocksdb::{ColumnFamilyDescriptor, DB, DBCompressionType, Options, WriteBatch, WriteOptions};
+
+use crate::{Column, KvStore, Op, StorageError};
+
+/// Almacén RocksDB.
+pub struct RocksStore {
+    db: DB,
+}
+
+fn err(e: rocksdb::Error) -> StorageError {
+    StorageError::Backend(e.to_string())
+}
+
+impl RocksStore {
+    /// Abre o crea la base en `path`.
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        let mut opts = Options::default();
+        opts.create_if_missing(true);
+        opts.create_missing_column_families(true);
+        opts.set_max_open_files(1024);
+        let cfs = Column::ALL.iter().map(|c| {
+            let mut o = Options::default();
+            o.set_compression_type(match c {
+                Column::Blocks | Column::Undo => DBCompressionType::Zstd,
+                _ => DBCompressionType::Lz4,
+            });
+            ColumnFamilyDescriptor::new(c.name(), o)
+        });
+        let db = DB::open_cf_descriptors(&opts, path, cfs).map_err(err)?;
+        Ok(Self { db })
+    }
+}
+
+impl KvStore for RocksStore {
+    fn get(&self, col: Column, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
+        let cf = self
+            .db
+            .cf_handle(col.name())
+            .ok_or_else(|| StorageError::Backend("cf".into()))?;
+        self.db.get_cf(&cf, key).map_err(err)
+    }
+    fn write(&self, batch: Vec<Op>) -> Result<(), StorageError> {
+        let mut wb = WriteBatch::default();
+        for op in batch {
+            match op {
+                Op::Put(c, k, v) => {
+                    let cf = self
+                        .db
+                        .cf_handle(c.name())
+                        .ok_or_else(|| StorageError::Backend("cf".into()))?;
+                    wb.put_cf(&cf, k, v);
+                }
+                Op::Delete(c, k) => {
+                    let cf = self
+                        .db
+                        .cf_handle(c.name())
+                        .ok_or_else(|| StorageError::Backend("cf".into()))?;
+                    wb.delete_cf(&cf, k);
+                }
+            }
+        }
+        let mut wo = WriteOptions::default();
+        wo.set_sync(true);
+        self.db.write_opt(wb, &wo).map_err(err)
+    }
+}

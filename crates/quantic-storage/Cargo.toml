@@ -1,0 +1,20 @@
+[package]
+name = "quantic-storage"
+description = "Almacenamiento clave-valor: RocksDB en producción, memoria en pruebas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+parking_lot.workspace = true
+rocksdb = { workspace = true, optional = true }
+
+[features]
+default = []
+# Activado por quanticd. Requiere clang (bindgen) y compila RocksDB en C++ (~5 min la primera vez).
+rocksdb = ["dep:rocksdb"]
+
+[lints]
+workspace = true
