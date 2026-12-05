@@ -20,6 +20,6 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C14 | Versiones de hoja desconocidas: válidas en consenso, no estándar en política | `verify.rs` |
 | C15 | Checkpoint 5 de 7 (ML-DSA-87 y SLH-DSA-256s) vigente por 262 800 bloques | `checkpoint.rs` |
 | C16 | Reorg máx. 20; rama oculta necesita 2× trabajo; si no, modo seguro. Se aplica en cada cambio de rama de `activate_best_chain` | `reorg.rs`, `quantic-chainstate/src/chain.rs` |
+| C17 | Subsidio: reducción cada 1 051 200 bloques, cola permanente | `emission.rs` |
 | C18 | Génesis: solo regtest está definido; mainnet y testnet se fijan en la ceremonia (SUPUESTO S4). Su coinbase no entra al UTXO | `genesis.rs` |
 | C19 | Un bloque inválido y todos sus descendientes quedan inválidos para siempre (salvo cuerpo que no coincide con la raíz Merkle, que solo se descarta) | `quantic-chainstate/src/chain.rs` |
-| C17 | Subsidio: reducción cada 1 051 200 bloques, cola permanente | `emission.rs` |

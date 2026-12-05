@@ -10,11 +10,11 @@ use quantic_consensus::ChainParams;
 use quantic_p2p::{
     banman::BanMan,
     connman::{ConnMan, ConnManConfig},
-    peer::{LocalNonces, PeerContext, PeerEvent, Timeouts, unix_now},
+    peer::{LocalNonces, PeerContext, Timeouts, unix_now},
 };
 use quantic_storage::{KvStore, MemoryStore};
 use tokio::{net::TcpListener, sync::mpsc};
-use tracing::{debug, error, info};
+use tracing::{error, info};
 
 mod config;
 mod node;
@@ -205,13 +205,14 @@ async fn main() -> anyhow::Result<()> {
         },
         ..ConnManConfig::default()
     };
-    let (tx, mut rx) = mpsc::channel(1024);
+    let (tx, rx) = mpsc::channel(1024);
     let connman = ConnMan::start(ctx, cm_cfg, tx);
     connman.listen(TcpListener::bind(cfg.listen).await?);
 
+    let chain = Arc::new(parking_lot::Mutex::new(chain));
     let node = node::Node::new(
         params.clone(),
-        chain,
+        chain.clone(),
         cfg.mempool_mb * 1024 * 1024,
         connman.clone(),
     );
@@ -228,25 +229,16 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // Bucle principal: aquí se enrutan bloques y transacciones a validación.
-    let stop = shutdown_signal();
-    tokio::pin!(stop);
-    loop {
-        tokio::select! {
-            ev = rx.recv() => match ev {
-                None => break,
-                Some(PeerEvent::Ready { addr, info, .. }) => {
-                    debug!(%addr, version = info.version, height = info.start_height, "par listo");
-                }
-                Some(PeerEvent::Disconnected(addr, why)) => debug!(%addr, %why, "par desconectado"),
-                Some(PeerEvent::Message(addr, m)) => debug!(%addr, ?m, "mensaje"),
-            },
-            () = &mut stop => {
-                info!("apagando: se guardan peers.dat y anchors.dat");
-                break;
-            }
-        }
-    }
+    // Sincronización por encabezados y descarga de bloques (M0-2).
+    let sync = tokio::spawn(quantic_node::sync::run(
+        chain.clone(),
+        connman.clone(),
+        rx,
+        quantic_node::sync::SyncConfig::default(),
+    ));
+    shutdown_signal().await;
+    info!("apagando: se guardan peers.dat y anchors.dat");
+    sync.abort();
     connman.shutdown();
     Ok(())
 }

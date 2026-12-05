@@ -30,6 +30,7 @@ authors = ["Quantic developers"]
 quantic-primitives = { path = "crates/quantic-primitives", version = "0.1.0" }
 quantic-crypto     = { path = "crates/quantic-crypto", version = "0.1.0" }
 quantic-script     = { path = "crates/quantic-script", version = "0.1.0" }
+quantic-node       = { path = "crates/quantic-node", version = "0.1.0" }
 quantic-consensus  = { path = "crates/quantic-consensus", version = "0.1.0" }
 quantic-chainstate = { path = "crates/quantic-chainstate", version = "0.1.0" }
 quantic-storage    = { path = "crates/quantic-storage", version = "0.1.0" }

@@ -1,0 +1,156 @@
+//! Sincronización entre nodos reales (transporte híbrido, gestor de conexiones, cadena):
+//! 2.500 bloques, difusión de un bloque nuevo, reorganización y presincronización.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, atomic::AtomicU64},
+    time::{Duration, Instant},
+};
+
+use parking_lot::Mutex;
+use quantic_chainstate::Chain;
+use quantic_consensus::ChainParams;
+use quantic_node::sync::{self, SyncConfig};
+use quantic_p2p::{
+    banman::BanMan,
+    connman::{ConnMan, ConnManConfig},
+    peer::{LocalNonces, PeerContext, Timeouts, unix_now},
+};
+use quantic_primitives::Hash48;
+use quantic_storage::MemoryStore;
+use ruint::aliases::U256;
+use tokio::{net::TcpListener, sync::mpsc};
+
+struct Node {
+    chain: Arc<Mutex<Chain>>,
+    _cm: Arc<ConnMan>,
+    addr: SocketAddr,
+}
+
+async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
+    let chain = Arc::new(Mutex::new(
+        Chain::open(Arc::new(MemoryStore::default()), params.clone()).unwrap(),
+    ));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let ctx = PeerContext {
+        params,
+        height: Arc::new(AtomicU64::new(0)),
+        addr_from: addr,
+        relay: true,
+        nonces: Arc::new(LocalNonces::default()),
+        banman: Arc::new(BanMan::in_memory()),
+        timeouts: Timeouts::default(),
+    };
+    let (tx, rx) = mpsc::channel(4096);
+    let cm = ConnMan::start(
+        ctx,
+        ConnManConfig {
+            connect,
+            advertise: Some(addr),
+            ..ConnManConfig::default()
+        },
+        tx,
+    );
+    cm.listen(l);
+    tokio::spawn(sync::run(
+        chain.clone(),
+        cm.clone(),
+        rx,
+        SyncConfig::default(),
+    ));
+    Node {
+        chain,
+        _cm: cm,
+        addr,
+    }
+}
+
+/// Mina `n` bloques sobre la punta, con horas que terminan en "ahora" (así no queda en IBD).
+fn mine(c: &Arc<Mutex<Chain>>, n: u64, pay: u8) {
+    let now = unix_now();
+    let mut c = c.lock();
+    for i in 0..n {
+        let t = now - (n - i);
+        let b = c.mine_regtest_block(Hash48([pay; 48]), t).unwrap();
+        c.process_block(&b, now).unwrap();
+    }
+}
+
+fn tip(c: &Arc<Mutex<Chain>>) -> (u64, Hash48) {
+    let c = c.lock();
+    let t = c.tip().unwrap();
+    (t.height, t.id)
+}
+
+async fn wait_for(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if f() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sincroniza_2500_bloques_y_recibe_el_siguiente() {
+    let a = node(ChainParams::regtest(), vec![]).await;
+    mine(&a.chain, 2_500, 1);
+    let target = tip(&a.chain);
+    let b = node(ChainParams::regtest(), vec![a.addr]).await;
+    let ok = wait_for(Duration::from_secs(90), || tip(&b.chain) == target).await;
+    assert!(ok, "B quedó en {:?}, A en {:?}", tip(&b.chain), target);
+    assert_eq!(b.chain.lock().index().len(), 2_501);
+
+    // Un bloque nuevo en A llega a B por anuncio (headers), sin pedirlo B.
+    mine(&a.chain, 1, 1);
+    let next = tip(&a.chain);
+    let ok = wait_for(Duration::from_secs(20), || tip(&b.chain) == next).await;
+    assert!(ok, "B no recibió el bloque nuevo");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reorganiza_hacia_la_rama_con_mas_trabajo() {
+    let a = node(ChainParams::regtest(), vec![]).await;
+    mine(&a.chain, 12, 1);
+    let a_tip = tip(&a.chain);
+    // B tiene su propia rama de 5 y después conoce a A (rama de 12; 5 ≤ 20, vista a tiempo).
+    let b = node(ChainParams::regtest(), vec![]).await;
+    mine(&b.chain, 5, 2);
+    let b_old = tip(&b.chain);
+    b._cm.add_node(a.addr, "add").unwrap();
+    let ok = wait_for(Duration::from_secs(30), || tip(&b.chain) == a_tip).await;
+    assert!(ok, "B quedó en {:?}", tip(&b.chain));
+    let c = b.chain.lock();
+    assert!(!c.index().is_active(&b_old.1), "la rama vieja quedó fuera");
+    assert!(c.safe_mode().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn presincroniza_antes_de_guardar() {
+    let a = node(ChainParams::regtest(), vec![]).await;
+    mine(&a.chain, 2_100, 1);
+    let target = tip(&a.chain);
+    let work = a.chain.lock().tip().unwrap().chainwork;
+
+    // Exige más trabajo del que tiene A: B no guarda ni un encabezado.
+    let mut hard = ChainParams::regtest();
+    hard.min_chainwork = work + U256::from(1_000u32);
+    let b = node(hard, vec![a.addr]).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        b.chain.lock().index().len(),
+        1,
+        "guardó encabezados de poco trabajo"
+    );
+
+    // Exige casi todo el trabajo de A: presincroniza, redescarga y sincroniza.
+    let mut ok_params = ChainParams::regtest();
+    ok_params.min_chainwork = work - U256::from(100u32);
+    let c = node(ok_params, vec![a.addr]).await;
+    let ok = wait_for(Duration::from_secs(90), || tip(&c.chain) == target).await;
+    assert!(ok, "C quedó en {:?}", tip(&c.chain));
+}

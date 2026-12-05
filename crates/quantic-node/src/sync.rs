@@ -1,0 +1,1025 @@
+//! Sincronización por encabezados y descarga paralela de bloques (M0-2).
+//!
+//! * **Encabezados primero.** Durante la descarga inicial (IBD) se sincronizan encabezados con un
+//!   solo par a la vez; fuera de ella, con todos. Con poco trabajo acumulado pasan por la
+//!   [presincronización](crate::presync).
+//! * **Bloques en paralelo.** Solo dentro de una ventana de 1.024 bloques sobre la punta, hasta
+//!   16 en vuelo por par y no más de 256 MB estimados en vuelo en total (cada bloque cuenta
+//!   como el límite de tamaño vigente, el peor caso).
+//! * **Plazos adaptativos.** Un bloque pedido vence a `intervalo · (1 + 0,5 · pares que
+//!   descargan)`. Si la ventana está trabada por un par lento, se le corta a los 2 s; el plazo
+//!   se duplica en cada corte (hasta 64 s) y baja de a poco cuando la punta avanza.
+//! * **Difusión.** Con una punta nueva y fuera de IBD se anuncia con `headers` (a quien pidió
+//!   `sendheaders`) o con `inv`.
+//! * **Datos hostiles.** Encabezados o bloques inválidos castigan al par. Un bloque que no se
+//!   pidió solo se acepta si trae más trabajo que la punta.
+//!
+//! El estado es puro (sin E/S). [`run`] lo conecta con el gestor de conexiones.
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use parking_lot::Mutex;
+use quantic_chainstate::{Chain, ChainError, chain::header_work, index::status};
+use quantic_consensus::BlockError;
+use quantic_crypto::ids;
+use quantic_p2p::{
+    MAX_HEADERS, MAX_LOCATOR, MAX_MESSAGE_BYTES,
+    connman::ConnMan,
+    message::{HeaderEntry, InvKind, Message},
+    peer::{PeerEvent, PeerInfo, unix_now},
+};
+use quantic_primitives::{Block, Hash48};
+use tokio::sync::mpsc;
+use tracing::{debug, info, warn};
+
+use crate::presync::{Presync, Step};
+
+/// Configuración.
+#[derive(Clone, Copy, Debug)]
+pub struct SyncConfig {
+    /// Bloques por encima de la punta que se pueden pedir.
+    pub window: u64,
+    /// Bloques en vuelo por par.
+    pub per_peer: usize,
+    /// Bytes estimados en vuelo en total.
+    pub max_inflight_bytes: u64,
+    /// Plazo inicial de atasco de la ventana.
+    pub stall_min: Duration,
+    /// Plazo máximo de atasco.
+    pub stall_max: Duration,
+    /// Plazo de respuesta a `getheaders`.
+    pub headers_timeout: Duration,
+    /// Cada cuánto corre `tick`.
+    pub tick: Duration,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            window: 1_024,
+            per_peer: 16,
+            max_inflight_bytes: 256 * 1024 * 1024,
+            stall_min: Duration::from_secs(2),
+            stall_max: Duration::from_secs(64),
+            headers_timeout: Duration::from_secs(120),
+            tick: Duration::from_millis(250),
+        }
+    }
+}
+
+/// Lo que hay que hacer afuera.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Enviar un mensaje.
+    Send(SocketAddr, Message),
+    /// Cortar la conexión (lento, atascado, sin respuesta).
+    Disconnect(SocketAddr, String),
+    /// Castigar: mandó datos de consenso inválidos.
+    Punish(SocketAddr, String),
+}
+
+/// Bloques que se sirven por `getdata` (el resto va en `notfound`).
+const MAX_BLOCKS_PER_GETDATA: usize = 16;
+/// Encabezados que no encadenan antes de cortar al par.
+const MAX_UNCONNECTING: u32 = 10;
+/// Encabezados por anuncio; con más se anuncia por `inv`.
+const MAX_ANNOUNCE_HEADERS: usize = 8;
+
+#[derive(Debug, Default)]
+struct Peer {
+    send_headers: bool,
+    best_known: Option<Hash48>,
+    in_flight: usize,
+    unconnecting: u32,
+    presync: Option<Presync>,
+    headers_asked: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Flight {
+    peer: SocketAddr,
+    since: Instant,
+}
+
+/// Estado de la sincronización.
+#[derive(Debug)]
+pub struct Sync {
+    cfg: SyncConfig,
+    peers: HashMap<SocketAddr, Peer>,
+    flights: HashMap<Hash48, Flight>,
+    headers_peer: Option<SocketAddr>,
+    stall: Duration,
+    announced: Option<Hash48>,
+}
+
+fn entry(
+    h: &quantic_primitives::BlockHeader,
+    aux: Option<quantic_primitives::AuxPow>,
+) -> HeaderEntry {
+    HeaderEntry {
+        header: h.clone(),
+        aux_pow: aux,
+    }
+}
+
+impl Sync {
+    /// Nuevo.
+    pub fn new(cfg: SyncConfig) -> Self {
+        Self {
+            stall: cfg.stall_min,
+            cfg,
+            peers: HashMap::new(),
+            flights: HashMap::new(),
+            headers_peer: None,
+            announced: None,
+        }
+    }
+
+    /// Bloques en vuelo.
+    pub fn in_flight(&self) -> usize {
+        self.flights.len()
+    }
+
+    /// Plazo de atasco vigente.
+    pub fn stall_timeout(&self) -> Duration {
+        self.stall
+    }
+
+    fn locator_from_best(chain: &Chain) -> Vec<Hash48> {
+        chain
+            .best_header()
+            .map(|b| chain.index().locator(&b.id, MAX_LOCATOR))
+            .unwrap_or_default()
+    }
+
+    fn ask_headers(&mut self, chain: &Chain, addr: SocketAddr, now: Instant) -> Vec<Action> {
+        if chain.tip().is_none() {
+            return Vec::new();
+        }
+        if let Some(p) = self.peers.get_mut(&addr) {
+            p.headers_asked = Some(now);
+        }
+        vec![Action::Send(
+            addr,
+            Message::GetHeaders(Self::locator_from_best(chain)),
+        )]
+    }
+
+    /// Par listo.
+    pub fn on_ready(
+        &mut self,
+        chain: &Chain,
+        addr: SocketAddr,
+        _info: &PeerInfo,
+        now_unix: u64,
+        now: Instant,
+    ) -> Vec<Action> {
+        self.peers.insert(addr, Peer::default());
+        let mut out = vec![Action::Send(addr, Message::SendHeaders)];
+        let ibd = chain.is_ibd(now_unix);
+        if !ibd || self.headers_peer.is_none() {
+            if ibd {
+                self.headers_peer = Some(addr);
+            }
+            out.extend(self.ask_headers(chain, addr, now));
+        }
+        out
+    }
+
+    /// Par desconectado: sus bloques en vuelo vuelven a la cola.
+    pub fn on_disconnect(&mut self, addr: SocketAddr) {
+        self.peers.remove(&addr);
+        self.flights.retain(|_, f| f.peer != addr);
+        if self.headers_peer == Some(addr) {
+            self.headers_peer = None;
+        }
+    }
+
+    /// Mensaje de un par listo.
+    pub fn on_message(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        msg: Message,
+        now_unix: u64,
+        now: Instant,
+    ) -> Vec<Action> {
+        if !self.peers.contains_key(&addr) {
+            return Vec::new();
+        }
+        let mut out = match msg {
+            Message::SendHeaders => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.send_headers = true;
+                }
+                Vec::new()
+            }
+            Message::GetHeaders(loc) => self.serve_headers(chain, addr, &loc),
+            Message::GetData(items) => self.serve_blocks(chain, addr, &items),
+            Message::Headers(v) => self.on_headers(chain, addr, v, now_unix, now),
+            Message::Block(b) => self.on_block(chain, addr, &b, now_unix),
+            Message::Inv(items) => {
+                let unknown = items
+                    .iter()
+                    .any(|(k, id)| *k == InvKind::Block && chain.entry(id).is_none());
+                if unknown {
+                    self.ask_headers(chain, addr, now)
+                } else {
+                    Vec::new()
+                }
+            }
+            Message::NotFound(items) => {
+                for (k, id) in items {
+                    if k == InvKind::Block && self.flights.get(&id).is_some_and(|f| f.peer == addr)
+                    {
+                        self.flights.remove(&id);
+                        if let Some(p) = self.peers.get_mut(&addr) {
+                            p.in_flight = p.in_flight.saturating_sub(1);
+                        }
+                    }
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        out.extend(self.request_blocks(chain, now));
+        out
+    }
+
+    fn serve_headers(&self, chain: &Chain, addr: SocketAddr, loc: &[Hash48]) -> Vec<Action> {
+        // Un margen bajo el tope de trama para el encabezado del mensaje.
+        let max_bytes = MAX_MESSAGE_BYTES - 64 * 1024;
+        match chain.headers_after(loc, MAX_HEADERS, max_bytes) {
+            Ok(v) => vec![Action::Send(
+                addr,
+                Message::Headers(v.into_iter().map(|(h, a)| entry(&h, a)).collect()),
+            )],
+            Err(e) => {
+                warn!("no se pudieron leer encabezados: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    fn serve_blocks(
+        &self,
+        chain: &Chain,
+        addr: SocketAddr,
+        items: &[(InvKind, Hash48)],
+    ) -> Vec<Action> {
+        let mut out = Vec::new();
+        let mut missing = Vec::new();
+        let mut served = 0;
+        for (k, id) in items {
+            if *k != InvKind::Block || served >= MAX_BLOCKS_PER_GETDATA {
+                missing.push((*k, *id));
+                continue;
+            }
+            match chain.block(id) {
+                Ok(Some(b)) => {
+                    served += 1;
+                    out.push(Action::Send(addr, Message::Block(Box::new(b))));
+                }
+                _ => missing.push((*k, *id)),
+            }
+        }
+        if !missing.is_empty() {
+            out.push(Action::Send(addr, Message::NotFound(missing)));
+        }
+        out
+    }
+
+    fn set_best_known(chain: &Chain, p: &mut Peer, id: Hash48) {
+        let Some(new) = chain.entry(&id) else {
+            return;
+        };
+        let better = p
+            .best_known
+            .and_then(|b| chain.entry(&b))
+            .is_none_or(|b| new.chainwork > b.chainwork);
+        if better {
+            p.best_known = Some(id);
+        }
+    }
+
+    fn punish_for(addr: SocketAddr, e: &ChainError) -> Option<Action> {
+        match e {
+            ChainError::Invalid(BlockError::BadMerkle) => {
+                Some(Action::Disconnect(addr, "bloque alterado".into()))
+            }
+            ChainError::Invalid(_)
+            | ChainError::Checkpoint
+            | ChainError::KnownInvalid
+            | ChainError::FailedAncestor => Some(Action::Punish(addr, e.to_string())),
+            ChainError::Orphan => Some(Action::Disconnect(addr, "encabezado huérfano".into())),
+            _ => None,
+        }
+    }
+
+    fn on_headers(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        v: Vec<HeaderEntry>,
+        now_unix: u64,
+        now: Instant,
+    ) -> Vec<Action> {
+        let Some(peer) = self.peers.get_mut(&addr) else {
+            return Vec::new();
+        };
+        peer.headers_asked = None;
+        // Presincronización en curso con este par.
+        if let Some(ps) = peer.presync.as_mut() {
+            let step = ps.process(chain, &v, now_unix);
+            return match step {
+                Step::More(loc) => {
+                    peer.headers_asked = Some(now);
+                    vec![Action::Send(addr, Message::GetHeaders(loc))]
+                }
+                Step::LowWork => {
+                    debug!(%addr, "cadena del par sin el trabajo mínimo; no se guarda");
+                    peer.presync = None;
+                    Vec::new()
+                }
+                Step::Invalid(why) => {
+                    peer.presync = None;
+                    vec![Action::Punish(addr, why.into())]
+                }
+                Step::Release(hs, more) => {
+                    let mut out = Vec::new();
+                    for h in &hs {
+                        match chain.accept_header(&h.header, h.aux_pow.as_ref(), now_unix) {
+                            Ok(id) => Self::set_best_known(chain, peer, id),
+                            Err(e) => {
+                                peer.presync = None;
+                                out.extend(Self::punish_for(addr, &e));
+                                return out;
+                            }
+                        }
+                    }
+                    match more {
+                        Some(loc) => {
+                            peer.headers_asked = Some(now);
+                            out.push(Action::Send(addr, Message::GetHeaders(loc)));
+                        }
+                        None => {
+                            peer.presync = None;
+                            info!(%addr, n = chain.index().len(), "presincronización completa");
+                            out.extend(self.ask_headers(chain, addr, now));
+                        }
+                    }
+                    out
+                }
+            };
+        }
+        let Some(first) = v.first() else {
+            if self.headers_peer == Some(addr) {
+                self.headers_peer = None;
+            }
+            return Vec::new();
+        };
+        // Encadenamiento interno.
+        let mut prev = ids::block_id(&first.header);
+        for h in v.iter().skip(1) {
+            if h.header.prev_block != prev {
+                return vec![Action::Punish(addr, "encabezados que no encadenan".into())];
+            }
+            prev = ids::block_id(&h.header);
+        }
+        let Some(parent) = chain.entry(&first.header.prev_block) else {
+            peer.unconnecting += 1;
+            if peer.unconnecting > MAX_UNCONNECTING {
+                return vec![Action::Disconnect(
+                    addr,
+                    "encabezados que no conectan".into(),
+                )];
+            }
+            return self.ask_headers(chain, addr, now);
+        };
+        peer.unconnecting = 0;
+        if parent.failed() {
+            return vec![Action::Punish(
+                addr,
+                "desciende de un bloque inválido".into(),
+            )];
+        }
+        // ¿Alcanza el trabajo mínimo? Si no, presincronizar (sin guardar nada).
+        let min = chain.params().min_chainwork;
+        let batch_work = v.iter().fold(parent.chainwork, |w, h| {
+            w.saturating_add(header_work(&h.header))
+        });
+        if parent.chainwork < min && batch_work < min {
+            if v.len() < MAX_HEADERS {
+                debug!(%addr, "cadena corta con poco trabajo; se ignora");
+                return Vec::new();
+            }
+            let Some(mut ps) = Presync::new(chain, &first.header.prev_block, now_unix) else {
+                return Vec::new();
+            };
+            let step = ps.process(chain, &v, now_unix);
+            peer.presync = Some(ps);
+            return match step {
+                Step::More(loc) => {
+                    peer.headers_asked = Some(now);
+                    vec![Action::Send(addr, Message::GetHeaders(loc))]
+                }
+                Step::Invalid(why) => {
+                    peer.presync = None;
+                    vec![Action::Punish(addr, why.into())]
+                }
+                _ => {
+                    peer.presync = None;
+                    Vec::new()
+                }
+            };
+        }
+        let mut last = None;
+        for h in &v {
+            match chain.accept_header(&h.header, h.aux_pow.as_ref(), now_unix) {
+                Ok(id) => last = Some(id),
+                Err(e) => return Self::punish_for(addr, &e).into_iter().collect(),
+            }
+        }
+        if let Some(id) = last {
+            Self::set_best_known(chain, peer, id);
+        }
+        if v.len() == MAX_HEADERS {
+            if let Some(id) = last {
+                peer.headers_asked = Some(now);
+                return vec![Action::Send(
+                    addr,
+                    Message::GetHeaders(chain.index().locator(&id, MAX_LOCATOR)),
+                )];
+            }
+        } else if self.headers_peer == Some(addr) {
+            // Este par ya nos dio todo lo que tenía.
+            self.headers_peer = None;
+        }
+        Vec::new()
+    }
+
+    fn on_block(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        b: &Block,
+        now_unix: u64,
+    ) -> Vec<Action> {
+        let id = ids::block_id(&b.header);
+        let requested = self.flights.get(&id).is_some_and(|f| f.peer == addr);
+        if requested {
+            self.flights.remove(&id);
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.in_flight = p.in_flight.saturating_sub(1);
+            }
+        } else {
+            // Sin pedirlo: solo si trae más trabajo que la punta (si no, llenaría el disco gratis).
+            let tip_work = chain.tip().map(|t| t.chainwork).unwrap_or_default();
+            let more_work = chain
+                .entry(&b.header.prev_block)
+                .is_some_and(|p| p.chainwork.saturating_add(header_work(&b.header)) > tip_work);
+            if !more_work {
+                return Vec::new();
+            }
+        }
+        if chain.entry(&id).is_some_and(|e| e.has(status::HAVE_DATA)) {
+            return Vec::new();
+        }
+        let old_tip = chain.tip().map(|t| t.id);
+        let mut out = Vec::new();
+        match chain.accept_block(b, now_unix) {
+            Ok(_) => {
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    Self::set_best_known(chain, p, id);
+                }
+            }
+            Err(e) => {
+                out.extend(Self::punish_for(addr, &e));
+                return out;
+            }
+        }
+        match chain.activate_best_chain(now_unix) {
+            Ok(_) => {}
+            Err(e) => warn!("activación: {e}"),
+        }
+        if chain.tip().map(|t| t.id) != old_tip {
+            // La ventana avanzó: el plazo de atasco baja de a poco.
+            self.stall = self.stall.mul_f64(0.85).max(self.cfg.stall_min);
+        }
+        out
+    }
+
+    /// Pide bloques a los pares con cupo, dentro de la ventana.
+    fn request_blocks(&mut self, chain: &Chain, now: Instant) -> Vec<Action> {
+        let Some(tip) = chain.tip() else {
+            return Vec::new();
+        };
+        let max_h = tip.height.saturating_add(self.cfg.window);
+        let est = quantic_consensus::blocksize::limits(&[], chain.params())
+            .0
+            .max(1);
+        let budget = (self.cfg.max_inflight_bytes / est) as usize;
+        let mut out = Vec::new();
+        let mut addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
+        addrs.sort_by_key(|a| self.peers.get(a).map_or(0, |p| p.in_flight));
+        for addr in addrs {
+            let Some(peer) = self.peers.get(&addr) else {
+                continue;
+            };
+            let free = self.cfg.per_peer.saturating_sub(peer.in_flight);
+            let room = budget.saturating_sub(self.flights.len());
+            if free == 0 || room == 0 || peer.presync.is_some() {
+                continue;
+            }
+            let Some(best) = peer.best_known.and_then(|b| chain.entry(&b)) else {
+                continue;
+            };
+            if best.chainwork <= tip.chainwork || best.failed() {
+                continue;
+            }
+            let Some(fork) = chain.index().find_fork(&tip.id, &best.id) else {
+                continue;
+            };
+            let mut ids = Vec::new();
+            for h in fork.height + 1..=best.height.min(max_h) {
+                if ids.len() >= free.min(room) {
+                    break;
+                }
+                let Some(e) = chain.index().ancestor(&best.id, h) else {
+                    break;
+                };
+                if e.failed() {
+                    break;
+                }
+                if e.has(status::HAVE_DATA) || self.flights.contains_key(&e.id) {
+                    continue;
+                }
+                ids.push(e.id);
+            }
+            if ids.is_empty() {
+                continue;
+            }
+            for id in &ids {
+                self.flights.insert(
+                    *id,
+                    Flight {
+                        peer: addr,
+                        since: now,
+                    },
+                );
+            }
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.in_flight += ids.len();
+            }
+            out.push(Action::Send(
+                addr,
+                Message::GetData(ids.into_iter().map(|i| (InvKind::Block, i)).collect()),
+            ));
+        }
+        out
+    }
+
+    /// Revisión periódica: plazos, atascos y nuevos pedidos.
+    pub fn tick(&mut self, chain: &Chain, now: Instant) -> Vec<Action> {
+        let mut out = Vec::new();
+        let downloading = self.peers.values().filter(|p| p.in_flight > 0).count() as f64;
+        let spacing = Duration::from_secs(chain.params().target_spacing);
+        let timeout = spacing.mul_f64(1.0 + 0.5 * downloading);
+        let mut slow: Vec<SocketAddr> = self
+            .flights
+            .values()
+            .filter(|f| now.duration_since(f.since) > timeout)
+            .map(|f| f.peer)
+            .collect();
+        // Ventana trabada: el siguiente bloque que falta está en vuelo y nadie más puede pedir.
+        if let Some(staller) = self.staller(chain, now) {
+            slow.push(staller);
+            self.stall = (self.stall * 2).min(self.cfg.stall_max);
+        }
+        for (addr, p) in &self.peers {
+            if p.headers_asked
+                .is_some_and(|t| now.duration_since(t) > self.cfg.headers_timeout)
+            {
+                slow.push(*addr);
+            }
+        }
+        slow.sort();
+        slow.dedup();
+        for addr in slow {
+            out.push(Action::Disconnect(addr, "lento o atascado".into()));
+            self.on_disconnect(addr);
+        }
+        out.extend(self.request_blocks(chain, now));
+        out
+    }
+
+    fn staller(&self, chain: &Chain, now: Instant) -> Option<SocketAddr> {
+        let tip = chain.tip()?;
+        // El próximo bloque de la mejor rama que estamos bajando.
+        let next = self
+            .flights
+            .iter()
+            .filter_map(|(id, f)| chain.entry(id).map(|e| (e.height, f)))
+            .filter(|(h, _)| *h == tip.height + 1)
+            .map(|(_, f)| *f)
+            .next()?;
+        if now.duration_since(next.since) <= self.stall {
+            return None;
+        }
+        // ¿Hay otro par con cupo que no puede pedir nada porque la ventana está llena?
+        let window_full = self
+            .flights
+            .values()
+            .filter(|f| f.peer != next.peer)
+            .count()
+            > 0
+            || self.peers.len() > 1;
+        let blocked = self.peers.iter().any(|(a, p)| {
+            *a != next.peer && p.in_flight < self.cfg.per_peer && p.best_known.is_some()
+        });
+        (window_full && blocked && self.window_exhausted(chain)).then_some(next.peer)
+    }
+
+    fn window_exhausted(&self, chain: &Chain) -> bool {
+        let Some(tip) = chain.tip() else {
+            return false;
+        };
+        let max_h = tip.height.saturating_add(self.cfg.window);
+        let Some(best) = chain.best_header() else {
+            return false;
+        };
+        let Some(fork) = chain.index().find_fork(&tip.id, &best.id) else {
+            return false;
+        };
+        (fork.height + 1..=best.height.min(max_h)).all(|h| {
+            chain
+                .index()
+                .ancestor(&best.id, h)
+                .is_some_and(|e| e.has(status::HAVE_DATA) || self.flights.contains_key(&e.id))
+        })
+    }
+
+    /// Si la punta cambió y no estamos en IBD, la anuncia.
+    pub fn announce(&mut self, chain: &Chain, now_unix: u64) -> Vec<Action> {
+        let Some(tip) = chain.tip() else {
+            return Vec::new();
+        };
+        if self.announced == Some(tip.id) {
+            return Vec::new();
+        }
+        let prev = self.announced.replace(tip.id);
+        if prev.is_none() || chain.is_ibd(now_unix) {
+            return Vec::new();
+        }
+        // Bloques nuevos desde la última punta anunciada (en la cadena activa).
+        let from = prev
+            .and_then(|p| chain.index().find_fork(&tip.id, &p).map(|f| f.height + 1))
+            .unwrap_or(tip.height);
+        let new: Vec<Hash48> = (from..=tip.height)
+            .filter_map(|h| chain.hash_at(h))
+            .collect();
+        let mut out = Vec::new();
+        for (addr, p) in &self.peers {
+            let knows = p.best_known.is_some_and(|b| {
+                chain
+                    .index()
+                    .ancestor(&b, tip.height)
+                    .is_some_and(|a| a.id == tip.id)
+            });
+            if knows {
+                continue;
+            }
+            if p.send_headers && new.len() <= MAX_ANNOUNCE_HEADERS {
+                let hs: Vec<HeaderEntry> = new
+                    .iter()
+                    .filter_map(|id| {
+                        let e = chain.entry(id)?;
+                        Some(entry(&e.header, chain.aux_pow(id).ok().flatten()))
+                    })
+                    .collect();
+                out.push(Action::Send(*addr, Message::Headers(hs)));
+            } else {
+                out.push(Action::Send(
+                    *addr,
+                    Message::Inv(vec![(InvKind::Block, tip.id)]),
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// Conecta la sincronización con el gestor de conexiones. Termina cuando se cierra `events`.
+pub async fn run(
+    chain: Arc<Mutex<Chain>>,
+    connman: Arc<ConnMan>,
+    mut events: mpsc::Receiver<PeerEvent>,
+    cfg: SyncConfig,
+) {
+    let mut sync = Sync::new(cfg);
+    let mut senders: HashMap<SocketAddr, mpsc::Sender<Message>> = HashMap::new();
+    let mut tick = tokio::time::interval(cfg.tick);
+    let mut last_height = None;
+    loop {
+        let acts = tokio::select! {
+            ev = events.recv() => match ev {
+                None => break,
+                Some(PeerEvent::Ready { addr, info, sender, .. }) => {
+                    senders.insert(addr, sender);
+                    sync.on_ready(&chain.lock(), addr, &info, unix_now(), Instant::now())
+                }
+                Some(PeerEvent::Message(addr, m)) => {
+                    sync.on_message(&mut chain.lock(), addr, m, unix_now(), Instant::now())
+                }
+                Some(PeerEvent::Disconnected(addr, _)) => {
+                    senders.remove(&addr);
+                    sync.on_disconnect(addr);
+                    Vec::new()
+                }
+            },
+            _ = tick.tick() => sync.tick(&chain.lock(), Instant::now()),
+        };
+        let (mut acts, height) = {
+            let c = chain.lock();
+            let mut a = acts;
+            a.extend(sync.announce(&c, unix_now()));
+            (a, c.tip().map(|t| t.height))
+        };
+        if height != last_height {
+            last_height = height;
+            connman.set_tip(height.unwrap_or(0));
+        }
+        for a in acts.drain(..) {
+            match a {
+                Action::Send(addr, m) => {
+                    if let Some(s) = senders.get(&addr)
+                        && s.try_send(m).is_err()
+                    {
+                        debug!(%addr, "cola de salida llena; se corta");
+                        connman.disconnect(addr);
+                    }
+                }
+                Action::Disconnect(addr, why) => {
+                    debug!(%addr, %why, "se corta");
+                    connman.disconnect(addr);
+                }
+                Action::Punish(addr, why) => connman.punish(addr, &why),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use quantic_consensus::ChainParams;
+    use quantic_storage::MemoryStore;
+
+    use super::*;
+
+    const T0: u64 = quantic_consensus::genesis::REGTEST_GENESIS_TIME;
+    const NOW: u64 = T0 + 1_000_000;
+
+    fn chain() -> Chain {
+        Chain::open(Arc::new(MemoryStore::default()), ChainParams::regtest()).unwrap()
+    }
+
+    /// Cadena fuente con `n` bloques.
+    fn source(n: u64) -> (Chain, Vec<Block>) {
+        let mut c = chain();
+        let mut blocks = Vec::new();
+        for i in 1..=n {
+            let b = c.mine_regtest_block(Hash48([1; 48]), T0 + i).unwrap();
+            c.process_block(&b, NOW).unwrap();
+            blocks.push(b);
+        }
+        (c, blocks)
+    }
+
+    fn info() -> PeerInfo {
+        PeerInfo {
+            version: quantic_p2p::message::PROTOCOL_VERSION,
+            services: 1,
+            start_height: 0,
+            timestamp: NOW,
+            addr_from: addr(9),
+            relay: true,
+        }
+    }
+
+    fn addr(n: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 10_000 + n))
+    }
+
+    fn headers(blocks: &[Block]) -> Message {
+        Message::Headers(blocks.iter().map(|b| entry(&b.header, None)).collect())
+    }
+
+    fn getdata(acts: &[Action]) -> Vec<(SocketAddr, Vec<Hash48>)> {
+        acts.iter()
+            .filter_map(|a| match a {
+                Action::Send(to, Message::GetData(v)) => {
+                    Some((*to, v.iter().map(|(_, id)| *id).collect()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn heights(c: &Chain, ids: &[Hash48]) -> Vec<u64> {
+        ids.iter().map(|id| c.entry(id).unwrap().height).collect()
+    }
+
+    #[test]
+    fn dieciseis_por_par_y_ventana_de_1024() {
+        let (_, blocks) = source(1_100);
+        let t = Instant::now();
+        // Cupo normal: 16.
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        let acts = s.on_message(&mut c, addr(1), headers(&blocks), NOW, t);
+        let gd = getdata(&acts);
+        assert_eq!(gd.len(), 1);
+        assert_eq!(heights(&c, &gd[0].1), (1..=16).collect::<Vec<_>>());
+        // Sin tope por par ni de bytes: la ventana corta en 1024.
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig {
+            per_peer: 5_000,
+            max_inflight_bytes: u64::MAX,
+            ..SyncConfig::default()
+        });
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        let acts = s.on_message(&mut c, addr(1), headers(&blocks), NOW, t);
+        let ids = &getdata(&acts)[0].1;
+        assert_eq!(ids.len(), 1_024);
+        assert_eq!(*heights(&c, ids).last().unwrap(), 1_024);
+    }
+
+    #[test]
+    fn tope_de_bytes_en_vuelo() {
+        let (_, blocks) = source(200);
+        let t = Instant::now();
+        let mut c = chain();
+        // 256 MiB / 4.000.000 B (límite mínimo de bloque, el peor caso) = 67 en vuelo entre
+        // todos los pares.
+        let mut s = Sync::new(SyncConfig {
+            per_peer: 1_000,
+            ..SyncConfig::default()
+        });
+        for p in 1..=3 {
+            s.on_ready(&c, addr(p), &info(), NOW, t);
+            s.on_message(&mut c, addr(p), headers(&blocks), NOW, t);
+        }
+        assert_eq!(s.in_flight(), (256 * 1024 * 1024 / 4_000_000) as usize);
+    }
+
+    #[test]
+    fn par_que_traba_la_ventana_se_corta_y_el_plazo_se_duplica() {
+        let (_, blocks) = source(10);
+        let t = Instant::now();
+        let mut c = chain();
+        let cfg = SyncConfig {
+            window: 4,
+            per_peer: 2,
+            stall_min: Duration::from_millis(100),
+            ..SyncConfig::default()
+        };
+        let mut s = Sync::new(cfg);
+        let mut asked = Vec::new();
+        for p in [1, 2] {
+            s.on_ready(&c, addr(p), &info(), NOW, t);
+            asked.extend(getdata(&s.on_message(
+                &mut c,
+                addr(p),
+                headers(&blocks),
+                NOW,
+                t,
+            )));
+        }
+        let holder_of = |h: u64| {
+            asked
+                .iter()
+                .find(|(_, ids)| heights(&c, ids).contains(&h))
+                .map(|(a, _)| *a)
+                .unwrap()
+        };
+        let staller = holder_of(1);
+        let other = holder_of(3);
+        assert_ne!(staller, other);
+        // El otro entrega 3 y 4: la ventana (1..4) queda llena esperando a 1 y 2.
+        for b in &blocks[2..4] {
+            s.on_message(&mut c, other, Message::Block(Box::new(b.clone())), NOW, t);
+        }
+        assert!(
+            s.tick(&c, t + Duration::from_millis(50)).is_empty(),
+            "todavía en plazo"
+        );
+        let acts = s.tick(&c, t + Duration::from_millis(200));
+        assert!(acts.contains(&Action::Disconnect(staller, "lento o atascado".into())));
+        assert_eq!(s.stall_timeout(), Duration::from_millis(200));
+        // Los bloques 1 y 2 pasan al otro par.
+        let again = getdata(&acts);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].0, other);
+        assert_eq!(heights(&c, &again[0].1), vec![1, 2]);
+    }
+
+    #[test]
+    fn pedido_vencido_corta_al_par() {
+        let (_, blocks) = source(3);
+        let t = Instant::now();
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        s.on_message(&mut c, addr(1), headers(&blocks), NOW, t);
+        // 120 s · (1 + 0,5 · 1 par) = 180 s.
+        assert!(s.tick(&c, t + Duration::from_secs(170)).is_empty());
+        let acts = s.tick(&c, t + Duration::from_secs(181));
+        assert!(acts.contains(&Action::Disconnect(addr(1), "lento o atascado".into())));
+        assert_eq!(s.in_flight(), 0);
+    }
+
+    #[test]
+    fn bloque_no_pedido_con_poco_trabajo_se_ignora() {
+        let (_, blocks) = source(3);
+        let t = Instant::now();
+        let mut c = chain();
+        for b in &blocks {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        // Rama de 1 bloque desde el génesis: menos trabajo que la punta (3).
+        let (_, other) = {
+            let mut o = chain();
+            let b = o.mine_regtest_block(Hash48([7; 48]), T0 + 50).unwrap();
+            o.process_block(&b, NOW).unwrap();
+            (o, vec![b])
+        };
+        let n = c.index().len();
+        s.on_message(
+            &mut c,
+            addr(1),
+            Message::Block(Box::new(other[0].clone())),
+            NOW,
+            t,
+        );
+        assert_eq!(c.index().len(), n, "no se guardó");
+    }
+
+    #[test]
+    fn encabezado_invalido_castiga() {
+        let (_, mut blocks) = source(3);
+        let t = Instant::now();
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        blocks[0].header.bits = 0x1d00_ffff;
+        let acts = s.on_message(&mut c, addr(1), headers(&blocks[..1]), NOW, t);
+        assert!(matches!(acts.first(), Some(Action::Punish(a, _)) if *a == addr(1)));
+        // Encabezados que no encadenan entre sí.
+        let (_, b2) = source(3);
+        let acts = s.on_message(
+            &mut c,
+            addr(1),
+            Message::Headers(vec![entry(&b2[0].header, None), entry(&b2[2].header, None)]),
+            NOW,
+            t,
+        );
+        assert!(matches!(acts.first(), Some(Action::Punish(..))));
+    }
+
+    #[test]
+    fn sirve_como_mucho_16_bloques_por_getdata() {
+        let (mut src, blocks) = source(20);
+        let t = Instant::now();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&src, addr(1), &info(), NOW, t);
+        let items = blocks
+            .iter()
+            .map(|b| (InvKind::Block, ids::block_id(&b.header)))
+            .collect();
+        let acts = s.on_message(&mut src, addr(1), Message::GetData(items), NOW, t);
+        let served = acts
+            .iter()
+            .filter(|a| matches!(a, Action::Send(_, Message::Block(_))))
+            .count();
+        assert_eq!(served, 16);
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, Action::Send(_, Message::NotFound(v)) if v.len() == 4))
+        );
+        // Y getheaders desde el génesis devuelve los 20.
+        let g = src.hash_at(0).unwrap();
+        let acts = s.on_message(&mut src, addr(1), Message::GetHeaders(vec![g]), NOW, t);
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, Action::Send(_, Message::Headers(v)) if v.len() == 20))
+        );
+    }
+}
