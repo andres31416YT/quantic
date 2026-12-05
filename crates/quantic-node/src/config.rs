@@ -1,5 +1,8 @@
 //! Configuración (`quantic.toml`). Todo valor tiene un predeterminado seguro.
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 
@@ -49,11 +52,51 @@ impl Config {
             Some(p) => toml::from_str(&std::fs::read_to_string(p)?)?,
             None => Config::default(),
         };
+        c.datadir = expand_home(&c.datadir)?;
         c.outbound = c.outbound.max(quantic_p2p::MIN_OUTBOUND);
         // Poda mínima: 2 días de bloques de 8 MB, para poder deshacer reorganizaciones.
         if c.prune_mb != 0 {
             c.prune_mb = c.prune_mb.max(11_520);
         }
         Ok(c)
+    }
+}
+
+/// Expande un `~` inicial con la carpeta del usuario. El sistema no lo hace por
+/// nosotros: sin esto, `~/.quantic` crearía una carpeta llamada `~` en el directorio actual.
+fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
+    let Ok(rest) = path.strip_prefix("~") else {
+        return Ok(path.to_path_buf());
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!("datadir usa `~` pero no hay HOME definido; use una ruta absoluta")
+        })?;
+    Ok(PathBuf::from(home).join(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rutas_sin_tilde_no_cambian() {
+        let p = PathBuf::from("/var/lib/quantic");
+        assert_eq!(expand_home(&p).ok(), Some(p));
+        let r = PathBuf::from("datos/~x");
+        assert_eq!(expand_home(&r).ok(), Some(r));
+    }
+
+    #[test]
+    fn tilde_se_expande_a_la_carpeta_del_usuario() {
+        let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        else {
+            return;
+        };
+        let got = expand_home(Path::new("~/.quantic")).ok();
+        assert_eq!(got, Some(PathBuf::from(home).join(".quantic")));
+        assert!(!got.is_some_and(|p| p.starts_with("~")));
     }
 }

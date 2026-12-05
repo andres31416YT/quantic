@@ -28,7 +28,7 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crate
 | Almacenamiento | RocksDB, poda opcional | `crates/quantic-storage` |
 | Cartera | Semilla única de 24 palabras, derivación KMAC256 endurecida, sin xpub | `crates/quantic-wallet/src/keys.rs` |
 
-Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en `simulacion-red/`), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
+Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (su código, `simulacion-red/`, está en los archivos de ese proyecto en claude.ai, no en este repositorio), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
 
 ### Supuestos marcados
 
@@ -188,7 +188,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `kem.rs` | KEM híbrido X25519 + ML-KEM-1024 con combinador al estilo X-Wing |
 | `kdf.rs` | KMAC256 y derivación endurecida de la cartera |
 | `rng.rs` | Aleatoriedad del SO; si falla, aborta (sin respaldo débil) |
-| `benches/firmas.rs` | Criterion: verificación híbrida, para comparar con `simulacion-red/bench_firmas.py` |
+| `benches/firmas.rs` | Criterion: verificación híbrida, para comparar con `bench_firmas.py` de la simulación de red (fuera de este repositorio) |
 
 ### quantic-script ★
 
@@ -242,11 +242,11 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `fuzz/` | Objetivos cargo-fuzz: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW |
 | `config/quantic.toml.example` | Todas las opciones con valores seguros |
 | `docker/` | Imagen de dos etapas con usuario sin privilegios; red regtest de 4 nodos |
-| `scripts/` | `check.sh` (lo mismo que CI) y `package.sh` (binarios + SHA3-384SUMS) |
+| `scripts/` | `check.sh` (lo mismo que CI) y `package.sh` (binarios + `SHA3-384SUMS-<objetivo>`) |
 
 ## Código de los módulos núcleo
 
-El código de esta sección es el del repositorio, no pseudocódigo: compila con Rust 1.97, pasa `clippy -D warnings` y `rustfmt`, y sus 24 pruebas pasan, incluida una de punta a punta en la que una coinbase madura, se gasta con firma híbrida y un bit alterado en la firma ML-DSA invalida el bloque.
+El código de esta sección es el del repositorio, no pseudocódigo: compila con Rust 1.97, pasa `clippy -D warnings` y `rustfmt`, y sus 26 pruebas pasan, incluida una de punta a punta en la que una coinbase madura, se gasta con firma híbrida y un bit alterado en la firma ML-DSA invalida el bloque.
 
 ### 1. Firma híbrida no separable (`quantic-crypto/src/hybrid.rs`)
 
@@ -474,7 +474,7 @@ Cada PR pasa por siete puertas automáticas antes de que una persona lo revise, 
 | `deny` | Licencias permitidas, avisos RustSec, crates retirados, orígenes | Cada PR |
 | `vectors` | Los vectores de `spec/vectors/` no cambian (si cambian, es un hard fork) | Cada PR |
 | `fuzz` | 5 objetivos × 30 min: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW | Cada noche |
-| `release` | Binarios para Linux x86/ARM y macOS, `SHA3-384SUMS`, atestación de procedencia | Al etiquetar `v*` |
+| `release` | Binarios para Linux x86/ARM y macOS, `SHA3-384SUMS-<objetivo>` (formato de `sha3sum -c`), atestación de procedencia | Al etiquetar `v*` |
 
 ### Pruebas
 
@@ -545,7 +545,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 
 ```bash
 git clone https://github.com/andres31416YT/quantic && cd quantic
-cargo test --workspace                       # 24 pruebas
+cargo test --workspace                       # 26 pruebas
 cargo run -p quantic-node --bin quanticd -- --network regtest
 cargo build --release -p quantic-node --features production   # requiere clang y libclang
 ```

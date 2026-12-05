@@ -1,0 +1,9 @@
+# Contexto de construcción mínimo: sin artefactos locales ni secretos.
+target/
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+dist/
+.git/
+.env
+*.cookie
