@@ -544,10 +544,10 @@ Los identificadores M0-n son los que citan los comentarios del código.
 ### Cómo empezar con el repositorio
 
 ```bash
-git clone https://github.com/ORG/quantic && cd quantic   # SUPUESTO: organización
+git clone https://github.com/andres31416YT/quantic && cd quantic
 cargo test --workspace                       # 24 pruebas
 cargo run -p quantic-node --bin quanticd -- --network regtest
 cargo build --release -p quantic-node --features production   # requiere clang y libclang
 ```
 
-Antes de publicar el repositorio en GitHub hay que decidir la organización y reemplazar los marcadores `SUPUESTO` de `Cargo.toml`, `SECURITY.md` y `CODEOWNERS`.
+Pendiente: el correo de reportes de `CODE_OF_CONDUCT.md` (marcador `SUPUESTO`) y un segundo revisor en `CODEOWNERS` para cumplir la regla de dos revisiones en consenso.

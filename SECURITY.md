@@ -2,8 +2,9 @@
 
 ## Reportar una vulnerabilidad
 
-No abra un issue público. Escriba a `security@quantic.example` (SUPUESTO: definir dominio)
-cifrando con ML-KEM-1024 + X25519 (llave en `docs/security-key.txt`) o con la llave PGP publicada.
+No abra un issue público. Repórtela de forma privada con
+[**Report a vulnerability**](https://github.com/andres31416YT/quantic/security/advisories/new)
+(pestaña *Security* del repositorio): solo los mantenedores ven el reporte.
 Respondemos en 72 h. Divulgación coordinada a 90 días.
 
 ## Alcance prioritario

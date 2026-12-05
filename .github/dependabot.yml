@@ -9,6 +9,14 @@ updates:
       - dependency-name: "slh-dsa"
       - dependency-name: "ml-kem"
       - dependency-name: "k256"
+      - dependency-name: "x25519-dalek"
+      - dependency-name: "sha3"
+      - dependency-name: "sha2"
+      - dependency-name: "chacha20poly1305"
+      - dependency-name: "libcrux-ml-dsa"
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
+    ignore:
+      # La etiqueta es la versión de Rust (igual a rust-toolchain.toml), no la de la acción.
+      - dependency-name: "dtolnay/rust-toolchain"
