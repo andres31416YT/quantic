@@ -4,6 +4,8 @@ datadir    = "~/.quantic"
 listen     = "0.0.0.0:9733"
 rpc_listen = "127.0.0.1:9734"   # no exponer fuera de localhost
 outbound   = 10                 # mínimo 10; valores menores se ignoran
-seeds      = []
+seeds      = []                 # "ip", "ip:puerto" o "host[:puerto]"
+connect    = []                 # solo conectar a estas (pruebas); desactiva la libreta
+addnode    = []                 # conexiones manuales; no cuentan en el límite de 10
 prune_mb   = 0                  # 0 = nodo archivo; mínimo efectivo 11 520 (2 días)
 mempool_mb = 300

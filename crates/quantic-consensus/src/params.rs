@@ -49,6 +49,9 @@ pub struct ChainParams {
     pub max_reorg_depth: u64,
     /// Bloques antes de poder gastar una coinbase.
     pub coinbase_maturity: u64,
+    /// Permite varias salientes al mismo grupo /16 y direcciones locales. **Solo regtest**, para
+    /// probar varios nodos en 127.0.0.1; en mainnet y testnet rige el máximo de 2 por grupo.
+    pub allow_same_netgroup: bool,
     /// Etiqueta que la coinbase de Bitcoin incluye antes del id de bloque (AuxPoW).
     pub auxpow_tag: &'static [u8],
     /// Custodios de checkpoints.
@@ -81,6 +84,7 @@ impl ChainParams {
             block_median_window: 720,
             max_reorg_depth: 20,
             coinbase_maturity: 100,
+            allow_same_netgroup: false,
             auxpow_tag: b"QNTCBLK:",
             checkpoint_signers: Vec::new(), // SUPUESTO S4: se cargan en la ceremonia de génesis
             checkpoint_threshold: 5,
@@ -109,6 +113,7 @@ impl ChainParams {
             hrp: "rqt",
             pow_limit_bits: 0x207f_ffff,
             checkpoint_threshold: 0,
+            allow_same_netgroup: true,
             ..Self::mainnet()
         }
     }

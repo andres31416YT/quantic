@@ -13,7 +13,7 @@ use quantic_p2p::{
     inbound,
     limiter::HandshakeLimiter,
     message::{Message, PROTOCOL_VERSION},
-    peer::{LocalNonces, PeerContext, PeerEvent, Timeouts, run_peer, unix_now},
+    peer::{Link, LocalNonces, PeerContext, PeerEvent, Timeouts, run_peer, unix_now},
     transport::connect,
 };
 use tokio::{
@@ -47,7 +47,13 @@ async fn listen_with(
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     let (tx, rx) = mpsc::channel(64);
-    tokio::spawn(inbound::serve(l, ctx_with(height, banman), limiter, tx));
+    tokio::spawn(inbound::serve(
+        l,
+        ctx_with(height, banman),
+        limiter,
+        Arc::new(inbound::AcceptAll),
+        tx,
+    ));
     (addr, rx)
 }
 
@@ -85,7 +91,13 @@ async fn dos_pares_llegan_a_listo() {
     let (a_addr, mut a_events) = listen(10).await;
     let (b_tx, mut b_events) = mpsc::channel(64);
     let s = TcpStream::connect(a_addr).await.unwrap();
-    tokio::spawn(run_peer(s, a_addr, true, ctx(20), None, b_tx));
+    let link = Link {
+        addr: a_addr,
+        outbound: true,
+        permit: None,
+        close: Arc::new(tokio::sync::Notify::new()),
+    };
+    tokio::spawn(run_peer(s, link, ctx(20), b_tx));
 
     let PeerEvent::Ready { info, outbound, .. } = next(&mut a_events).await else {
         panic!("A no llegó a listo")

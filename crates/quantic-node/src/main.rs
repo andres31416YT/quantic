@@ -9,7 +9,7 @@ use quantic_chainstate::ChainState;
 use quantic_consensus::ChainParams;
 use quantic_p2p::{
     banman::BanMan,
-    limiter::HandshakeLimiter,
+    connman::{ConnMan, ConnManConfig},
     peer::{LocalNonces, PeerContext, PeerEvent, Timeouts, unix_now},
 };
 use quantic_storage::{KvStore, MemoryStore};
@@ -33,6 +33,53 @@ struct Args {
     /// Red (sobrescribe la configuración).
     #[arg(long)]
     network: Option<String>,
+    /// Conectar solo a esta dirección (se puede repetir). Para pruebas.
+    #[arg(long)]
+    connect: Vec<String>,
+    /// Conexión manual permanente, fuera del límite de salientes (se puede repetir).
+    #[arg(long)]
+    addnode: Vec<String>,
+}
+
+/// Convierte `ip`, `ip:puerto` o `host[:puerto]` en direcciones (con el puerto de la red si falta).
+async fn resolve(list: &[String], default_port: u16) -> Vec<std::net::SocketAddr> {
+    let mut out = Vec::new();
+    for s in list {
+        if let Ok(a) = s.parse::<std::net::SocketAddr>() {
+            out.push(a);
+            continue;
+        }
+        if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+            out.push(std::net::SocketAddr::new(ip, default_port));
+            continue;
+        }
+        let query = if s.contains(':') {
+            s.clone()
+        } else {
+            format!("{s}:{default_port}")
+        };
+        match tokio::net::lookup_host(query).await {
+            Ok(it) => out.extend(it),
+            Err(e) => tracing::warn!("no se pudo resolver {s}: {e}"),
+        }
+    }
+    out
+}
+
+/// Espera Ctrl-C o SIGTERM (`docker stop`).
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn open_store(_cfg: &config::Config) -> anyhow::Result<Arc<dyn KvStore>> {
@@ -76,6 +123,8 @@ async fn main() -> anyhow::Result<()> {
     if let Some(n) = args.network {
         cfg.network = n;
     }
+    cfg.connect.extend(args.connect);
+    cfg.addnode.extend(args.addnode);
     let params = match cfg.network.as_str() {
         "mainnet" => ChainParams::mainnet(),
         "testnet" => ChainParams::testnet(),
@@ -89,8 +138,39 @@ async fn main() -> anyhow::Result<()> {
     }
     let chain = ChainState::new(open_store(&cfg)?);
     let height = Arc::new(AtomicU64::new(chain.tip_height()));
-    let node = node::Node::new(params.clone(), chain, cfg.mempool_mb * 1024 * 1024);
     info!(network = cfg.network, p2p = %cfg.listen, rpc = %cfg.rpc_listen, "iniciando quanticd");
+
+    // P2P: gestor de conexiones (≥ 10 salientes completas + 2 solo-bloques, entrantes, libreta).
+    let banman = Arc::new(BanMan::load(&cfg.datadir.join("banlist.dat"), unix_now()));
+    let ctx = PeerContext {
+        params: params.clone(),
+        height,
+        addr_from: cfg.listen,
+        relay: true,
+        nonces: Arc::new(LocalNonces::default()),
+        banman,
+        timeouts: Timeouts::default(),
+    };
+    let port = params.default_port;
+    let cm_cfg = ConnManConfig {
+        outbound_full: cfg.outbound,
+        connect: resolve(&cfg.connect, port).await,
+        addnode: resolve(&cfg.addnode, port).await,
+        seeds: resolve(&cfg.seeds, port).await,
+        datadir: Some(cfg.datadir.clone()),
+        advertise: (!cfg.listen.ip().is_unspecified()).then_some(cfg.listen),
+        ..ConnManConfig::default()
+    };
+    let (tx, mut rx) = mpsc::channel(1024);
+    let connman = ConnMan::start(ctx, cm_cfg, tx);
+    connman.listen(TcpListener::bind(cfg.listen).await?);
+
+    let node = node::Node::new(
+        params.clone(),
+        chain,
+        cfg.mempool_mb * 1024 * 1024,
+        connman.clone(),
+    );
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).
     let token = hex::encode(quantic_crypto::rng::array::<32>()?);
@@ -104,35 +184,25 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // P2P: aceptar entrantes; el gestor de salientes (≥ 10) es la tarea M0-5.
-    let banman = Arc::new(BanMan::load(&cfg.datadir.join("banlist.dat"), unix_now()));
-    let ctx = Arc::new(PeerContext {
-        params: params.clone(),
-        height,
-        addr_from: cfg.listen,
-        relay: true,
-        nonces: Arc::new(LocalNonces::default()),
-        banman,
-        timeouts: Timeouts::default(),
-    });
-    let (tx, mut rx) = mpsc::channel(1024);
-    let listener = TcpListener::bind(cfg.listen).await?;
-    tokio::spawn(quantic_p2p::inbound::serve(
-        listener,
-        ctx,
-        HandshakeLimiter::default(),
-        tx,
-    ));
-
     // Bucle principal: aquí se enrutan bloques y transacciones a validación.
-    while let Some(ev) = rx.recv().await {
-        match ev {
-            PeerEvent::Ready { addr, info, .. } => {
-                info!(%addr, version = info.version, height = info.start_height, "par listo");
+    let stop = shutdown_signal();
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                None => break,
+                Some(PeerEvent::Ready { addr, info, .. }) => {
+                    debug!(%addr, version = info.version, height = info.start_height, "par listo");
+                }
+                Some(PeerEvent::Disconnected(addr, why)) => debug!(%addr, %why, "par desconectado"),
+                Some(PeerEvent::Message(addr, m)) => debug!(%addr, ?m, "mensaje"),
+            },
+            () = &mut stop => {
+                info!("apagando: se guardan peers.dat y anchors.dat");
+                break;
             }
-            PeerEvent::Disconnected(addr, why) => debug!(%addr, %why, "par desconectado"),
-            PeerEvent::Message(addr, m) => debug!(%addr, ?m, "mensaje"),
         }
     }
+    connman.shutdown();
     Ok(())
 }
