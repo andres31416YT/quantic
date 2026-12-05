@@ -40,6 +40,13 @@ Requisitos para `production`: `clang` y `libclang` (RocksDB usa bindgen).
 | Transporte | X25519 + ML-KEM-1024, ChaCha20-Poly1305 |
 | Defensas | reorg ≤ 20, penalización por bloques ocultos, checkpoints 5 de 7, 7 confirmaciones |
 
+## Hoja de ruta
+
+![Hoja de ruta: 4 etapas y 3 puertas](docs/img/hoja-de-ruta.png)
+
+Cada fase empieza solo cuando su puerta se cumple. Detalle y tareas de la fase 0 en
+[`docs/especificacion-repositorio.md`](docs/especificacion-repositorio.md#hoja-de-ruta-y-criterios-de-aceptación).
+
 ## Licencia
 
 MIT o Apache-2.0, a elección.
