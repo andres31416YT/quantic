@@ -17,17 +17,17 @@ authors = ["Quantic developers"]
 
 [workspace.dependencies]
 # --- internos ---
-quantic-primitives = { path = "crates/quantic-primitives" }
-quantic-crypto     = { path = "crates/quantic-crypto" }
-quantic-script     = { path = "crates/quantic-script" }
-quantic-consensus  = { path = "crates/quantic-consensus" }
-quantic-chainstate = { path = "crates/quantic-chainstate" }
-quantic-storage    = { path = "crates/quantic-storage" }
-quantic-mempool    = { path = "crates/quantic-mempool" }
-quantic-p2p        = { path = "crates/quantic-p2p" }
-quantic-rpc        = { path = "crates/quantic-rpc" }
-quantic-wallet     = { path = "crates/quantic-wallet" }
-quantic-testkit    = { path = "crates/quantic-testkit" }
+quantic-primitives = { path = "crates/quantic-primitives", version = "0.1.0" }
+quantic-crypto     = { path = "crates/quantic-crypto", version = "0.1.0" }
+quantic-script     = { path = "crates/quantic-script", version = "0.1.0" }
+quantic-consensus  = { path = "crates/quantic-consensus", version = "0.1.0" }
+quantic-chainstate = { path = "crates/quantic-chainstate", version = "0.1.0" }
+quantic-storage    = { path = "crates/quantic-storage", version = "0.1.0" }
+quantic-mempool    = { path = "crates/quantic-mempool", version = "0.1.0" }
+quantic-p2p        = { path = "crates/quantic-p2p", version = "0.1.0" }
+quantic-rpc        = { path = "crates/quantic-rpc", version = "0.1.0" }
+quantic-wallet     = { path = "crates/quantic-wallet", version = "0.1.0" }
+quantic-testkit    = { path = "crates/quantic-testkit", version = "0.1.0" }
 
 # --- criptografía (versiones fijadas; cambios solo con revisión de seguridad) ---
 ml-dsa           = "=0.1.2"     # FIPS 204, RustCrypto
@@ -62,7 +62,7 @@ parking_lot = "0.12"
 rocksdb    = { version = "0.25", default-features = false, features = ["lz4", "zstd"] }
 reqwest    = { version = "0.13", default-features = false, features = ["json"] }
 anyhow     = "1"
-ruint      = "1"
+ruint      = "1.20"   # >= 1.20: RUSTSEC-2026-0220 (flags de desplazamiento)
 
 # --- pruebas ---
 proptest  = "1.12"
