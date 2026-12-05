@@ -1,6 +1,6 @@
 [package]
 name = "quantic-wallet"
-description = "Cartera: semilla de 24 palabras, derivación KMAC256 endurecida, direcciones qtc1, firma híbrida, política de confirmaciones"
+description = "Cartera: semilla de 24 palabras, derivación KMAC256 endurecida, direcciones qt1, firma híbrida, política de confirmaciones"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,3 +17,7 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Solo para pruebas: los prefijos de dirección reales de cada red.
+quantic-consensus.workspace = true

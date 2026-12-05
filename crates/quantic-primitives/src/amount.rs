@@ -1,4 +1,4 @@
-//! Montos en la unidad mínima ("quanta"). 1 QTC = 100 000 000 quanta.
+//! Montos en la unidad mínima ("quanta"). 1 QTIC = 100 000 000 quanta.
 use serde::{Deserialize, Serialize};
 
 /// Monto no negativo con aritmética comprobada. Nunca hay desbordamiento silencioso.
@@ -10,7 +10,7 @@ pub struct Amount(pub u64);
 impl Amount {
     /// Cero quanta.
     pub const ZERO: Amount = Amount(0);
-    /// Quanta por QTC.
+    /// Quanta por QTIC.
     pub const COIN: u64 = 100_000_000;
     /// Tope duro por salida y por suma de salidas (regla de consenso). SUPUESTO S1: ajustar al calendario final.
     pub const MAX_MONEY: Amount = Amount(30_000_000 * Self::COIN);

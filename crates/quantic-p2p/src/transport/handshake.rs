@@ -87,7 +87,7 @@ mod tests {
     #[tokio::test]
     async fn canal_cifrado_extremo_a_extremo() {
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let magic = *b"QTC\x03";
+        let magic = *b"QTI\x03";
         let (ca, cb) = tokio::join!(connect(a, magic), accept(b, magic));
         let (mut ca, mut cb) = (ca.unwrap(), cb.unwrap());
         assert_eq!(ca.session_id, cb.session_id);
@@ -100,7 +100,7 @@ mod tests {
     #[tokio::test]
     async fn red_equivocada_se_rechaza() {
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let (_, cb) = tokio::join!(connect(a, *b"QTC\x01"), accept(b, *b"QTC\x02"));
+        let (_, cb) = tokio::join!(connect(a, *b"QTI\x01"), accept(b, *b"QTI\x02"));
         assert!(cb.is_err());
     }
 }

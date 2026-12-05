@@ -10,6 +10,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - `simulacion-red/`: modelos en Python que fijaron los parámetros de la red, con sus figuras,
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
+### Cambiado
+- Ticker QTIC (antes QTC, que ya usa Quantus Network en SLIP-0044). Direcciones `qt1…` / `tqt1…` /
+  `rqt1…` (antes `qtc1…`) y bytes mágicos P2P `QTI\x01`–`\x03`. Las etiquetas criptográficas
+  `QTC-*-v1` no cambian.
+
 ### Corregido
 - `quanticd` expande `~` en `datadir`; antes creaba una carpeta llamada `~` en el directorio actual.
 - `quanticd` escribe el token RPC en `<datadir>/.cookie` (0600 en Unix); antes no lo guardaba

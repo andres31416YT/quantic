@@ -27,13 +27,14 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crate
 | Tarifas | Tarifa base estilo EIP-1559 quemada; firmas pesan 1/4; emisión de cola | `crates/quantic-consensus/src/fees.rs`, `emission.rs` |
 | Almacenamiento | RocksDB, poda opcional | `crates/quantic-storage` |
 | Cartera | Semilla única de 24 palabras, derivación KMAC256 endurecida, sin xpub | `crates/quantic-wallet/src/keys.rs` |
+| Ticker | QTIC (QTC lo usa Quantus Network en SLIP-0044); unidad mínima: quanta (1 QTIC = 10⁸) | `crates/quantic-primitives/src/amount.rs` |
 
 Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en [`simulacion-red/`](../simulacion-red/)), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
 
 ### Supuestos marcados
 
 - **S1.** La tasa de emisión inicial, la cola y el monto total no están decididos. El código los deja como constantes de `chainparams` con valores de ejemplo.
-- **S2.** Prefijo de dirección `qtc1` (Bech32m) y puerto 9733 son propuestas.
+- **S2.** `qt` / `tqt` / `rqt` (Bech32m), puertos 9733 / 19733 / 29733. Libres en SLIP-0173; mainnet 88 caracteres, pruebas 89, bajo el límite de 90.
 - **S3.** El identificador de cadena para AuxPoW (`chain_id = 0x5154`, "QT") es una propuesta; debe ser único entre las cadenas fusionadas.
 - **S4.** Los 7 firmantes de checkpoints y sus llaves se definen en la ceremonia de génesis; el código trae llaves de prueba.
 - **S5.** El nombre de la licencia (MIT o Apache-2.0 doble) es la recomendación habitual en Rust; se puede cambiar.
@@ -45,7 +46,7 @@ Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyF
 - **S10.** Tarifa base mínima equivalente a ~0,001 USD por transacción típica (`fees.rs`).
 - **S11.** Un bloque puede adelantarse como máximo 10 min al reloj local (`validation.rs`).
 - **S12.** Sin reemplazo por tarifa (RBF) al lanzamiento; se puede habilitar luego (`quantic-mempool`).
-- **S13.** Umbrales de confirmaciones de la cartera: 100 QTC (12) y 10.000 QTC (21) (`policy.rs`).
+- **S13.** Umbrales de confirmaciones de la cartera: 100 QTIC (12) y 10.000 QTIC (21) (`policy.rs`).
 
 ## Stack tecnológico
 
@@ -171,7 +172,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | Archivo | Contenido |
 | --- | --- |
 | `hash.rs` | `Hash48` (SHA3-384) y `Hash32` (SHA-256d), con hex en serde |
-| `amount.rs` | `Amount` en quanta (1 QTC = 10⁸), sumas comprobadas, `MAX_MONEY` |
+| `amount.rs` | `Amount` en quanta (1 QTIC = 10⁸), sumas comprobadas, `MAX_MONEY` |
 | `encode.rs` | Traits `Encodable`/`Decodable`, CompactSize mínimo obligatorio, topes anti-DoS, rechazo de bytes sobrantes |
 | `tx.rs` | `OutPoint`, `TxIn`, `TxOut` (valor + compromiso de 48 B), `Witness`, `Transaction`; `vsize` con testigo a 1/4 |
 | `block.rs` | `BlockHeader` (152 B), `AuxPow` (coinbase de BTC + rama Merkle + encabezado de 80 B), `Block` |
@@ -223,7 +224,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `quantic-mempool` | `lib.rs` | Aceptación con política estricta, orden por propina por vbyte, expulsión por tope, selección para plantillas |
 | `quantic-p2p` | `transport/handshake.rs`, `transport/cipher.rs`, `message.rs`, `peer.rs`, `addrman.rs` | Apretón de manos híbrido, tramas cifradas con rotación, 12 mensajes, bucle de par, diversidad /16 |
 | `quantic-rpc` | `lib.rs` | Router axum JSON-RPC, comparación del token en tiempo constante, aviso si se expone fuera de localhost |
-| `quantic-wallet` | `keys.rs`, `address.rs`, `builder.rs`, `policy.rs` | 24 palabras → KMAC256 → llaves; direcciones `qtc1…`; firma de entradas; 7/12/21 confirmaciones |
+| `quantic-wallet` | `keys.rs`, `address.rs`, `builder.rs`, `policy.rs` | 24 palabras → KMAC256 → llaves; direcciones `qt1…`; firma de entradas; 7/12/21 confirmaciones |
 | `quantic-node` | `main.rs`, `config.rs`, `node.rs` | `quanticd`: carga configuración, abre almacenamiento, arranca RPC y P2P; mainnet exige `--features production` |
 | `quantic-cli` | `main.rs` | `quantic-cli rpc …`, `new-wallet`, `address` |
 | `quantic-testkit` | `lib.rs`, `tests/*.rs` | Minado regtest, frase de prueba fija, prueba de punta a punta del gasto híbrido, vectores |
@@ -460,7 +461,7 @@ pub fn keys(&self, account: u32, index: u32, slh: slhdsa::Params) -> Result<Acco
 }
 ```
 
-Las direcciones son Bech32m de `versión ‖ compromiso de 48 B`: 89 caracteres con el prefijo `qtc1`, justo dentro del máximo de 90 de Bech32.
+Las direcciones son Bech32m de `versión ‖ compromiso de 48 B`: 88 caracteres en mainnet (`qt1q…`) y 89 en las redes de prueba (`tqt1q…`, `rqt1q…`), dentro del máximo de 90 de Bech32m.
 
 ## Calidad, CI, seguridad y licencias
 
