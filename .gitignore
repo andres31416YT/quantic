@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+.env
+*.cookie
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+.DS_Store
