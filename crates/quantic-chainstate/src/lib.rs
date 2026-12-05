@@ -65,6 +65,22 @@ impl ChainState {
         Self { store }
     }
 
+    /// Punta aplicada: (id, altura). `None` si todavía no se aplicó ningún bloque.
+    pub fn tip(&self) -> Result<Option<(Hash48, u64)>, ChainStateError> {
+        let Some(b) = self.store.get(Column::Meta, b"tip")? else {
+            return Ok(None);
+        };
+        let mut r = Reader::new(&b);
+        let id = Hash48::decode(&mut r)?;
+        let h = u64::from_le_bytes(r.array()?);
+        Ok(Some((id, h)))
+    }
+
+    /// Altura de la punta (0 sin bloques).
+    pub fn tip_height(&self) -> u64 {
+        self.tip().ok().flatten().map_or(0, |(_, h)| h)
+    }
+
     /// Aplica un bloque ya validado por `connect_block`.
     pub fn apply_block(
         &self,
