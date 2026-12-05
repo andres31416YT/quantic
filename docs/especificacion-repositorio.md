@@ -535,7 +535,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [ ] **M0-2** Sincronización por encabezados con localizador y descarga paralela de bloques.
 - [ ] **M0-3** Bloques compactos obligatorios (ids cortos SipHash de 8 B, `getblocktxn`).
 - [ ] **M0-4** Poda (mínimo 2 días de bloques, 11.520 MB) y modo archivo.
-- [ ] **M0-5** Gestor de salientes: ≥ 10 conexiones, ≤ 2 por /16, persistencia de direcciones.
+- [x] **M0-5** Gestor de salientes: ≥ 10 conexiones, ≤ 2 por /16, persistencia de direcciones.
 - [ ] **M0-6** Mempool con paquetes padre-hijo (CPFP) y estimador de tarifas.
 - [ ] **M0-7** RPC restante: `getblock`, `getrawtransaction`, `estimatefee`, `getpeerinfo`, `getcheckpointstatus`.
 - [ ] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).

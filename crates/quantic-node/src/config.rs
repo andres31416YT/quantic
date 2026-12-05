@@ -20,8 +20,12 @@ pub struct Config {
     pub rpc_listen: SocketAddr,
     /// Conexiones salientes (mínimo 10, no se puede bajar).
     pub outbound: usize,
-    /// Nodos semilla adicionales.
+    /// Nodos semilla adicionales (`ip`, `ip:puerto` o `host[:puerto]`).
     pub seeds: Vec<String>,
+    /// Conectar **solo** a estas direcciones (pruebas): sin libreta ni semillas.
+    pub connect: Vec<String>,
+    /// Conexiones manuales permanentes; no cuentan en el límite de salientes.
+    pub addnode: Vec<String>,
     /// Poda: conservar solo los últimos N MB de bloques (0 = nodo archivo).
     pub prune_mb: u64,
     /// Tope de la mempool en MB.
@@ -39,6 +43,8 @@ impl Default for Config {
             rpc_listen: SocketAddr::from(([127, 0, 0, 1], 9734)),
             outbound: quantic_p2p::MIN_OUTBOUND,
             seeds: Vec::new(),
+            connect: Vec::new(),
+            addnode: Vec::new(),
             prune_mb: 0,
             mempool_mb: 300,
         }

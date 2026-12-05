@@ -13,6 +13,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - P2P: puntaje de mal comportamiento y baneos de 24 h guardados en `banlist.dat`; las IP baneadas
   se cortan antes del apretón ML-KEM. Tope de 8 apretones simultáneos y 6 por IP por minuto.
 - Fuzzing: objetivos `decode_addr` y `peer_fsm`.
+- P2P (M0-5): libreta al estilo de Bitcoin Core (*new*/*tried* con llave secreta, tope por origen,
+  *test-before-evict*, `peers.dat`) y gestor de conexiones: 10 salientes completas + 2
+  solo-bloques, anclas, conexiones de prueba, máx. 2 por /16, reintentos con espera exponencial,
+  117 entrantes (4 por IP) con desalojo, rotación anti-eclipse, `getaddr`/`addr` con límite de tasa.
+- `quanticd`: opciones `connect` y `addnode` (configuración y línea de comandos); al recibir
+  Ctrl-C o SIGTERM guarda `peers.dat` y `anchors.dat`.
+- RPC: `getpeerinfo`, `getconnectioncount`, `addnode`, `setban`, `listbanned`, `clearbanned`.
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,
   bloque adaptativo, tarifa base quemada, checkpoints 5 de 7, transporte X25519 + ML-KEM-1024.
 - `.dockerignore`: el contexto de Docker ya no incluye `target/`.

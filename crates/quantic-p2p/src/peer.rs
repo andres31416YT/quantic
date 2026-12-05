@@ -26,7 +26,7 @@ use quantic_consensus::ChainParams;
 use quantic_primitives::DecodeError;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::mpsc,
+    sync::{Notify, mpsc},
 };
 use tracing::{debug, info, warn};
 
@@ -395,6 +395,7 @@ pub enum PeerEvent {
 }
 
 /// Todo lo compartido entre conexiones.
+#[derive(Clone)]
 pub struct PeerContext {
     /// Parámetros de la red.
     pub params: ChainParams,
@@ -427,19 +428,38 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Ejecuta una conexión hasta que se corte. `outbound` indica si la iniciamos nosotros.
-/// `permit` (entrantes) se suelta al terminar el apretón de manos.
+/// Datos de una conexión concreta.
+pub struct Link {
+    /// Dirección del par.
+    pub addr: SocketAddr,
+    /// ¿La iniciamos nosotros?
+    pub outbound: bool,
+    /// Cupo del limitador (entrantes); se suelta al terminar el apretón de manos.
+    pub permit: Option<HandshakePermit>,
+    /// Corta la conexión desde afuera en cualquier momento (desalojo, conexión de prueba
+    /// terminada, baneo por RPC).
+    pub close: Arc<Notify>,
+}
+
+/// Ejecuta una conexión hasta que se corte.
 pub async fn run_peer<S>(
     stream: S,
-    addr: SocketAddr,
-    outbound: bool,
+    link: Link,
     ctx: Arc<PeerContext>,
-    permit: Option<HandshakePermit>,
     events: mpsc::Sender<PeerEvent>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let reason = drive(stream, addr, outbound, &ctx, permit, &events).await;
+    let Link {
+        addr,
+        outbound,
+        permit,
+        close,
+    } = link;
+    let reason = tokio::select! {
+        r = drive(stream, addr, outbound, &ctx, permit, &events) => r,
+        () = close.notified() => Disconnect::Local,
+    };
     match &reason {
         Disconnect::Banned => warn!(%addr, "par baneado por mal comportamiento"),
         Disconnect::Local | Disconnect::Transport(_) => debug!(%addr, "desconectado: {reason}"),
