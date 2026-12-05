@@ -544,7 +544,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [ ] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).
 - [ ] **M0-9** Difusión, almacenamiento y aplicación de checkpoints; herramienta de firma para custodios con llaves fuera de línea.
 - [ ] **M0-10** Pruebas diferenciales y vectores Wycheproof/ACVP para ML-DSA-87, SLH-DSA y ML-KEM-1024.
-- [ ] **M0-11** Red regtest de 4 nodos en Docker con pruebas de reorganización, partición y modo seguro.
+- [x] **M0-11** Red regtest de 4 nodos en Docker con pruebas de reorganización, partición y modo seguro.
 - [ ] **M0-12** Benchmarks reales de verificación por bloque; ajustar la estimación de \~140 ms.
 
 ### Cómo empezar con el repositorio

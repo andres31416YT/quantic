@@ -1,6 +1,30 @@
-# Red local de 4 nodos para pruebas de integración
+# Red regtest de 4 nodos en anillo (n1 → n2 → n3 → n4 → n1) para pruebas de integración.
+# Uso: scripts/regtest-4-nodos.sh (levanta, prueba y baja la red). Ver docs/regtest.md.
+x-nodo: &nodo
+  image: quantic:regtest
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  command: ["--config", "/etc/quantic.toml"]
+  environment: { RUST_LOG: "info" }
+
 services:
-  n1: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
-  n2: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
-  n3: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
-  n4: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
+  n1:
+    <<: *nodo
+    build: { context: .., dockerfile: docker/Dockerfile }
+    volumes: ["./regtest/n1.toml:/etc/quantic.toml:ro", "n1:/home/quantic/.quantic"]
+  n2:
+    <<: *nodo
+    depends_on: [n1]
+    volumes: ["./regtest/n2.toml:/etc/quantic.toml:ro", "n2:/home/quantic/.quantic"]
+  n3:
+    <<: *nodo
+    depends_on: [n1]
+    volumes: ["./regtest/n3.toml:/etc/quantic.toml:ro", "n3:/home/quantic/.quantic"]
+  n4:
+    <<: *nodo
+    depends_on: [n1]
+    volumes: ["./regtest/n4.toml:/etc/quantic.toml:ro", "n4:/home/quantic/.quantic"]
+
+volumes: { n1: {}, n2: {}, n3: {}, n4: {} }
