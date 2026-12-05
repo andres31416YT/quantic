@@ -43,3 +43,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.0
       - run: cargo test -p quantic-testkit --test vectores
+  simulacion:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Solo compila: correr los modelos tarda minutos y sus benchmarks dependen de la máquina.
+      - run: python3 -m py_compile simulacion-red/*.py

@@ -28,7 +28,7 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crate
 | Almacenamiento | RocksDB, poda opcional | `crates/quantic-storage` |
 | Cartera | Semilla única de 24 palabras, derivación KMAC256 endurecida, sin xpub | `crates/quantic-wallet/src/keys.rs` |
 
-Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (su código, `simulacion-red/`, está en los archivos de ese proyecto en claude.ai, no en este repositorio), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
+Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en [`simulacion-red/`](../simulacion-red/)), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
 
 ### Supuestos marcados
 
@@ -142,6 +142,7 @@ quantic/
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
 ├── fuzz/                         # cargo-fuzz (Cargo.toml · fuzz_targets/)
+├── simulacion-red/               # modelos en Python que fijaron los parámetros (scripts + resultados/)
 ├── config/quantic.toml.example
 ├── docker/ Dockerfile · docker-compose.regtest.yml
 └── scripts/ check.sh · package.sh
@@ -188,7 +189,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `kem.rs` | KEM híbrido X25519 + ML-KEM-1024 con combinador al estilo X-Wing |
 | `kdf.rs` | KMAC256 y derivación endurecida de la cartera |
 | `rng.rs` | Aleatoriedad del SO; si falla, aborta (sin respaldo débil) |
-| `benches/firmas.rs` | Criterion: verificación híbrida, para comparar con `bench_firmas.py` de la simulación de red (fuera de este repositorio) |
+| `benches/firmas.rs` | Criterion: verificación híbrida, para comparar con `simulacion-red/bench_firmas.py` |
 
 ### quantic-script ★
 
@@ -239,6 +240,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `docs/adr/` | Seis decisiones de arquitectura (Rust, UTXO con hojas, librerías PQ, transporte propio, RocksDB, ASERT) |
 | `docs/qip/` | Plantilla de propuestas de mejora; toda QIP debe justificar que no baja la seguridad |
 | `spec/vectors/` | Vectores JSON que cualquier otra implementación debe reproducir |
+| `simulacion-red/` | Simulación de capacidad, propagación, defensas, tarifas y minería fusionada; ver su README |
 | `fuzz/` | Objetivos cargo-fuzz: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW |
 | `config/quantic.toml.example` | Todas las opciones con valores seguros |
 | `docker/` | Imagen de dos etapas con usuario sin privilegios; red regtest de 4 nodos |

@@ -1,0 +1,59 @@
+{
+  "fee_equilibrio_usd": {
+    "Lanzamiento 4 MB (2,2 TPS)": {
+      "demanda 1 TPS": 0.001,
+      "demanda 5 TPS": 0.0627,
+      "demanda 20 TPS": 0.3148,
+      "demanda 100 TPS": 1.0257,
+      "demanda 1000 TPS": 3.583
+    },
+    "Fase 1, 8 MB (4,5 TPS)": {
+      "demanda 1 TPS": 0.001,
+      "demanda 5 TPS": 0.0073,
+      "demanda 20 TPS": 0.1553,
+      "demanda 100 TPS": 0.6359,
+      "demanda 1000 TPS": 2.5152
+    },
+    "Fase 2, DAG + Falcon (15 TPS)": {
+      "demanda 1 TPS": 0.001,
+      "demanda 5 TPS": 0.001,
+      "demanda 20 TPS": 0.0182,
+      "demanda 100 TPS": 0.2367,
+      "demanda 1000 TPS": 1.2962
+    },
+    "Fase 3, STARK (280 TPS)": {
+      "demanda 1 TPS": 0.001,
+      "demanda 5 TPS": 0.001,
+      "demanda 20 TPS": 0.001,
+      "demanda 100 TPS": 0.001,
+      "demanda 1000 TPS": 0.1199
+    }
+  },
+  "spam_costo_usd": {
+    "1 h": {
+      "fee_fijo": 8,
+      "tarifa_base": 142.0
+    },
+    "2 h": {
+      "fee_fijo": 16,
+      "tarifa_base": 5000.0
+    },
+    "3 h": {
+      "fee_fijo": 24,
+      "tarifa_base": 171000.0
+    }
+  },
+  "spam_tarifa_base_tras_1h_usd": 0.034,
+  "spam_tarifa_base_tras_3h_usd": 40.2,
+  "sin_fusion_costo_ataque_usd_h": {
+    "ingresos 100 USD/día": 5.2,
+    "ingresos 1000 USD/día": 52.5,
+    "ingresos 10000 USD/día": 525.0,
+    "ingresos 100000 USD/día": 5250.0
+  },
+  "l2_fee_por_pago_usd": {
+    "10 pagos por canal": 0.002,
+    "100 pagos por canal": 0.0002,
+    "1000 pagos por canal": 2e-05
+  }
+}

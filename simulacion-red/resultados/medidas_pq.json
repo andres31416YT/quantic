@@ -1,0 +1,98 @@
+{
+  "hash_us_64B": {
+    "SHA-256": 0.287,
+    "SHA-384": 0.406,
+    "SHA3-256": 0.569,
+    "SHA3-384": 0.524
+  },
+  "firmas": {
+    "ML-DSA-65": {
+      "pk": 1952,
+      "sig": 3309,
+      "verify_us": 152.9
+    },
+    "ML-DSA-87": {
+      "pk": 2592,
+      "sig": 4627,
+      "verify_us": 240.9
+    },
+    "SLH-DSA-SHA2-192s": {
+      "pk": 48,
+      "sig": 16224,
+      "verify_us": 619.8
+    },
+    "SLH-DSA-SHA2-256s": {
+      "pk": 64,
+      "sig": 29792,
+      "verify_us": 707.8
+    }
+  },
+  "tx_bytes": {
+    "Base actual": 10966,
+    "Hashes de 384 bits (SHA3-384)": 11062,
+    "Commit-reveal (compromiso de 64 B por tx)": 11071,
+    "Derivación de llaves solo con hash": 10966,
+    "Checkpoints con ML-DSA-87 + SLH-DSA-256s": 10966,
+    "STARK con parámetros demostrables": 10966,
+    "Alternativa: ML-DSA-87 en cada gasto": 14882,
+    "Todo junto (sin ML-DSA-87)": 11167,
+    "Todo junto + ML-DSA-87": 15083
+  },
+  "tps_4MB_120s": {
+    "Base actual": 3.04,
+    "Hashes de 384 bits (SHA3-384)": 3.013,
+    "Commit-reveal (compromiso de 64 B por tx)": 3.011,
+    "Derivación de llaves solo con hash": 3.04,
+    "Checkpoints con ML-DSA-87 + SLH-DSA-256s": 3.04,
+    "STARK con parámetros demostrables": 3.04,
+    "Alternativa: ML-DSA-87 en cada gasto": 2.24,
+    "Todo junto (sin ML-DSA-87)": 2.985,
+    "Todo junto + ML-DSA-87": 2.21
+  },
+  "tps_cambio_pct": {
+    "Base actual": 0.0,
+    "Hashes de 384 bits (SHA3-384)": -0.9,
+    "Commit-reveal (compromiso de 64 B por tx)": -0.9,
+    "Derivación de llaves solo con hash": 0.0,
+    "Checkpoints con ML-DSA-87 + SLH-DSA-256s": 0.0,
+    "STARK con parámetros demostrables": 0.0,
+    "Alternativa: ML-DSA-87 en cada gasto": -26.3,
+    "Todo junto (sin ML-DSA-87)": -1.8,
+    "Todo junto + ML-DSA-87": -27.3
+  },
+  "checkpoint_bytes": 190687,
+  "checkpoint_pct_del_espacio": 0.159,
+  "checkpoint_verify_ms": 4.74,
+  "cpu_bloque_s": {
+    "ML-DSA-65": 0.032,
+    "ML-DSA-87": 0.036
+  },
+  "adelantamiento_sin_commit_pct": {
+    "10s": 92.0,
+    "30s": 77.88,
+    "60s": 60.65,
+    "120s": 36.79,
+    "300s": 8.21,
+    "600s": 0.67,
+    "1800s": 0.0
+  },
+  "adelantamiento_con_commit_pct": {
+    "atacante 0% hashrate": 0.0,
+    "atacante 10% hashrate": 0.0,
+    "atacante 30% hashrate": 0.1875
+  },
+  "seguridad_hash_log2": {
+    "256 bits": {
+      "preimagen_clasica": 256,
+      "preimagen_grover": 128,
+      "colision_clasica": 128,
+      "colision_cuantica_BHT": 85
+    },
+    "384 bits": {
+      "preimagen_clasica": 384,
+      "preimagen_grover": 192,
+      "colision_clasica": 192,
+      "colision_cuantica_BHT": 128
+    }
+  }
+}

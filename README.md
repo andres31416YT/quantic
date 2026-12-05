@@ -13,6 +13,7 @@ con Bitcoin, modelo UTXO y firmas híbridas Schnorr + ML-DSA-87.
 | `crates/` | Código del nodo, la cartera y la CLI (Rust, workspace de Cargo) |
 | `docs/` | Arquitectura, reglas de consenso, protocolo P2P, RPC, modelo de amenazas, ADR y QIP |
 | `spec/vectors/` | Vectores de prueba de consenso (JSON) compartidos con otras implementaciones |
+| `simulacion-red/` | Simulación en Python que fijó los parámetros de la red (scripts, figuras y resultados) |
 | `fuzz/` | Objetivos de fuzzing (cargo-fuzz) para decodificadores y validación |
 | `config/` | Configuración de ejemplo y parámetros de red |
 | `docker/` | Imagen reproducible del nodo y red regtest de 4 nodos |
