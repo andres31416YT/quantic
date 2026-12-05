@@ -1,11 +1,63 @@
 //! Mensajes del protocolo. Cada trama descifrada = tipo (1 B) ‖ carga canónica.
+//!
+//! Todas las listas se decodifican con su tope ([`crate::MAX_ADDR`], [`crate::MAX_INV`],
+//! [`crate::MAX_HEADERS`], [`crate::MAX_LOCATOR`]) **antes** de reservar memoria.
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+
 use quantic_primitives::{
     Block, BlockHeader, Decodable, DecodeError, Encodable, Hash48, Transaction,
     encode::{Reader, write_varint},
 };
 
-/// Versión del protocolo.
-pub const PROTOCOL_VERSION: u32 = 1;
+use crate::{MAX_ADDR, MAX_HEADERS, MAX_INV, MAX_LOCATOR};
+
+/// Versión del protocolo. La 2 agrega `timestamp`, `addr_from` y `relay` a `version`, y los
+/// mensajes `getaddr`, `addr`, `notfound` y `sendheaders`.
+pub const PROTOCOL_VERSION: u32 = 2;
+/// Versión mínima aceptada de un par; con menos, se desconecta sin penalizar.
+pub const MIN_PEER_PROTO_VERSION: u32 = 2;
+
+/// Etiqueta del mensaje `addr` (para distinguir su exceso de tamaño de un mensaje mal formado).
+pub const TAG_ADDR: u8 = 13;
+
+/// Dirección anunciada en `addr`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AddrEntry {
+    /// Última vez que se vio activa (segundos Unix).
+    pub time: u64,
+    /// Bits de servicios.
+    pub services: u64,
+    /// Dirección y puerto.
+    pub addr: SocketAddr,
+}
+
+/// Codifica una dirección como IPv6 de 16 B (IPv4 va mapeada) más el puerto.
+fn encode_sockaddr(a: &SocketAddr, o: &mut Vec<u8>) {
+    let v6 = match a.ip() {
+        IpAddr::V4(v) => v.to_ipv6_mapped(),
+        IpAddr::V6(v) => v,
+    };
+    o.extend_from_slice(&v6.octets());
+    a.port().encode(o);
+}
+
+fn decode_sockaddr(r: &mut Reader<'_>) -> Result<SocketAddr, DecodeError> {
+    let ip = Ipv6Addr::from(r.array::<16>()?);
+    let port = u16::decode(r)?;
+    let ip = match ip.to_ipv4_mapped() {
+        Some(v4) => IpAddr::V4(v4),
+        None => IpAddr::V6(ip),
+    };
+    Ok(SocketAddr::new(ip, port))
+}
+
+fn decode_bool(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
+    match u8::decode(r)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(DecodeError::Invalid("booleano")),
+    }
+}
 
 /// Tipo de inventario.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,10 +77,16 @@ pub enum Message {
         version: u32,
         /// Bits de servicios (1 = nodo completo).
         services: u64,
-        /// Altura de la punta.
+        /// Altura de la punta al conectar.
         height: u64,
+        /// Reloj del emisor (segundos Unix).
+        timestamp: u64,
+        /// Dirección con la que el emisor se anuncia.
+        addr_from: SocketAddr,
         /// Nonce para detectar autoconexiones.
         nonce: u64,
+        /// `false`: el par no quiere que le retransmitamos transacciones (solo bloques).
+        relay: bool,
     },
     /// Confirmación de versión.
     Verack,
@@ -52,6 +110,14 @@ pub enum Message {
     CmpctBlock(Vec<u8>),
     /// Checkpoint firmado (se reenvía tal cual).
     Checkpoint(Vec<u8>),
+    /// Pedido de direcciones.
+    GetAddr,
+    /// Direcciones conocidas (máx. [`MAX_ADDR`]).
+    Addr(Vec<AddrEntry>),
+    /// Objetos pedidos que no tenemos.
+    NotFound(Vec<(InvKind, Hash48)>),
+    /// Pide que los bloques nuevos se anuncien con `headers` en vez de `inv`.
+    SendHeaders,
 }
 
 impl Message {
@@ -69,6 +135,10 @@ impl Message {
             Message::Tx(_) => 9,
             Message::CmpctBlock(_) => 10,
             Message::Checkpoint(_) => 11,
+            Message::GetAddr => 12,
+            Message::Addr(_) => TAG_ADDR,
+            Message::NotFound(_) => 14,
+            Message::SendHeaders => 15,
         }
     }
 
@@ -80,16 +150,22 @@ impl Message {
                 version,
                 services,
                 height,
+                timestamp,
+                addr_from,
                 nonce,
+                relay,
             } => {
                 version.encode(&mut o);
                 services.encode(&mut o);
                 height.encode(&mut o);
+                timestamp.encode(&mut o);
+                encode_sockaddr(addr_from, &mut o);
                 nonce.encode(&mut o);
+                o.push(u8::from(*relay));
             }
-            Message::Verack => {}
+            Message::Verack | Message::GetAddr | Message::SendHeaders => {}
             Message::Ping(n) | Message::Pong(n) => n.encode(&mut o),
-            Message::Inv(v) | Message::GetData(v) => {
+            Message::Inv(v) | Message::GetData(v) | Message::NotFound(v) => {
                 write_varint(&mut o, v.len() as u64);
                 for (k, h) in v {
                     o.push(*k as u8);
@@ -101,6 +177,14 @@ impl Message {
             Message::Block(b) => b.encode(&mut o),
             Message::Tx(t) => t.encode(&mut o),
             Message::CmpctBlock(b) | Message::Checkpoint(b) => o.extend_from_slice(b),
+            Message::Addr(v) => {
+                write_varint(&mut o, v.len() as u64);
+                for e in v {
+                    e.time.encode(&mut o);
+                    e.services.encode(&mut o);
+                    encode_sockaddr(&e.addr, &mut o);
+                }
+            }
         }
         o
     }
@@ -110,7 +194,7 @@ impl Message {
         let (&tag, rest) = b.split_first().ok_or(DecodeError::UnexpectedEof)?;
         let mut r = Reader::new(rest);
         let inv = |r: &mut Reader<'_>| -> Result<Vec<(InvKind, Hash48)>, DecodeError> {
-            let n = r.len_prefix(50_000)?;
+            let n = r.len_prefix(MAX_INV as u64)?;
             (0..n)
                 .map(|_| {
                     let k = match u8::decode(r)? {
@@ -127,25 +211,50 @@ impl Message {
                 version: u32::decode(&mut r)?,
                 services: u64::decode(&mut r)?,
                 height: u64::decode(&mut r)?,
+                timestamp: u64::decode(&mut r)?,
+                addr_from: decode_sockaddr(&mut r)?,
                 nonce: u64::decode(&mut r)?,
+                relay: decode_bool(&mut r)?,
             },
             1 => Message::Verack,
             2 => Message::Ping(u64::decode(&mut r)?),
             3 => Message::Pong(u64::decode(&mut r)?),
             4 => Message::Inv(inv(&mut r)?),
             5 => Message::GetData(inv(&mut r)?),
-            6 => Message::GetHeaders(Vec::decode(&mut r)?),
+            6 => {
+                let n = r.len_prefix(MAX_LOCATOR as u64)?;
+                let v = (0..n)
+                    .map(|_| Hash48::decode(&mut r))
+                    .collect::<Result<_, _>>()?;
+                Message::GetHeaders(v)
+            }
             7 => {
-                let h = Vec::<BlockHeader>::decode(&mut r)?;
-                if h.len() > 2000 {
-                    return Err(DecodeError::TooLong(h.len() as u64));
-                }
-                Message::Headers(h)
+                let n = r.len_prefix(MAX_HEADERS as u64)?;
+                let v = (0..n)
+                    .map(|_| BlockHeader::decode(&mut r))
+                    .collect::<Result<_, _>>()?;
+                Message::Headers(v)
             }
             8 => Message::Block(Box::new(Block::decode(&mut r)?)),
             9 => Message::Tx(Box::new(Transaction::decode(&mut r)?)),
             10 => return Ok(Message::CmpctBlock(rest.to_vec())),
             11 => return Ok(Message::Checkpoint(rest.to_vec())),
+            12 => Message::GetAddr,
+            TAG_ADDR => {
+                let n = r.len_prefix(MAX_ADDR as u64)?;
+                let v = (0..n)
+                    .map(|_| {
+                        Ok(AddrEntry {
+                            time: u64::decode(&mut r)?,
+                            services: u64::decode(&mut r)?,
+                            addr: decode_sockaddr(&mut r)?,
+                        })
+                    })
+                    .collect::<Result<_, DecodeError>>()?;
+                Message::Addr(v)
+            }
+            14 => Message::NotFound(inv(&mut r)?),
+            15 => Message::SendHeaders,
             _ => return Err(DecodeError::Invalid("tipo de mensaje")),
         };
         if !r.is_empty() {
@@ -159,19 +268,127 @@ impl Message {
 mod tests {
     use super::*;
 
+    fn version() -> Message {
+        Message::Version {
+            version: PROTOCOL_VERSION,
+            services: 1,
+            height: 42,
+            timestamp: 1_700_000_000,
+            addr_from: "203.0.113.7:9733"
+                .parse()
+                .unwrap_or_else(|_| unreachable!()),
+            nonce: 7,
+            relay: true,
+        }
+    }
+
+    fn addr(s: &str) -> SocketAddr {
+        s.parse().unwrap_or_else(|_| unreachable!())
+    }
+
     #[test]
     fn ida_y_vuelta() {
         for m in [
-            Message::Version {
-                version: 1,
-                services: 1,
-                height: 42,
-                nonce: 7,
-            },
+            version(),
+            Message::Verack,
             Message::Ping(9),
+            Message::Pong(9),
             Message::Inv(vec![(InvKind::Block, Hash48([1; 48]))]),
+            Message::GetData(vec![(InvKind::Tx, Hash48([2; 48]))]),
+            Message::NotFound(vec![(InvKind::Tx, Hash48([3; 48]))]),
+            Message::GetHeaders(vec![Hash48([4; 48]); MAX_LOCATOR]),
+            Message::GetAddr,
+            Message::SendHeaders,
+            Message::Addr(vec![
+                AddrEntry {
+                    time: 1,
+                    services: 1,
+                    addr: addr("198.51.100.1:9733"),
+                },
+                AddrEntry {
+                    time: 2,
+                    services: 0,
+                    addr: addr("[2001:db8::1]:19733"),
+                },
+            ]),
         ] {
-            assert_eq!(Message::decode(&m.encode()).unwrap(), m);
+            let got = Message::decode(&m.encode());
+            assert_eq!(got, Ok(m));
         }
+    }
+
+    /// La codificación es estable: cambiarla rompe la compatibilidad entre versiones.
+    #[test]
+    fn codificacion_estable_de_addr() {
+        let m = Message::Addr(vec![AddrEntry {
+            time: 0x0102,
+            services: 1,
+            addr: addr("1.2.3.4:9733"),
+        }]);
+        let hex: String = m.encode().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "0d01\
+             0201000000000000\
+             0100000000000000\
+             00000000000000000000ffff01020304\
+             0526"
+        );
+    }
+
+    #[test]
+    fn version_con_relay_invalido_se_rechaza() {
+        let mut b = version().encode();
+        if let Some(last) = b.last_mut() {
+            *last = 2;
+        }
+        assert!(Message::decode(&b).is_err());
+    }
+
+    fn over_limit(tag: u8, n: usize) -> Vec<u8> {
+        // Solo el prefijo de longitud: el tope debe saltar antes de leer (o reservar) nada.
+        let mut b = vec![tag];
+        write_varint(&mut b, n as u64);
+        b
+    }
+
+    #[test]
+    fn topes_por_mensaje() {
+        assert_eq!(
+            Message::decode(&over_limit(TAG_ADDR, MAX_ADDR + 1)),
+            Err(DecodeError::TooLong(MAX_ADDR as u64 + 1))
+        );
+        for tag in [4, 5, 14] {
+            assert_eq!(
+                Message::decode(&over_limit(tag, MAX_INV + 1)),
+                Err(DecodeError::TooLong(MAX_INV as u64 + 1))
+            );
+        }
+        assert_eq!(
+            Message::decode(&over_limit(7, MAX_HEADERS + 1)),
+            Err(DecodeError::TooLong(MAX_HEADERS as u64 + 1))
+        );
+        assert_eq!(
+            Message::decode(&over_limit(6, MAX_LOCATOR + 1)),
+            Err(DecodeError::TooLong(MAX_LOCATOR as u64 + 1))
+        );
+        // Un número enorme declarado no reserva memoria: falla de inmediato.
+        assert!(Message::decode(&over_limit(TAG_ADDR, u32::MAX as usize)).is_err());
+    }
+
+    #[test]
+    fn addr_en_el_limite_se_acepta() {
+        let v = vec![
+            AddrEntry {
+                time: 1,
+                services: 1,
+                addr: addr("10.0.0.1:1"),
+            };
+            MAX_ADDR
+        ];
+        assert_eq!(
+            Message::decode(&Message::Addr(v.clone()).encode()),
+            Ok(Message::Addr(v))
+        );
     }
 }

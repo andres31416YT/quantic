@@ -19,3 +19,5 @@ quantic-wallet.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+quantic-p2p.workspace = true
+tokio.workspace = true
