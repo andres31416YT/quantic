@@ -9,7 +9,7 @@ jobs:
     strategy:
       matrix: { target: [decode_tx, decode_block, decode_message, verify_input, auxpow] }
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
       - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=1800
