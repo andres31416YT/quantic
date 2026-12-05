@@ -12,11 +12,11 @@ jobs:
           - { os: macos-15, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.0
       - run: cargo build --release --locked -p quantic-node -p quantic-cli --features quantic-node/production --target ${{ matrix.target }}
       - run: scripts/package.sh ${{ matrix.target }}
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with: { subject-path: "dist/*" }
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with: { files: "dist/*" }
