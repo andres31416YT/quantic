@@ -1,23 +1,12 @@
 # Arquitectura
 
-```
-                 quantic-cli ──HTTP/JSON-RPC──┐
-                                              ▼
- pares P2P ⇄ quantic-p2p ⇄ quanticd (quantic-node) ⇄ quantic-rpc
-                               │
-           ┌───────────────────┼────────────────────┐
-           ▼                   ▼                    ▼
-   quantic-mempool     quantic-chainstate     quantic-wallet
-           │                   │
-           └──────► quantic-consensus ◄────────────┘
-                     │        │
-              quantic-script  │
-                     │        │
-                quantic-crypto ◄── quantic-primitives
-                               quantic-storage (RocksDB)
-```
+![Capas del workspace: cada capa depende solo de las de abajo](img/capas-workspace.png)
 
-Reglas de dependencia (se comprueban en CI con `cargo tree`):
+Las capas sombreadas (`quantic-consensus`, `quantic-script`, `quantic-crypto`, `quantic-primitives`) son de consenso: cambiarlas exige QIP. `quantic-testkit` (solo pruebas) usa todas las capas.
+
+En ejecución, `quanticd` (`quantic-node`) integra P2P, RPC, mempool y estado de cadena; `quantic-cli` habla con él por JSON-RPC sobre HTTP.
+
+Reglas de dependencia (las hace cumplir la revisión de PR; `cargo tree -i <crate>` muestra quién depende de cada crate):
 
 1. `quantic-consensus` no depende de red, disco ni reloj: recibe todo por parámetros y traits.
 2. Solo `quantic-crypto` importa librerías criptográficas.
