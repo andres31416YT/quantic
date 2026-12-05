@@ -934,6 +934,10 @@ impl ConnMan {
 
     /// El nodo avisa que su punta cambió.
     pub fn set_tip(&self, height: u64) {
+        // La altura que anuncia `version` (compartida por todas las conexiones).
+        self.ctx_full
+            .height
+            .store(height, std::sync::atomic::Ordering::Relaxed);
         let mut st = self.state.lock();
         if height != st.tip_height {
             st.tip_height = height;

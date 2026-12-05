@@ -4,7 +4,12 @@
 
 | Método | Parámetros | Devuelve |
 | --- | --- | --- |
-| `getblockchaininfo` | – | red, altura, punta, modo seguro, tarifa base |
+| `getblockchaininfo` | – | red, altura, punta, trabajo acumulado, encabezados, modo seguro, tarifa base |
+| `getbestblockhash` | – | id de la punta activa |
+| `getblockhash` | altura | id en la cadena activa |
+| `getblockheader` | id | encabezado, altura, confirmaciones (−1 fuera de la cadena activa), trabajo acumulado, estado |
+| `getchaintips` | – | puntas de todas las ramas: `active`, `valid-fork`, `headers-only`, `invalid` |
+| `generatetoaddress` | n (≤ 1.000), dirección | ids de los bloques minados. **Solo regtest** |
 | `getblock` | id, verbosidad | bloque |
 | `getrawtransaction` | txid | tx en hex |
 | `sendrawtransaction` | tx en hex | txid |
@@ -19,4 +24,4 @@
 | `getcheckpointstatus` | – | último checkpoint, firmantes, caducidad |
 | `getauxblock` | – | id de bloque a comprometer, objetivo, etiqueta |
 | `submitauxblock` | id, auxpow en hex | aceptado / motivo |
-| `getsafemode` | – | verdadero si el nodo está en modo seguro |
+| `getsafemode` | – | `false`, o la altura de la bifurcación, la profundidad y la punta que no se siguió |

@@ -3002,11 +3002,14 @@ name = "quantic-chainstate"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
+ "proptest",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
  "quantic-storage",
+ "ruint",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3085,6 +3088,7 @@ dependencies = [
  "quantic-primitives",
  "quantic-rpc",
  "quantic-storage",
+ "quantic-wallet",
  "serde",
  "serde_json",
  "tokio",
