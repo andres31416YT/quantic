@@ -1,0 +1,19 @@
+supply {4: 6307200.0, 8: 9460800.0, 12: 11037600.0, 16: 11826000.0, 20: 12220200.0, 24: 12535560.0, 30: 13008600.0, 40: 13797000.0, 50: 14585400.0, 100: 18527400.0}
+tail starts halving 5 year 20
+inflation y21 0.6451612903225806 y50 0.5405405405405406
+years to 30M 245.51750380517504
+S9 demanda 3 MB L/2 -> L,usado,tarifa base(quanta/vB) (4, 2.0, 21.3)
+S9 demanda 3 MB 4MB fijo -> L,usado,tarifa base(quanta/vB) (4, 3.0, 1.0)
+S9 demanda 3 MB max/1.25 -> L,usado,tarifa base(quanta/vB) (4, 3.0, 1.0)
+S9 demanda 6 MB L/2 -> L,usado,tarifa base(quanta/vB) (4, 2.0, 55.9)
+S9 demanda 6 MB 4MB fijo -> L,usado,tarifa base(quanta/vB) (5.0, 4.0, 21.3)
+S9 demanda 6 MB max/1.25 -> L,usado,tarifa base(quanta/vB) (7.5, 6.0, 1.0)
+S9 demanda 10 MB L/2 -> L,usado,tarifa base(quanta/vB) (4, 2.0, 81.5)
+S9 demanda 10 MB 4MB fijo -> L,usado,tarifa base(quanta/vB) (5.0, 4.0, 46.8)
+S9 demanda 10 MB max/1.25 -> L,usado,tarifa base(quanta/vB) (8.0, 6.4, 23.3)
+S7 hl 0.5 días, hashrate x 0.5 {'primeras200_media_min': 3.3, 'bloques_hasta_recuperar': 77, 'horas_recuperar': 5.6, 'std_normal_s': 120, 'tras_volver_media_s': 70}
+S7 hl 0.5 días, hashrate x 0.1 {'primeras200_media_min': 8.9, 'bloques_hasta_recuperar': 309, 'horas_recuperar': 38.1, 'std_normal_s': 120, 'tras_volver_media_s': 15}
+S7 hl 1 días, hashrate x 0.5 {'primeras200_media_min': 3.6, 'bloques_hasta_recuperar': 77, 'horas_recuperar': 6.0, 'std_normal_s': 120, 'tras_volver_media_s': 67}
+S7 hl 1 días, hashrate x 0.1 {'primeras200_media_min': 11.7, 'bloques_hasta_recuperar': 578, 'horas_recuperar': 72.9, 'std_normal_s': 120, 'tras_volver_media_s': 14}
+S7 hl 2 días, hashrate x 0.5 {'primeras200_media_min': 3.8, 'bloques_hasta_recuperar': 78, 'horas_recuperar': 6.5, 'std_normal_s': 120, 'tras_volver_media_s': 66}
+S7 hl 2 días, hashrate x 0.1 {'primeras200_media_min': 14.5, 'bloques_hasta_recuperar': 1116, 'horas_recuperar': 144.4, 'std_normal_s': 120, 'tras_volver_media_s': 14}

@@ -36,6 +36,7 @@ cambian los tiempos medidos (`bench_firmas.py`, `evaluacion_pq.py` y los de ML-K
 | `bloque_adaptativo.py` | Límite adaptativo 4–8 MB frente a límites fijos | `15_bloque_adaptativo.png`, `bloque_adaptativo.json` |
 | `mejoras.py` | Mejoras que no bajan la seguridad: ML-KEM-1024, fusión, modo seguro | `16_fusion_capital.png`, `mejoras.json` |
 | `cifrado_overhead.py` | Costo del transporte cifrado en la propagación | Solo imprime; recibe la carpeta de `parametros.py` |
+| `simulacion_s1_s13.py` | Emisión (S1), objetivo de la tarifa base (S9) y vida media de ASERT (S7) | `s1_s13.txt` (salida impresa) |
 
 `velocidad.py` y `lanzamiento_8mb.py` importan `simulacion.py`, así que también regeneran las
 figuras 1–7.
@@ -48,6 +49,9 @@ figuras 1–7.
 | Tiempos de `bench_firmas.py` | Comparar con `cargo bench -p quantic-crypto` (`benches/firmas.rs`) |
 | Bloque adaptativo y tarifa base | `crates/quantic-consensus/src/blocksize.rs`, `fees.rs` |
 | Confirmaciones 7 / 12 / 21 | `crates/quantic-wallet/src/policy.rs` |
+| Suministro de S1 (~12,22 M en la cola, 30 M hacia el año 245) y vida media de 12 h de S7 (~38 h de recuperación frente a ~144 h) | `emission.rs`, `params.rs`; tabla S1–S13 de la especificación |
+
+**Límite de `simulacion_s1_s13.py`:** la parte de S9 modela demanda real con elasticidad, no un atacante. No mide cuánto cuesta llenar bloques con spam a tarifa mínima con el objetivo de 6,4 MB; eso queda para el issue #19.
 
 ## Versiones de los parámetros
 
