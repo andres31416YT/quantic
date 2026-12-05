@@ -137,6 +137,7 @@ quantic/
 ├── docs/
 │   ├── architecture.md · consensus-rules.md · p2p-protocol.md · rpc.md · threat-model.md
 │   ├── especificacion-repositorio.md   # este documento
+│   ├── img/                     # diagramas de capas y hoja de ruta
 │   ├── adr/0001-rust … 0006-asert.md
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
@@ -150,14 +151,17 @@ quantic/
 
 Cada crate tiene una sola responsabilidad y depende solo de los que están debajo de él: `primitives` → `crypto` → `script` → `consensus` → (`chainstate`, `mempool`, `wallet`) → `node`. Las reglas de consenso no tocan red, disco ni reloj, así se prueban de forma determinista.
 
-```text
-quantic-node · quantic-cli · quantic-testkit          binarios y pruebas e2e
-quantic-chainstate · quantic-mempool · quantic-wallet · quantic-p2p
-quantic-consensus ★
-quantic-script ★
-quantic-crypto ★
-quantic-primitives ★          quantic-storage · quantic-rpc (sin dependencias internas)
-```
+![Capas del workspace: cada capa depende solo de las de abajo](img/capas-workspace.png)
+
+| Capa | Crates |
+| --- | --- |
+| Binarios | `quanticd` (nodo completo), `quantic-cli` (cliente y cartera) |
+| Servicios | `quantic-p2p` (X25519 + ML-KEM-1024), `quantic-rpc` (JSON-RPC con token), `quantic-mempool` (orden por propina), `quantic-wallet` (24 palabras, KMAC256) |
+| Estado | `quantic-chainstate` (UTXO y deshacer), `quantic-storage` (RocksDB, lotes atómicos) |
+| Consenso ★ | `quantic-consensus` (PoW y AuxPoW, ASERT, bloque 4–8 MB, tarifas, reorg ≤ 20, checkpoints) |
+| Base criptográfica ★ | `quantic-script` (hojas y sighash), `quantic-crypto` (ML-DSA, SLH-DSA, KEM), `quantic-primitives` (tipos y codificación) |
+
+`quantic-testkit` (solo pruebas) usa todas las capas. Solo `quantic-crypto` importa librerías criptográficas.
 
 Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como regla y la revisión de PR la hace cumplir.
 
@@ -508,7 +512,17 @@ MIT o Apache-2.0 a elección del usuario, como el resto del ecosistema Rust. Apa
 
 El esqueleto ya cubre las reglas de consenso, la criptografía y el transporte; la fase 0 completa lo que falta para que dos nodos sincronicen una cadena real. Ninguna fase se adelanta: cada una tiene una puerta que debe cumplirse antes.
 
-> Pendiente: el diagrama de la hoja de ruta (4 etapas y 3 puertas) no se exportó con el documento; reponerlo desde el original.
+![Hoja de ruta: 4 etapas y 3 puertas](img/hoja-de-ruta.png)
+
+Propuesta de hoja de ruta; sin fechas hasta estimar la fase 0. Cada fase empieza solo cuando su puerta se cumple.
+
+1. **Fase 0 · Núcleo completo.** Índice de bloques, sincronización por encabezados, bloques compactos, poda, RPC completa con `getauxblock`. Pruebas diferenciales de ML-DSA (Wycheproof, ACVP), red regtest de 4 nodos, benchmarks reales.
+   - *Puerta:* auditoría externa de `crypto`, `script` y `consensus` sin hallazgos críticos abiertos.
+2. **Fase 1 · Testnet pública.** Minería fusionada con la testnet de Bitcoin, ceremonia de checkpoints de prueba, límite adaptativo medido. Carteras de terceros, explorador de bloques, pools piloto.
+   - *Puerta:* 3 meses sin división de consenso, segunda auditoría, pools con ≥ 10 % del hashrate de BTC comprometidos.
+3. **Lanzamiento de mainnet.** Génesis, ceremonia de 7 custodios, checkpoints horarios, verificación doble obligatoria. Bloques de 120 s con límite 4–8 MB, 7 confirmaciones por defecto.
+   - *Puerta:* GHOSTDAG validado en testnet y QIP aprobada (Falcon-1024 solo con FIPS 206 publicado).
+4. **Fases 2 y 3 del diseño.** Fase 2: GHOSTDAG con bloques de 1 MB cada 10 s y ML-DSA-87; Falcon-1024 cuando esté estandarizado. Fase 3: prueba STARK por bloque, solo con parámetros de seguridad demostrables.
 
 ### Tareas de la fase 0
 
