@@ -66,6 +66,29 @@ async fn resolve(list: &[String], default_port: u16) -> Vec<std::net::SocketAddr
     out
 }
 
+/// Semillas mínimas de mainnet: sin ellas un nodo nuevo no tiene forma de encontrar pares.
+const MIN_DNS_SEEDS: usize = 3;
+/// Lista fija mínima de mainnet.
+const MIN_FIXED_SEEDS: usize = 6;
+
+/// Un binario de producción no arranca mainnet sin forma de encontrar pares: hacen falta al
+/// menos 3 semillas DNS o 6 direcciones fijas.
+fn check_bootstrap(params: &ChainParams) -> anyhow::Result<()> {
+    if cfg!(feature = "production")
+        && params.network == quantic_consensus::Network::Mainnet
+        && params.dns_seeds.len() < MIN_DNS_SEEDS
+        && params.fixed_seeds.len() < MIN_FIXED_SEEDS
+    {
+        anyhow::bail!(
+            "mainnet sin semillas: hacen falta ≥ {MIN_DNS_SEEDS} semillas DNS o ≥ {MIN_FIXED_SEEDS} \
+             direcciones fijas en ChainParams (hay {} y {})",
+            params.dns_seeds.len(),
+            params.fixed_seeds.len()
+        );
+    }
+    Ok(())
+}
+
 /// Espera Ctrl-C o SIGTERM (`docker stop`).
 async fn shutdown_signal() {
     #[cfg(unix)]
@@ -136,6 +159,7 @@ async fn main() -> anyhow::Result<()> {
             "mainnet exige compilar con --features production (RocksDB + verificación doble)"
         );
     }
+    check_bootstrap(&params)?;
     let chain = ChainState::new(open_store(&cfg)?);
     let height = Arc::new(AtomicU64::new(chain.tip_height()));
     info!(network = cfg.network, p2p = %cfg.listen, rpc = %cfg.rpc_listen, "iniciando quanticd");
@@ -159,6 +183,21 @@ async fn main() -> anyhow::Result<()> {
         seeds: resolve(&cfg.seeds, port).await,
         datadir: Some(cfg.datadir.clone()),
         advertise: (!cfg.listen.ip().is_unspecified()).then_some(cfg.listen),
+        dns_seeds: params.dns_seeds.iter().map(|s| (*s).to_string()).collect(),
+        fixed_seeds: params.fixed_seeds.to_vec(),
+        dnsseed: cfg.dnsseed,
+        fixedseeds: cfg.fixedseeds,
+        resolver: if cfg.dnsseed && !params.dns_seeds.is_empty() {
+            match quantic_p2p::dns::HickorySeedResolver::system() {
+                Ok(r) => Some(Arc::new(r)),
+                Err(e) => {
+                    tracing::warn!("sin resolvedor DNS ({e}); no se usarán semillas DNS");
+                    None
+                }
+            }
+        } else {
+            None
+        },
         ..ConnManConfig::default()
     };
     let (tx, mut rx) = mpsc::channel(1024);
@@ -205,4 +244,31 @@ async fn main() -> anyhow::Result<()> {
     }
     connman.shutdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regtest_y_testnet_arrancan_sin_semillas() {
+        assert!(check_bootstrap(&ChainParams::regtest()).is_ok());
+        assert!(check_bootstrap(&ChainParams::testnet()).is_ok());
+    }
+
+    /// Falla a propósito mientras mainnet no tenga semillas: así no se puede dar por bueno un
+    /// binario de producción de mainnet sin forma de arrancar. Correr con
+    /// `cargo test -p quantic-node --features production`.
+    #[cfg(feature = "production")]
+    #[test]
+    fn mainnet_de_produccion_tiene_semillas() {
+        let p = ChainParams::mainnet();
+        assert!(
+            p.dns_seeds.len() >= MIN_DNS_SEEDS || p.fixed_seeds.len() >= MIN_FIXED_SEEDS,
+            "mainnet tiene {} semillas DNS y {} fijas",
+            p.dns_seeds.len(),
+            p.fixed_seeds.len()
+        );
+        assert!(check_bootstrap(&p).is_ok());
+    }
 }

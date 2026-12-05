@@ -17,7 +17,7 @@ quantic-consensus.workspace = true
 quantic-chainstate.workspace = true
 quantic-storage.workspace = true
 quantic-mempool.workspace = true
-quantic-p2p.workspace = true
+quantic-p2p = { workspace = true, features = ["dns"] }
 quantic-rpc.workspace = true
 tokio.workspace = true
 clap.workspace = true

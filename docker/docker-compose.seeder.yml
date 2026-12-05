@@ -1,0 +1,16 @@
+# Sembrador DNS (opcional). Uso:
+#   docker compose -f docker/docker-compose.seeder.yml up -d
+# Antes: copie config/quantic-seeder.toml.example a config/quantic-seeder.toml y ajústelo.
+services:
+  seeder:
+    build: { context: .., dockerfile: docker/Dockerfile.seeder }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["53:5353/udp", "53:5353/tcp"]
+    volumes:
+      - ../config/quantic-seeder.toml:/etc/quantic-seeder.toml:ro
+      - seeder-data:/var/lib/quantic-seeder
+volumes:
+  seeder-data:

@@ -92,3 +92,10 @@ minuto; el cupo se libera al llegar a `Listo`.
 - **Regtest** (`allow_same_netgroup`): permite varias salientes al mismo /16, direcciones locales
   y muchas entrantes desde la misma IP, para probar varios nodos en `127.0.0.1`. En mainnet y
   testnet es `false` (hay una prueba que lo exige).
+
+## Arranque sin pares
+
+Anclas → `peers.dat` → semillas DNS (todas, a los 11 s o con < 1.000 direcciones; solo con DNSSEC
+válido; ≤ 256 por semilla; cada semilla es su propio grupo de origen) → lista fija (a los 60 s).
+Con salientes sanas no se vuelven a usar. Detalles y operación del sembrador en
+[`seeder.md`](seeder.md).

@@ -1,0 +1,10 @@
+# Sembrador DNS de Quantic. Ver docs/seeder.md.
+network     = "testnet"                       # mainnet | testnet | regtest
+zone        = "seed.testnet.quantic.example." # zona delegada a este servidor (punto final)
+ns          = "ns1.quantic.example."          # nombre de este servidor (registro NS)
+mbox        = "hostmaster.quantic.example."   # responsable, formato SOA
+dns_listen  = "0.0.0.0:5353"                  # sin privilegios; publique el 53 afuera
+datadir     = "/var/lib/quantic-seeder"       # zsk.pk8 (llave de la zona) y seeds.dat
+seeds       = []                              # "ip:puerto" para empezar a rastrear
+concurrency = 64                              # sondeos simultáneos (1-1024)
+refresh_secs = 30                             # cada cuánto se rearma y refirma la zona

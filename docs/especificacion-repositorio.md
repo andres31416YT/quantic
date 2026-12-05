@@ -4,7 +4,7 @@ Dec 5, 2026 · @Tesis
 
 ## Resumen y alcance
 
-Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crates: un nodo completo `quanticd`, una cartera `quantic-wallet`, una CLI `quantic-cli` y librerías separadas para criptografía, consenso, red, almacenamiento y mempool. Este documento dice qué va en cada carpeta y archivo, qué librerías usar y por qué, e incluye el código base de los módulos críticos. El libro blanco (qué es Quantic y por qué es seguro) va en otro documento; aquí solo está cómo se construye.
+Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 14 crates: un nodo completo `quanticd`, un sembrador DNS `quantic-seeder`, una cartera `quantic-wallet`, una CLI `quantic-cli` y librerías separadas para criptografía, consenso, red, almacenamiento y mempool. Este documento dice qué va en cada carpeta y archivo, qué librerías usar y por qué, e incluye el código base de los módulos críticos. El libro blanco (qué es Quantic y por qué es seguro) va en otro documento; aquí solo está cómo se construye.
 
 **Regla del proyecto:** ningún cambio de código puede bajar la seguridad (categoría NIST, umbral de ataque o defensas). Toda optimización debe dejar intactas las reglas de consenso de la tabla siguiente.
 
@@ -95,7 +95,7 @@ El repositorio tiene 130 archivos (sin contar este documento, que vive en `docs/
 
 ```text
 quantic/
-├── Cargo.toml                    # workspace: 13 crates, versiones fijadas, perfiles, lints
+├── Cargo.toml                    # workspace: 14 crates, versiones fijadas, perfiles, lints
 ├── Cargo.lock                    # se versiona (binarios reproducibles)
 ├── rust-toolchain.toml           # Rust 1.97.0 fijo
 ├── rustfmt.toml · clippy.toml    # estilo y umbrales
@@ -132,7 +132,8 @@ quantic/
 │   │   └── src/ lib.rs · keys.rs · address.rs · builder.rs · policy.rs
 │   ├── quantic-node/             # binario quanticd (main.rs · config.rs · node.rs)
 │   ├── quantic-cli/              # binario quantic-cli
-│   └── quantic-testkit/          # utilidades regtest + pruebas de punta a punta
+│   ├── quantic-testkit/          # utilidades regtest + pruebas de punta a punta
+│   └── quantic-seeder/           # sembrador DNS (rastreador + DNS firmado)
 │       └── tests/ gasto_hibrido.rs · vectores.rs
 │   (cada crate lleva Cargo.toml y README.md)
 ├── docs/
@@ -227,6 +228,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `quantic-wallet` | `keys.rs`, `address.rs`, `builder.rs`, `policy.rs` | 24 palabras → KMAC256 → llaves; direcciones `qt1…`; firma de entradas; 7/12/21 confirmaciones |
 | `quantic-node` | `main.rs`, `config.rs`, `node.rs` | `quanticd`: carga configuración, abre almacenamiento, arranca RPC y P2P; mainnet exige `--features production` |
 | `quantic-cli` | `main.rs` | `quantic-cli rpc …`, `new-wallet`, `address` |
+| `quantic-seeder` | `crawler.rs`, `db.rs`, `stats.rs`, `zone.rs` | Rastrea la red y sirve nodos vivos por DNS con DNSSEC |
 | `quantic-testkit` | `lib.rs`, `tests/*.rs` | Minado regtest, frase de prueba fija, prueba de punta a punta del gasto híbrido, vectores |
 
 ### Documentación y soporte
@@ -536,6 +538,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [ ] **M0-3** Bloques compactos obligatorios (ids cortos SipHash de 8 B, `getblocktxn`).
 - [ ] **M0-4** Poda (mínimo 2 días de bloques, 11.520 MB) y modo archivo.
 - [x] **M0-5** Gestor de salientes: ≥ 10 conexiones, ≤ 2 por /16, persistencia de direcciones.
+- [x] **M0-5.1** Arranque sin pares: semillas DNS con DNSSEC, lista fija de respaldo y sembrador `quantic-seeder`.
 - [ ] **M0-6** Mempool con paquetes padre-hijo (CPFP) y estimador de tarifas.
 - [ ] **M0-7** RPC restante: `getblock`, `getrawtransaction`, `estimatefee`, `getpeerinfo`, `getcheckpointstatus`.
 - [ ] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).

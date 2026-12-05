@@ -26,6 +26,10 @@ pub struct Config {
     pub connect: Vec<String>,
     /// Conexiones manuales permanentes; no cuentan en el límite de salientes.
     pub addnode: Vec<String>,
+    /// Consultar las semillas DNS de la red (con DNSSEC) si no hay pares.
+    pub dnsseed: bool,
+    /// Usar la lista fija de respaldo si las semillas DNS no alcanzan.
+    pub fixedseeds: bool,
     /// Poda: conservar solo los últimos N MB de bloques (0 = nodo archivo).
     pub prune_mb: u64,
     /// Tope de la mempool en MB.
@@ -45,6 +49,8 @@ impl Default for Config {
             seeds: Vec::new(),
             connect: Vec::new(),
             addnode: Vec::new(),
+            dnsseed: true,
+            fixedseeds: true,
             prune_mb: 0,
             mempool_mb: 300,
         }
