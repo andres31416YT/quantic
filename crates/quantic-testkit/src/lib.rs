@@ -5,7 +5,7 @@ use quantic_consensus::{
     ChainParams,
     pow::{meets_target, target_from_bits},
 };
-use quantic_crypto::{hash::sha256d, ids, slhdsa};
+use quantic_crypto::{hash::sha256d, ids};
 use quantic_primitives::{
     Amount, Block, BlockHeader, Encodable, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness,
 };
@@ -17,7 +17,7 @@ pub const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon
 pub fn test_keys(index: u32) -> AccountKeys {
     Wallet::from_mnemonic(TEST_MNEMONIC, "")
         .unwrap()
-        .keys(0, index, slhdsa::Params::Sha2_192s)
+        .keys(0, index, ChainParams::regtest().recovery_params)
         .unwrap()
 }
 

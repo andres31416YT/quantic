@@ -1,4 +1,5 @@
-//! Parámetros por red. Los valores marcados SUPUESTO se fijan antes del génesis.
+//! Parámetros por red, fijados el 5-dic-2026 (S1–S13 en la especificación). Solo S4, los
+//! custodios de checkpoints, sigue abierto hasta la ceremonia de génesis.
 use quantic_crypto::slhdsa;
 
 /// Red.
@@ -28,14 +29,14 @@ pub struct ChainParams {
     pub network: Network,
     /// Bytes mágicos al inicio de cada mensaje P2P.
     pub magic: [u8; 4],
-    /// Puerto P2P (SUPUESTO S2: 9733).
+    /// Puerto P2P. S2: 9733 / 19733 / 29733.
     pub default_port: u16,
     /// Prefijo Bech32m de direcciones. S2: libres en SLIP-0173. Mainnet 88 caracteres, pruebas 89;
     /// Bech32m solo garantiza detectar errores hasta 90.
     pub hrp: &'static str,
     /// Intervalo objetivo entre bloques, segundos.
     pub target_spacing: u64,
-    /// Vida media de ASERT, segundos (SUPUESTO S7: 2 días).
+    /// Vida media de ASERT, segundos (S7).
     pub asert_half_life: u64,
     /// Objetivo máximo (dificultad mínima) en formato compacto.
     pub pow_limit_bits: u32,
@@ -59,9 +60,9 @@ pub struct ChainParams {
     pub checkpoint_interval: u64,
     /// Validez de un checkpoint (262 800 bloques ≈ 1 año).
     pub checkpoint_validity: u64,
-    /// Bloques que un commit debe tener antes de su reveal (SUPUESTO S8: 12).
+    /// Bloques que un commit debe tener antes de su reveal (S8).
     pub reveal_delay: u64,
-    /// Conjunto SLH-DSA de la hoja de recuperación estándar.
+    /// Conjunto SLH-DSA de la hoja de recuperación estándar (S6).
     pub recovery_params: slhdsa::Params,
 }
 
@@ -74,7 +75,9 @@ impl ChainParams {
             default_port: 9733,
             hrp: "qt",
             target_spacing: 120,
-            asert_half_life: 2 * 24 * 3600,
+            // S7: 12 h = 360 bloques, mismo orden en bloques que ASERT de BCH (288). Recupera la
+            // cadena ~4 veces más rápido si un pool deja la minería fusionada.
+            asert_half_life: 12 * 3600,
             pow_limit_bits: 0x1d00_ffff,
             min_block_bytes: 4_000_000,
             max_block_bytes: 8_000_000,
@@ -86,8 +89,11 @@ impl ChainParams {
             checkpoint_threshold: 5,
             checkpoint_interval: 30,
             checkpoint_validity: 262_800,
-            reveal_delay: 12,
-            recovery_params: slhdsa::Params::Sha2_192s,
+            // S8: debe ser mayor que max_reorg_depth (20), así nadie puede meter un reveal rival
+            // reorganizando.
+            reveal_delay: 21,
+            // S6: categoría 5, igual que la hoja A y los checkpoints.
+            recovery_params: slhdsa::Params::Sha2_256s,
         }
     }
     /// Red de pruebas.
@@ -110,6 +116,30 @@ impl ChainParams {
             pow_limit_bits: 0x207f_ffff,
             checkpoint_threshold: 0,
             ..Self::mainnet()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un reveal rival solo podría entrar reorganizando más allá del commit; con
+    /// `reveal_delay > max_reorg_depth` esa reorganización la rechaza el propio consenso.
+    #[test]
+    fn reveal_delay_mayor_que_reorg() {
+        for p in [
+            ChainParams::mainnet(),
+            ChainParams::testnet(),
+            ChainParams::regtest(),
+        ] {
+            assert!(
+                p.reveal_delay > p.max_reorg_depth,
+                "{:?}: reveal_delay {} <= max_reorg_depth {}",
+                p.network,
+                p.reveal_delay,
+                p.max_reorg_depth
+            );
         }
     }
 }

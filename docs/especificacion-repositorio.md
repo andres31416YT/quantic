@@ -15,7 +15,7 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crate
 | Consenso | Prueba de trabajo SHA-256d, minería fusionada con Bitcoin (AuxPoW) | `crates/quantic-consensus/src/pow.rs`, `auxpow.rs` |
 | Modelo de cuentas | UTXO | `crates/quantic-primitives`, `crates/quantic-chainstate` |
 | Firma normal (hoja A) | Schnorr BIP-340 **y** ML-DSA-87, ambas obligatorias | `crates/quantic-crypto/src/hybrid.rs` |
-| Firma de recuperación (hoja B) | SLH-DSA-SHA2-192s (según el diseño), gastable solo si la válvula de emergencia está activa; ver S6 | `crates/quantic-script/src/leaf.rs` |
+| Firma de recuperación (hoja B) | SLH-DSA-SHA2-256s (categoría 5), gastable solo si la válvula de emergencia está activa | `crates/quantic-script/src/leaf.rs` |
 | Hash | SHA3-384 (48 B) para txid, Merkle, direcciones; SHA-256d solo para PoW | `crates/quantic-crypto/src/hash.rs` |
 | Commit-reveal | Latente desde génesis, se activa con la válvula | `crates/quantic-consensus/src/commit_reveal.rs` |
 | Transporte P2P | X25519 + ML-KEM-1024 híbrido, ChaCha20-Poly1305, sin modo en claro | `crates/quantic-p2p/src/transport/` |
@@ -31,22 +31,25 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 13 crate
 
 Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en [`simulacion-red/`](../simulacion-red/)), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
 
-### Supuestos marcados
+### Parámetros fijados (5-dic-2026)
 
-- **S1.** La tasa de emisión inicial, la cola y el monto total no están decididos. El código los deja como constantes de `chainparams` con valores de ejemplo.
-- **S2.** `qt` / `tqt` / `rqt` (Bech32m), puertos 9733 / 19733 / 29733. Libres en SLIP-0173; mainnet 88 caracteres, pruebas 89, bajo el límite de 90.
-- **S3.** El identificador de cadena para AuxPoW (`chain_id = 0x5154`, "QT") es una propuesta; debe ser único entre las cadenas fusionadas.
-- **S4.** Los 7 firmantes de checkpoints y sus llaves se definen en la ceremonia de génesis; el código trae llaves de prueba.
-- **S5.** El nombre de la licencia (MIT o Apache-2.0 doble) es la recomendación habitual en Rust; se puede cambiar.
+| # | Parámetro | Valor | Motivo |
+|---|---|---|---|
+| S1 | Emisión | 6 QTIC/bloque, se reduce a la mitad cada 4 años, cola 0,3 QTIC/bloque desde el año 20. ~12,22 M QTIC al llegar a la cola, luego +0,65 %/año y bajando. Sin preminado. MAX_MONEY 30 M QTIC es tope por transacción | La cola paga seguridad cuando las tarifas son bajas; la quema de la tarifa base compensa parte de la inflación |
+| S2 | Dirección y puerto | `qt` / `tqt` / `rqt` (Bech32m), puertos 9733 / 19733 / 29733 | Libres en SLIP-0173. Una dirección mainnet mide 88 caracteres y las de prueba 89, bajo el límite de 90 de Bech32m |
+| S3 | Identificador AuxPoW | Se elimina `chain_id`; la cadena se identifica con la etiqueta `QNTCBLK:` + id de bloque, presente exactamente una vez en la coinbase | El código ya usa la etiqueta y la regla de una sola aparición; un `chain_id` sin uso confunde |
+| S4 | Firmantes de checkpoints | Abierto hasta la ceremonia de génesis. Criterios: 7 personas u organizaciones distintas, al menos 4 países, llaves generadas sin conexión, nadie controla más de una | Requiere personas reales |
+| S5 | Licencia | MIT o Apache-2.0, doble | Estándar en Rust; Apache-2.0 da licencia de patentes |
+| S6 | Hoja de recuperación | SLH-DSA-SHA2-256s (categoría 5) | Igual nivel que la hoja A y los checkpoints. Solo cuesta más espacio en una emergencia (29.792 B por firma, ~270 gastos de recuperación por bloque de 8 MB) |
+| S7 | Vida media de ASERT | 12 h (360 bloques) | Si la minería fusionada cae a 10 %, la cadena se normaliza en ~38 h en vez de ~144 h; la variación normal del tiempo de bloque no cambia |
+| S8 | Espera del commit | 21 bloques | Mayor que la reorganización máxima (20) |
+| S9 | Objetivo de la tarifa base | 6,4 MB (4/5 del máximo), medido en bytes del bloque | Con límite/2 la capacidad quedaba fija en 2 MB y la tarifa subía. Con 6,4 MB la capacidad crece con uso real hasta 8 MB a tarifa mínima. El spam a tarifa mínima sigue topado en 4 MB por la penalización cuadrática |
+| S10 | Tarifa base mínima | 1 quanta/vbyte (consenso). El mínimo en USD lo fija la política del mempool | Una tx típica paga ~0,00004 QTIC; el valor en USD depende del precio, que hoy no existe |
+| S11 | Adelanto máximo del reloj | 10 min | ASERT a 12 h: 10 min de adelanto bajan la dificultad <1 %; más estricto arriesga partir la red por relojes mal puestos |
+| S12 | Reemplazo por tarifa | Full-RBF y CPFP desde el lanzamiento (política, no consenso) | Con tarifa base variable, una tx puede quedar trabada sin poder subirla; los canales L2 lo necesitan. La cartera ya exige ≥7 confirmaciones, así que no se depende de 0 confirmaciones |
+| S13 | Umbrales de confirmaciones | 100 QTIC (12) y 10.000 QTIC (21), mínimo 7 | Valores por defecto; se revisan cuando haya precio de mercado |
 
-- **S6.** El diseño fija la hoja de recuperación en SLH-DSA-SHA2-192s (categoría 3), mientras la hoja normal ya es categoría 5. El código acepta el conjunto de parámetros como versión de hoja, así que subir a SLH-DSA-SHA2-256s (29.792 B por firma) no requiere reescribir nada. Es una decisión pendiente para el equipo.
-- **S7.** Vida media de ASERT: 2 días (`params.rs`).
-- **S8.** Un commit debe tener 12 bloques antes de su reveal (`params.rs`).
-- **S9.** El objetivo de la tarifa base une el objetivo de 4 MB del estudio de tarifas con el límite adaptativo (`fees.rs`).
-- **S10.** Tarifa base mínima equivalente a ~0,001 USD por transacción típica (`fees.rs`).
-- **S11.** Un bloque puede adelantarse como máximo 10 min al reloj local (`validation.rs`).
-- **S12.** Sin reemplazo por tarifa (RBF) al lanzamiento; se puede habilitar luego (`quantic-mempool`).
-- **S13.** Umbrales de confirmaciones de la cartera: 100 QTIC (12) y 10.000 QTIC (21) (`policy.rs`).
+Pendiente de implementar: full-RBF y CPFP (#17), regla del commit más antiguo (#18) y la conexión de la tarifa base a la validación de bloques (#19).
 
 ## Stack tecnológico
 

@@ -4,7 +4,8 @@
 //! Política al lanzamiento:
 //! * versión de transacción 1 y hojas conocidas (0x01, 0x02) solamente;
 //! * tarifa ≥ base vigente · vsize + propina mínima de retransmisión;
-//! * sin reemplazo por tarifa (RBF) al lanzamiento (SUPUESTO S12: se puede habilitar luego);
+//! * reemplazo por tarifa completo (full-RBF) y CPFP desde el lanzamiento (S12); ver issue #17.
+//!   Aún no implementado: hoy no se reemplaza ninguna transacción;
 //! * tope de memoria de 300 MB; se expulsa la menor propina por vbyte.
 #![forbid(unsafe_code)]
 

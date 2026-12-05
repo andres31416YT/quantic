@@ -11,6 +11,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- Parámetros S1–S13 fijados antes del génesis (S4 sigue abierto hasta la ceremonia): vida media de
+  ASERT 12 h (antes 2 días), espera del commit 21 bloques (antes 12), hoja de recuperación
+  SLH-DSA-SHA2-256s (antes 192s), objetivo de la tarifa base 6,4 MB en bytes del bloque
+  (`fees::base_fee_target`). Emisión, `MAX_MONEY`, adelanto del reloj y umbrales de la cartera sin
+  cambios de valor.
 - Ticker QTIC (antes QTC, que ya usa Quantus Network en SLIP-0044). Direcciones `qt1…` / `tqt1…` /
   `rqt1…` (antes `qtc1…`) y bytes mágicos P2P `QTI\x01`–`\x03`. Las etiquetas criptográficas
   `QTC-*-v1` no cambian.
