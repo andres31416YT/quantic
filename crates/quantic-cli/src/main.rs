@@ -42,14 +42,19 @@ async fn main() -> anyhow::Result<()> {
                 .map(|p| serde_json::from_str(p).unwrap_or(json!(p)))
                 .collect();
             let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-            let resp: Value = reqwest::Client::new()
+            let http = reqwest::Client::new()
                 .post(&cli.rpc)
                 .bearer_auth(&cli.token)
                 .json(&body)
                 .send()
-                .await?
-                .json()
                 .await?;
+            if http.status() == reqwest::StatusCode::UNAUTHORIZED {
+                anyhow::bail!(
+                    "token RPC rechazado: pase --token o QUANTIC_RPC_TOKEN con el contenido de <datadir>/.cookie"
+                );
+            }
+            let http = http.error_for_status()?;
+            let resp: Value = http.json().await?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
         }
         Cmd::NewWallet => {

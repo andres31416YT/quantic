@@ -1,5 +1,8 @@
 //! quanticd — nodo completo de Quantic.
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use clap::Parser;
 use quantic_chainstate::ChainState;
@@ -37,6 +40,27 @@ fn open_store(_cfg: &config::Config) -> anyhow::Result<Arc<dyn KvStore>> {
     Ok(Arc::new(MemoryStore::default()))
 }
 
+/// Escribe el token RPC en `<datadir>/.cookie`; en Unix solo lo puede leer el usuario (0600).
+/// Se reemplaza en cada arranque, así un token viejo deja de servir.
+fn write_cookie(datadir: &Path, token: &str) -> anyhow::Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(datadir)?;
+    let path = datadir.join(".cookie");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.mode(0o600);
+        // Si ya existía con otros permisos, `mode` no los cambia: se corrigen aquí.
+        if path.exists() {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    opts.open(&path)?.write_all(token.as_bytes())?;
+    Ok(path)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -67,6 +91,8 @@ async fn main() -> anyhow::Result<()> {
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).
     let token = hex::encode(quantic_crypto::rng::array::<32>()?);
+    let cookie = write_cookie(&cfg.datadir, &token)?;
+    info!(cookie = %cookie.display(), "token RPC escrito");
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
     let rpc_addr = cfg.rpc_listen;
     tokio::spawn(async move {
