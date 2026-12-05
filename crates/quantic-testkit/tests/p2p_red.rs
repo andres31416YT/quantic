@@ -24,6 +24,7 @@ fn fast() -> Timing {
         stale_tip: Duration::from_secs(3600),
         connect_timeout: Duration::from_secs(2),
         manual_retry: Duration::from_secs(1),
+        ..Timing::default()
     }
 }
 

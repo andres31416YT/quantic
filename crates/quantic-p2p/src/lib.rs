@@ -5,7 +5,10 @@
 
 pub mod addrman;
 pub mod banman;
+pub mod bootstrap;
 pub mod connman;
+#[cfg(feature = "dns")]
+pub mod dns;
 pub mod inbound;
 pub mod limiter;
 pub mod message;

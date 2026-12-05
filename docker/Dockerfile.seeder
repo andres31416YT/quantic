@@ -1,0 +1,15 @@
+# Imagen del sembrador DNS. Corre sin privilegios: escucha en 5353 y el 53 se publica afuera
+# (`-p 53:5353/udp -p 53:5353/tcp`).
+FROM rust:1.97-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p quantic-seeder
+
+FROM debian:bookworm-slim
+RUN useradd -m -u 10002 seeder
+RUN mkdir -p /var/lib/quantic-seeder && chown seeder:seeder /var/lib/quantic-seeder && chmod 700 /var/lib/quantic-seeder
+COPY --from=build /src/target/release/quantic-seeder /usr/local/bin/
+USER seeder
+EXPOSE 5353/udp 5353/tcp
+VOLUME ["/var/lib/quantic-seeder"]
+ENTRYPOINT ["quantic-seeder", "--config", "/etc/quantic-seeder.toml"]

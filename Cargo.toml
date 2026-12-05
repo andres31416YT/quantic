@@ -14,6 +14,7 @@ members = [
     "crates/quantic-node",
     "crates/quantic-cli",
     "crates/quantic-testkit",
+    "crates/quantic-seeder",
 ]
 
 [workspace.package]
@@ -72,6 +73,15 @@ rocksdb    = { version = "0.25", default-features = false, features = ["lz4", "z
 reqwest    = { version = "0.13", default-features = false, features = ["json"] }
 anyhow     = "1"
 ruint      = "1.20"   # >= 1.20: RUSTSEC-2026-0220 (flags de desplazamiento)
+# DNS: semillas con DNSSEC (cliente) y servidor autoritativo del sembrador. Backend `ring`
+# (Apache-2.0/ISC); se evita aws-lc-rs por su licencia OpenSSL.
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "dnssec-ring"] }
+hickory-server   = { version = "0.26.4", default-features = false, features = ["dnssec-ring"] }
+# Llaves PKCS#8 de la firma DNSSEC del sembrador (tipo que exige hickory).
+rustls-pki-types = "1"
+# Exigido por el trait `RequestHandler` de hickory-server.
+async-trait = "0.1"
+hickory-proto    = { version = "0.26.4", default-features = false, features = ["dnssec-ring"] }
 
 # --- pruebas ---
 proptest  = "1.12"
