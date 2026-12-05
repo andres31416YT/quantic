@@ -28,6 +28,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   punteros de salto, localizador y persistencia; `activate_best_chain` con `reorg::choose` (máx. 20
   bloques, si no modo seguro persistido; doble trabajo para ramas ocultas) y checkpoints.
   Génesis de regtest; mainnet y testnet sin génesis hasta la ceremonia (SUPUESTO S4).
+- `addnode` por nombre que no resuelve al arrancar se reintenta cada 10 s durante 1 h (como Core).
+- Red regtest de 4 nodos en Docker (M0-11): anillo con `addnode`, `scripts/regtest-4-nodos.sh` y
+  trabajo de CI `integration`. Comprueba sincronización, cifrado del tráfico con `tcpdump`,
+  partición con reorg de 5 bloques y partición de 25 > 20 bloques que termina en modo seguro.
 - Sincronización (M0-2): encabezados primero con presincronización anti-DoS (`min_chainwork`,
   compromisos salados cada 512), descarga paralela con ventana de 1.024, 16 por par, tope de
   256 MiB en vuelo, plazos adaptativos y corte de pares que traban la ventana; difusión de bloques

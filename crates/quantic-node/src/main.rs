@@ -41,29 +41,58 @@ struct Args {
     addnode: Vec<String>,
 }
 
-/// Convierte `ip`, `ip:puerto` o `host[:puerto]` en direcciones (con el puerto de la red si falta).
+/// Resuelve `ip`, `ip:puerto` o `host[:puerto]` (con el puerto de la red si falta).
+async fn resolve_one(s: &str, default_port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    if let Ok(a) = s.parse::<std::net::SocketAddr>() {
+        return Ok(vec![a]);
+    }
+    if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+        return Ok(vec![std::net::SocketAddr::new(ip, default_port)]);
+    }
+    let query = if s.contains(':') {
+        s.to_string()
+    } else {
+        format!("{s}:{default_port}")
+    };
+    Ok(tokio::net::lookup_host(query).await?.collect())
+}
+
+/// Convierte una lista de direcciones o nombres; los que no resuelven se avisan y se omiten.
 async fn resolve(list: &[String], default_port: u16) -> Vec<std::net::SocketAddr> {
     let mut out = Vec::new();
     for s in list {
-        if let Ok(a) = s.parse::<std::net::SocketAddr>() {
-            out.push(a);
-            continue;
-        }
-        if let Ok(ip) = s.parse::<std::net::IpAddr>() {
-            out.push(std::net::SocketAddr::new(ip, default_port));
-            continue;
-        }
-        let query = if s.contains(':') {
-            s.clone()
-        } else {
-            format!("{s}:{default_port}")
-        };
-        match tokio::net::lookup_host(query).await {
-            Ok(it) => out.extend(it),
+        match resolve_one(s, default_port).await {
+            Ok(v) => out.extend(v),
             Err(e) => tracing::warn!("no se pudo resolver {s}: {e}"),
         }
     }
     out
+}
+
+/// Intentos de resolver un `addnode` que no resolvió al arrancar (uno cada 10 s: 1 h).
+const ADDNODE_RETRIES: u32 = 360;
+
+/// Como Bitcoin Core, un `addnode` por nombre se sigue intentando aunque al arrancar no
+/// resuelva (p. ej. el otro contenedor todavía no existe). Cuando resuelve, se agrega.
+fn retry_addnodes(connman: Arc<ConnMan>, pending: Vec<String>, default_port: u16) {
+    for name in pending {
+        let cm = connman.clone();
+        tokio::spawn(async move {
+            for _ in 0..ADDNODE_RETRIES {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                if let Ok(v) = resolve_one(&name, default_port).await
+                    && !v.is_empty()
+                {
+                    for a in v {
+                        let _ = cm.add_node(a, "add");
+                    }
+                    info!(%name, "addnode resuelto");
+                    return;
+                }
+            }
+            tracing::warn!(%name, "addnode sin resolver tras 1 h; se abandona");
+        });
+    }
 }
 
 /// Semillas mínimas de mainnet: sin ellas un nodo nuevo no tiene forma de encontrar pares.
@@ -181,10 +210,21 @@ async fn main() -> anyhow::Result<()> {
         timeouts: Timeouts::default(),
     };
     let port = params.default_port;
+    let mut addnodes = Vec::new();
+    let mut pending = Vec::new();
+    for s in &cfg.addnode {
+        match resolve_one(s, port).await {
+            Ok(v) if !v.is_empty() => addnodes.extend(v),
+            Ok(_) | Err(_) => {
+                tracing::warn!("addnode {s} no resuelve todavía; se reintenta cada 10 s");
+                pending.push(s.clone());
+            }
+        }
+    }
     let cm_cfg = ConnManConfig {
         outbound_full: cfg.outbound,
         connect: resolve(&cfg.connect, port).await,
-        addnode: resolve(&cfg.addnode, port).await,
+        addnode: addnodes,
         seeds: resolve(&cfg.seeds, port).await,
         datadir: Some(cfg.datadir.clone()),
         advertise: (!cfg.listen.ip().is_unspecified()).then_some(cfg.listen),
@@ -208,6 +248,7 @@ async fn main() -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel(1024);
     let connman = ConnMan::start(ctx, cm_cfg, tx);
     connman.listen(TcpListener::bind(cfg.listen).await?);
+    retry_addnodes(connman.clone(), pending, port);
 
     let chain = Arc::new(parking_lot::Mutex::new(chain));
     let node = node::Node::new(

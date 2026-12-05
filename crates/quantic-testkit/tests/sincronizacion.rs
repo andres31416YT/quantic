@@ -154,3 +154,24 @@ async fn presincroniza_antes_de_guardar() {
     let ok = wait_for(Duration::from_secs(90), || tip(&c.chain) == target).await;
     assert!(ok, "C quedó en {:?}", tip(&c.chain));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rama_de_mas_de_20_lleva_a_modo_seguro() {
+    let a = node(ChainParams::regtest(), vec![]).await;
+    mine(&a.chain, 25, 1);
+    let a_tip = tip(&a.chain);
+    let b = node(ChainParams::regtest(), vec![]).await;
+    mine(&b.chain, 30, 2);
+    a._cm.add_node(b.addr, "add").unwrap();
+    let ok = wait_for(Duration::from_secs(30), || {
+        a.chain.lock().safe_mode().is_some()
+    })
+    .await;
+    let c = a.chain.lock();
+    assert!(
+        ok,
+        "A no entró en modo seguro; índice {} entradas",
+        c.index().len()
+    );
+    assert_eq!(c.tip().unwrap().id, a_tip.1, "A deshizo más de 20 bloques");
+}

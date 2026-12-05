@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Red regtest de 4 nodos en anillo, en Docker. Comprueba:
+#   1. que los 4 se conectan y sincronizan;
+#   2. que el tráfico P2P va cifrado (captura con tcpdump: ningún id de bloque en claro);
+#   3. partición y reunión: gana la rama con más trabajo (reorg de 5 ≤ 20);
+#   4. partición con divergencia de 25 > 20: la mitad que tendría que deshacer entra en modo seguro.
+# Uso: scripts/regtest-4-nodos.sh   (OUT=dir para guardar captura y registros)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+C="docker compose -f docker/docker-compose.regtest.yml -p quantic-regtest"
+OUT=${OUT:-$(mktemp -d)}
+mkdir -p "$OUT"
+CAP=quantic-regtest-cap
+MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+
+ok() { echo "  ✓ $*"; }
+die() {
+  echo "  ✗ $*" >&2
+  for n in n1 n3; do
+    echo "--- $n: getchaintips / getsafemode / getpeerinfo ---" >&2
+    rpc "$n" getchaintips >&2 || true
+    rpc "$n" getsafemode >&2 || true
+    rpc "$n" getpeerinfo >&2 || true
+  done
+  exit 1
+}
+cleanup() {
+  local code=$?
+  $C logs --no-color >"$OUT/nodos.log" 2>&1 || true
+  docker rm -f "$CAP" >/dev/null 2>&1 || true
+  $C down -v >/dev/null 2>&1 || true
+  if [ "$code" -ne 0 ]; then
+    echo "--- últimas líneas de los nodos ---"
+    tail -n 80 "$OUT/nodos.log" || true
+  fi
+  echo "Registros y captura en $OUT"
+}
+trap cleanup EXIT
+
+# rpc <nodo> <método> [parámetros JSON...] → imprime "result" (JSON o texto).
+rpc() {
+  local n=$1
+  shift
+  $C exec -T "$n" sh -c \
+    'quantic-cli --rpc http://127.0.0.1:29734 --token "$(cat /home/quantic/.quantic/.cookie)" rpc "$@"' _ "$@" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin)
+if "error" in r: sys.exit("RPC: " + json.dumps(r["error"]))
+v=r["result"]; print(v if isinstance(v,str) else json.dumps(v))'
+}
+height() { rpc "$1" getblockchaininfo | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocks"])'; }
+best() { rpc "$1" getbestblockhash; }
+ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$($C ps -q "$1")"; }
+# Cada mitad mina a su propia dirección: con la misma dirección, el mismo padre y la misma
+# hora (la mediana + 1 manda cuando se mina rápido) las dos "ramas" serían bloques idénticos.
+mine() {
+  local to=$ADDR
+  case $1 in n3 | n4) to=$ADDR2 ;; esac
+  rpc "$1" generatetoaddress "$2" "\"$to\"" >/dev/null
+}
+
+# wait_until <segundos> <descripción> <comando...>
+wait_until() {
+  local secs=$1 what=$2
+  shift 2
+  for _ in $(seq 1 "$secs"); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  die "tiempo agotado: $what"
+}
+same_tip() {
+  local t
+  t=$(best "$1")
+  for n in "${@:2}"; do [ "$(best "$n")" = "$t" ] || return 1; done
+}
+at_height() { [ "$(height "$1")" = "$2" ]; }
+connected() { [ "$(rpc "$1" getconnectioncount)" -ge "$2" ]; }
+
+partition() {
+  local i1 i2 i3 i4
+  i1=$(ip n1) i2=$(ip n2) i3=$(ip n3) i4=$(ip n4)
+  for n in n1 n2; do for x in "$i3" "$i4"; do rpc "$n" setban "\"$x\"" '"add"' >/dev/null; done; done
+  for n in n3 n4; do for x in "$i1" "$i2"; do rpc "$n" setban "\"$x\"" '"add"' >/dev/null; done; done
+}
+heal() {
+  for n in n1 n2 n3 n4; do rpc "$n" clearbanned >/dev/null; done
+  rpc n2 addnode "\"$(ip n3):29733\"" '"onetry"' >/dev/null
+  rpc n4 addnode "\"$(ip n1):29733\"" '"onetry"' >/dev/null
+}
+
+echo "== Construyendo y levantando 4 nodos"
+$C build
+$C up -d
+for n in n1 n2 n3 n4; do wait_until 60 "RPC de $n" rpc "$n" getconnectioncount; done
+ADDR=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt | tail -n 1)
+ADDR2=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt --index 1 | tail -n 1)
+[ "$ADDR" != "$ADDR2" ] || die "las dos direcciones de minado son iguales"
+for n in n1 n2 n3 n4; do wait_until 90 "anillo ($n con 2 conexiones)" connected "$n" 2; done
+ok "anillo conectado"
+
+echo "== Sincronización y cifrado"
+docker run -d --name "$CAP" --net "container:$($C ps -q n1)" -v "$OUT:/cap" \
+  nicolaka/netshoot:v0.13 tcpdump -i any -U -w /cap/n1.pcap tcp port 29733 >/dev/null
+sleep 2
+mine n1 10
+wait_until 60 "los 4 en la altura 10" same_tip n1 n2 n3 n4
+at_height n4 10 || die "n4 no está en 10"
+ok "10 bloques minados en n1 llegaron a los 4"
+sleep 2
+docker stop "$CAP" >/dev/null
+for h in $(seq 1 10); do rpc n1 getblockhash "$h"; done >"$OUT/ids.txt"
+python3 - "$OUT/n1.pcap" "$OUT/ids.txt" <<'PY'
+import sys
+pcap = open(sys.argv[1], "rb").read()
+ids = [bytes.fromhex(l.strip()) for l in open(sys.argv[2]) if l.strip()]
+if len(pcap) < 2000:
+    sys.exit(f"captura casi vacía ({len(pcap)} B): no se vio el tráfico")
+leaks = [i.hex()[:16] for i in ids if i in pcap]
+if leaks:
+    sys.exit(f"ids de bloque EN CLARO en la captura: {leaks}")
+print(f"  ✓ {len(pcap)} B capturados, 0 de {len(ids)} ids de bloque en claro")
+PY
+
+echo "== Partición y reunión (reorg de 5)"
+partition
+mine n1 5
+mine n3 8
+wait_until 30 "n2 sigue a n1" same_tip n1 n2
+wait_until 30 "n4 sigue a n3" same_tip n3 n4
+[ "$(best n1)" != "$(best n3)" ] || die "las mitades no divergieron"
+at_height n1 15 || die "n1 en $(height n1), no en 15"
+at_height n3 18 || die "n3 en $(height n3), no en 18"
+ok "mitades divergentes: 15 contra 18"
+heal
+wait_until 90 "convergencia en la rama de 18" same_tip n3 n1 n2 n4
+at_height n1 18 || die "n1 no está en 18"
+rpc n1 getchaintips | python3 -c 'import json,sys
+t=json.load(sys.stdin)
+if not any(x["status"]=="valid-fork" and x["branchlen"]==5 for x in t): sys.exit(f"getchaintips sin la rama vieja: {t}")'
+[ "$(rpc n1 getsafemode)" = "false" ] || die "modo seguro inesperado"
+ok "n1 y n2 reorganizaron 5 bloques hacia la rama con más trabajo"
+
+echo "== Partición profunda (25 > 20): modo seguro"
+partition
+mine n1 25
+mine n3 30
+wait_until 60 "n2 sigue a n1" same_tip n1 n2
+wait_until 60 "n4 sigue a n3" same_tip n3 n4
+before=$(best n1)
+heal
+for _ in $(seq 1 90); do
+  [ "$(rpc n1 getsafemode)" != "false" ] && [ "$(rpc n2 getsafemode)" != "false" ] && break
+  sleep 1
+done
+[ "$(rpc n1 getsafemode)" != "false" ] || die "n1 no entró en modo seguro"
+[ "$(rpc n2 getsafemode)" != "false" ] || die "n2 no entró en modo seguro"
+[ "$(best n1)" = "$before" ] || die "n1 deshizo más de 20 bloques"
+[ "$(rpc n3 getsafemode)" = "false" ] || die "n3 no debía entrar en modo seguro"
+at_height n3 48 || die "n3 no está en 48"
+ok "n1 y n2 en modo seguro sin deshacer 25 bloques; n3 y n4 siguen en su rama (48)"
+echo "== Todo bien"
