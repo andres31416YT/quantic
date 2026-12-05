@@ -1,0 +1,15 @@
+name: Fuzz nocturno
+on:
+  schedule: [{ cron: "0 3 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix: { target: [decode_tx, decode_block, decode_message, verify_input, auxpow] }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=1800
