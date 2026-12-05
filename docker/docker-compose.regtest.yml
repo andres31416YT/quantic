@@ -1,0 +1,6 @@
+# Red local de 4 nodos para pruebas de integración
+services:
+  n1: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
+  n2: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
+  n3: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }
+  n4: { build: { context: .., dockerfile: docker/Dockerfile }, command: ["--network", "regtest"] }

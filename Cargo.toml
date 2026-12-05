@@ -11,6 +11,9 @@ members = [
     "crates/quantic-p2p",
     "crates/quantic-rpc",
     "crates/quantic-wallet",
+    "crates/quantic-node",
+    "crates/quantic-cli",
+    "crates/quantic-testkit",
 ]
 
 [workspace.package]

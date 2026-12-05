@@ -1,0 +1,21 @@
+[package]
+name = "quantic-testkit"
+description = "Utilidades de prueba: cadenas regtest, bloques minados, llaves deterministas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-script.workspace = true
+quantic-consensus.workspace = true
+quantic-chainstate.workspace = true
+quantic-storage.workspace = true
+quantic-mempool.workspace = true
+quantic-wallet.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

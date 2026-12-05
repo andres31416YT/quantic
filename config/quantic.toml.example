@@ -1,0 +1,9 @@
+# Copie a ~/.quantic/quantic.toml
+network    = "mainnet"          # mainnet | testnet | regtest
+datadir    = "~/.quantic"
+listen     = "0.0.0.0:9733"
+rpc_listen = "127.0.0.1:9734"   # no exponer fuera de localhost
+outbound   = 10                 # mínimo 10; valores menores se ignoran
+seeds      = []
+prune_mb   = 0                  # 0 = nodo archivo; mínimo efectivo 11 520 (2 días)
+mempool_mb = 300
