@@ -1,0 +1,106 @@
+{
+  "opciones": [
+    {
+      "opcion": "Base: 4 MB / 120 s, ML-DSA-65",
+      "tps": 3.01,
+      "finalidad_min": 12,
+      "huerfanos_pct": 1.26,
+      "umbral_pct": 49.7,
+      "fase": "1",
+      "nota": "lanzamiento"
+    },
+    {
+      "opcion": "Bloques de 8 MB",
+      "tps": 6.03,
+      "finalidad_min": 12,
+      "huerfanos_pct": 1.85,
+      "umbral_pct": 49.5,
+      "fase": "1",
+      "nota": "requiere poda de testigos"
+    },
+    {
+      "opcion": "Bloques de 16 MB",
+      "tps": 12.05,
+      "finalidad_min": 12,
+      "huerfanos_pct": 2.94,
+      "umbral_pct": 49.3,
+      "fase": "1",
+      "nota": "4 TB/año en nodos de archivo"
+    },
+    {
+      "opcion": "Cadena lineal 1 MB / 30 s",
+      "tps": 3.01,
+      "finalidad_min": 3,
+      "huerfanos_pct": 2.9,
+      "umbral_pct": 49.3,
+      "fase": "1",
+      "nota": "más huérfanos"
+    },
+    {
+      "opcion": "DAG (GHOSTDAG) 1 MB / 10 s",
+      "tps": 9.04,
+      "finalidad_min": 2,
+      "huerfanos_pct": 0.0,
+      "umbral_pct": 50.0,
+      "fase": "2",
+      "nota": "huérfanos se incluyen; finalidad estimada"
+    },
+    {
+      "opcion": "Falcon-1024 en lugar de ML-DSA-65 (4 MB)",
+      "tps": 4.99,
+      "finalidad_min": 12,
+      "huerfanos_pct": 1.26,
+      "umbral_pct": 49.7,
+      "fase": "2",
+      "nota": "categoría 5; FIPS 206 sin publicar"
+    },
+    {
+      "opcion": "Falcon-512 (4 MB)",
+      "tps": 9.09,
+      "finalidad_min": 12,
+      "huerfanos_pct": 1.26,
+      "umbral_pct": 49.7,
+      "fase": "—",
+      "nota": "baja a categoría 1: descartado"
+    },
+    {
+      "opcion": "Agregación STARK por bloque (4 MB)",
+      "tps": 123.59,
+      "finalidad_min": 12,
+      "huerfanos_pct": 1.26,
+      "umbral_pct": 49.7,
+      "fase": "3",
+      "nota": "prueba de 500 KB supuesta; probador sin resolver"
+    },
+    {
+      "opcion": "Combinada fase 2: DAG 1 MB/10 s + Falcon-1024",
+      "tps": 14.96,
+      "finalidad_min": 2,
+      "huerfanos_pct": 0.0,
+      "umbral_pct": 50.0,
+      "fase": "2",
+      "nota": ""
+    },
+    {
+      "opcion": "Combinada fase 3: DAG + Falcon-1024 + STARK",
+      "tps": 280.4,
+      "finalidad_min": 2,
+      "huerfanos_pct": 0.0,
+      "umbral_pct": 50.0,
+      "fase": "3",
+      "nota": "limitada por ancho de banda del mempool (15 Mbps)"
+    }
+  ],
+  "tx_bytes": {
+    "ML-DSA-65": 11062,
+    "ML-DSA-87": 14978,
+    "Falcon-512": 3666,
+    "Falcon-1024": 6686
+  },
+  "tx_sin_testigo": 236,
+  "l2": {
+    "10 pagos por canal": 15,
+    "100 pagos por canal": 150,
+    "1000 pagos por canal": 1505
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "tx_bytes": 14978,
+  "4 MB (máx. 8)": {
+    "tps": 2.23,
+    "huerfanos_pct": 1.26,
+    "huerfanos_pico_pct": 1.85,
+    "umbral_pct": 49.68,
+    "t90_s": 2.0,
+    "archivo_tb_anio": 1.05,
+    "podado_gb_anio": 24.4,
+    "verif_bloque_s": 0.035,
+    "fees_usd": {
+      "1 TPS": 0.001,
+      "3 TPS": 0.0189,
+      "5 TPS": 0.0615,
+      "10 TPS": 0.1572,
+      "20 TPS": 0.3116,
+      "100 TPS": 1.0183
+    },
+    "spam_usd": {
+      "1 h": {
+        "fijo": 8,
+        "adaptativa": 142
+      },
+      "3 h": {
+        "fijo": 24,
+        "adaptativa": 171570
+      }
+    }
+  },
+  "8 MB (máx. 16)": {
+    "tps": 4.45,
+    "huerfanos_pct": 1.85,
+    "huerfanos_pico_pct": 2.94,
+    "umbral_pct": 49.53,
+    "t90_s": 3.0,
+    "archivo_tb_anio": 2.1,
+    "podado_gb_anio": 48.9,
+    "verif_bloque_s": 0.071,
+    "fees_usd": {
+      "1 TPS": 0.001,
+      "3 TPS": 0.001,
+      "5 TPS": 0.0079,
+      "10 TPS": 0.0615,
+      "20 TPS": 0.1572,
+      "100 TPS": 0.6409
+    },
+    "spam_usd": {
+      "1 h": {
+        "fijo": 16,
+        "adaptativa": 284
+      },
+      "3 h": {
+        "fijo": 48,
+        "adaptativa": 343141
+      }
+    }
+  }
+}

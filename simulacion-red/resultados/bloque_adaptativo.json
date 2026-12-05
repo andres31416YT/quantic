@@ -1,0 +1,109 @@
+{
+  "crecimiento 0,5 → 8 TPS en 2 años": {
+    "4 MB fijo": {
+      "archivo_tb_2anios": 1.56,
+      "podado_gb_2anios": 36.1,
+      "fee_medio_usd": 0.0239,
+      "fee_max_usd": 0.1208
+    },
+    "8 MB fijo": {
+      "archivo_tb_2anios": 2.23,
+      "podado_gb_2anios": 51.8,
+      "fee_medio_usd": 0.0049,
+      "fee_max_usd": 0.0404
+    },
+    "Adaptativo 4→8 MB": {
+      "archivo_tb_2anios": 2.23,
+      "podado_gb_2anios": 51.8,
+      "fee_medio_usd": 0.0049,
+      "fee_max_usd": 0.0404
+    }
+  },
+  "uso bajo estable, 1 TPS": {
+    "4 MB fijo": {
+      "archivo_tb_2anios": 0.94,
+      "podado_gb_2anios": 21.8,
+      "fee_medio_usd": 0.001,
+      "fee_max_usd": 0.001
+    },
+    "8 MB fijo": {
+      "archivo_tb_2anios": 0.94,
+      "podado_gb_2anios": 21.8,
+      "fee_medio_usd": 0.001,
+      "fee_max_usd": 0.001
+    },
+    "Adaptativo 4→8 MB": {
+      "archivo_tb_2anios": 0.94,
+      "podado_gb_2anios": 21.8,
+      "fee_medio_usd": 0.001,
+      "fee_max_usd": 0.001
+    }
+  },
+  "manipulacion": {
+    "pasos_4_a_8": 4,
+    "recompensas_perdidas": 90.2,
+    "hashrate_necesario": "más del 50 % de los bloques durante cada día"
+  },
+  "estable": {
+    "1 TPS": {
+      "4 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 0.47
+      },
+      "8 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 0.47
+      }
+    },
+    "2 TPS": {
+      "4 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 0.94
+      },
+      "8 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 0.94
+      }
+    },
+    "3 TPS": {
+      "4 MB fijo": {
+        "fee": 0.0189,
+        "archivo_tb_anio": 1.05
+      },
+      "8 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 1.41
+      }
+    },
+    "4 TPS": {
+      "4 MB fijo": {
+        "fee": 0.0404,
+        "archivo_tb_anio": 1.05
+      },
+      "8 MB fijo": {
+        "fee": 0.001,
+        "archivo_tb_anio": 1.88
+      }
+    },
+    "5 TPS": {
+      "4 MB fijo": {
+        "fee": 0.0615,
+        "archivo_tb_anio": 1.05
+      },
+      "8 MB fijo": {
+        "fee": 0.0079,
+        "archivo_tb_anio": 2.1
+      }
+    },
+    "6 TPS": {
+      "4 MB fijo": {
+        "fee": 0.082,
+        "archivo_tb_anio": 1.05
+      },
+      "8 MB fijo": {
+        "fee": 0.0189,
+        "archivo_tb_anio": 2.1
+      }
+    }
+  }
+}

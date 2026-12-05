@@ -1,0 +1,13 @@
+{
+  "costo_capital_usd": {
+    "Bitcoin (51 %, hardware)": 15495000000,
+    "Ethereum (1/3 del stake, quemado)": 23036172000,
+    "Solana (20 % del stake, Alpenglow)": 5783765000,
+    "Quantic fusionada 10 % BTC (hardware)": 1549500000,
+    "Quantic sin fusión, 1 EH/s (hardware)": 15000000
+  },
+  "costo_alquiler_usd_h": {
+    "Quantic fusionada 10 % BTC": 159227,
+    "Quantic sin fusión, 1 EH/s": 1541
+  }
+}

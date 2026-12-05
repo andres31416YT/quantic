@@ -7,6 +7,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,
   bloque adaptativo, tarifa base quemada, checkpoints 5 de 7, transporte X25519 + ML-KEM-1024.
 - `.dockerignore`: el contexto de Docker ya no incluye `target/`.
+- `simulacion-red/`: modelos en Python que fijaron los parámetros de la red, con sus figuras,
+  resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Corregido
 - `quanticd` expande `~` en `datadir`; antes creaba una carpeta llamada `~` en el directorio actual.

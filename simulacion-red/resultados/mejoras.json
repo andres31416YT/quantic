@@ -1,0 +1,83 @@
+{
+  "transporte": {
+    "ML-KEM-768": {
+      "ek": 1184,
+      "ct": 1088,
+      "handshake_bytes": 2336,
+      "categoria": 3,
+      "keygen_us": 62.1,
+      "encaps_us": 69.4,
+      "decaps_us": 96.8
+    },
+    "ML-KEM-1024": {
+      "ek": 1568,
+      "ct": 1568,
+      "handshake_bytes": 3200,
+      "categoria": 5,
+      "keygen_us": 91.0,
+      "encaps_us": 106.6,
+      "decaps_us": 129.3
+    },
+    "extra_bytes_por_conexion": 864
+  },
+  "fusion": {
+    "5 % de BTC": {
+      "capital_musd": 775,
+      "alquiler_usd_h": 79613
+    },
+    "10 % de BTC": {
+      "capital_musd": 1550,
+      "alquiler_usd_h": 159227
+    },
+    "30 % de BTC": {
+      "capital_musd": 4648,
+      "alquiler_usd_h": 477680
+    },
+    "50 % de BTC": {
+      "capital_musd": 7748,
+      "alquiler_usd_h": 796133
+    },
+    "84 % de BTC": {
+      "capital_musd": 13016,
+      "alquiler_usd_h": 1337504
+    }
+  },
+  "nakamoto_rootstock_2026q2": 2,
+  "confirmaciones_q30": {
+    "6 conf.": 0.1535,
+    "7 conf.": 0.067,
+    "8 conf.": 0.021,
+    "9 conf.": 0.008,
+    "10 conf.": 0.004
+  },
+  "particion": {
+    "30 min, lado con 30 % del hashrate": 0.0,
+    "30 min, lado con 50 % del hashrate": 0.004,
+    "60 min, lado con 30 % del hashrate": 0.044,
+    "60 min, lado con 50 % del hashrate": 8.297,
+    "120 min, lado con 30 % del hashrate": 26.928,
+    "120 min, lado con 50 % del hashrate": 96.472
+  },
+  "dag_mldsa87": {
+    "tx_bytes": 14978,
+    "tps": 4.45,
+    "finalidad_min_estimada": 2,
+    "umbral_pct": 50.0,
+    "flujo_mb_min": 4.0,
+    "nota": "mismo almacenamiento y ancho de banda que 8 MB/120 s"
+  },
+  "dedup": {
+    "tx_bytes": 7663,
+    "ahorro_pct": 48.8,
+    "tps_8MB_adopcion_0%": 4.45,
+    "tps_8MB_adopcion_25%": 5.07,
+    "tps_8MB_adopcion_50%": 5.89,
+    "tps_8MB_adopcion_100%": 8.7
+  },
+  "htlc": {
+    "tx_en_quantic": 2,
+    "tx_en_bitcoin": 2,
+    "custodio": 0,
+    "nota": "sin puente: no añade supuestos de confianza"
+  }
+}
