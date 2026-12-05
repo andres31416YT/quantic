@@ -1,0 +1,306 @@
+//! Validación de encabezados y bloques.
+//!
+//! Orden pensado para rechazar barato primero:
+//! `check_header` (µs) → `check_block` (sin estado) → `connect_block` (UTXO + firmas en paralelo).
+use std::collections::{HashMap, HashSet};
+
+use quantic_crypto::{hash::sha256d, ids};
+use quantic_primitives::{
+    Amount, Block, BlockHeader, Encodable, Hash48, OutPoint, Transaction, TxOut,
+};
+use quantic_script::{Leaf, ScriptFlags, verify_input};
+use rayon::prelude::*;
+use thiserror::Error;
+
+use crate::{
+    auxpow::{AuxPowError, check_auxpow},
+    blocksize::penalized_subsidy,
+    commit_reveal::{self, CommitIndex},
+    emission::subsidy,
+    fees::split_fee,
+    params::ChainParams,
+    pow::{meets_target, target_from_bits},
+};
+
+/// Máximo adelanto del reloj de un bloque respecto del reloj local (SUPUESTO S11: 10 min).
+pub const MAX_FUTURE_SECS: u64 = 600;
+
+/// Moneda no gastada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coin {
+    /// Salida.
+    pub out: TxOut,
+    /// Altura en que se creó.
+    pub height: u64,
+    /// ¿Viene de una coinbase?
+    pub coinbase: bool,
+}
+
+/// Vista del conjunto UTXO (la implementa `quantic-chainstate`).
+pub trait UtxoView {
+    /// Moneda, si existe y no está gastada.
+    fn coin(&self, op: &OutPoint) -> Option<Coin>;
+}
+
+/// Contexto del bloque que se valida.
+pub struct BlockContext<'a> {
+    /// Parámetros.
+    pub params: &'a ChainParams,
+    /// Altura del bloque.
+    pub height: u64,
+    /// Mediana de los 11 tiempos anteriores.
+    pub median_time_past: u64,
+    /// Reloj local ajustado.
+    pub now: u64,
+    /// `bits` esperado según ASERT.
+    pub expected_bits: u32,
+    /// Tarifa base vigente (quanta/vbyte).
+    pub base_fee: u64,
+    /// (límite duro, zona libre) en bytes.
+    pub size_limits: (u64, u64),
+    /// Válvula de emergencia activa (habilita hoja B y commit-reveal).
+    pub emergency: bool,
+    /// Índice de commits (obligatorio si `emergency`).
+    pub commits: Option<&'a dyn CommitIndex>,
+}
+
+/// Errores de bloque.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum BlockError {
+    /// Dificultad distinta de la esperada.
+    #[error("bits incorrectos")]
+    BadBits,
+    /// Marca de tiempo fuera de rango.
+    #[error("tiempo inválido")]
+    BadTime,
+    /// Trabajo insuficiente.
+    #[error("prueba de trabajo inválida")]
+    BadPow,
+    /// AuxPoW inválida.
+    #[error("auxpow: {0}")]
+    AuxPow(#[from] AuxPowError),
+    /// Supera el límite de tamaño.
+    #[error("bloque demasiado grande")]
+    TooLarge,
+    /// Raíz Merkle incorrecta.
+    #[error("raíz Merkle incorrecta")]
+    BadMerkle,
+    /// Coinbase ausente, repetida o mal formada.
+    #[error("coinbase inválida")]
+    BadCoinbase,
+    /// Transacción duplicada.
+    #[error("transacción duplicada")]
+    Duplicate,
+    /// Entrada inexistente o ya gastada.
+    #[error("entrada faltante o gastada")]
+    MissingInput,
+    /// Coinbase gastada antes de madurar.
+    #[error("coinbase inmadura")]
+    Immature,
+    /// Montos inválidos.
+    #[error("montos inválidos")]
+    BadAmounts,
+    /// No paga la tarifa base.
+    #[error("tarifa por debajo de la base")]
+    FeeBelowBase,
+    /// Script/firma inválidos.
+    #[error("script inválido en tx {0} entrada {1}")]
+    Script(usize, usize),
+    /// Falta el commit previo exigido por la válvula.
+    #[error("falta commit previo")]
+    MissingCommit,
+}
+
+/// Valida encabezado y prueba de trabajo (directa o fusionada).
+pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockError> {
+    let h: &BlockHeader = &b.header;
+    if h.bits != ctx.expected_bits {
+        return Err(BlockError::BadBits);
+    }
+    if h.time <= ctx.median_time_past || h.time > ctx.now.saturating_add(MAX_FUTURE_SECS) {
+        return Err(BlockError::BadTime);
+    }
+    let target = target_from_bits(h.bits).ok_or(BlockError::BadBits)?;
+    let id = ids::block_id(h);
+    match &b.aux_pow {
+        Some(aux) => check_auxpow(aux, &id, ctx.params.auxpow_tag, target)?,
+        None => {
+            if !meets_target(&sha256d(&h.to_bytes()), target) {
+                return Err(BlockError::BadPow);
+            }
+        }
+    }
+    Ok(id)
+}
+
+fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
+    if tx.inputs.is_empty() || tx.outputs.is_empty() {
+        return Err(BlockError::BadAmounts);
+    }
+    let mut total = Amount::ZERO;
+    for o in &tx.outputs {
+        total = total.checked_add(o.value).ok_or(BlockError::BadAmounts)?;
+    }
+    let mut seen = HashSet::new();
+    for i in &tx.inputs {
+        if !seen.insert(i.prevout) {
+            return Err(BlockError::Duplicate);
+        }
+    }
+    Ok(())
+}
+
+/// Comprobaciones sin estado.
+pub fn check_block(b: &Block, ctx: &BlockContext<'_>) -> Result<(), BlockError> {
+    if b.to_bytes().len() as u64 > ctx.size_limits.0 {
+        return Err(BlockError::TooLarge);
+    }
+    let Some((cb, rest)) = b.txs.split_first() else {
+        return Err(BlockError::BadCoinbase);
+    };
+    // La coinbase fija la altura en lock_time: su txid es único.
+    if !cb.is_coinbase()
+        || u64::from(cb.lock_time) != ctx.height
+        || rest.iter().any(|t| t.is_coinbase())
+    {
+        return Err(BlockError::BadCoinbase);
+    }
+    if ids::tx_merkle_root(b) != b.header.merkle_root
+        || ids::witness_merkle_root(b) != b.header.witness_root
+    {
+        return Err(BlockError::BadMerkle);
+    }
+    let mut txids = HashSet::new();
+    for t in &b.txs {
+        check_tx_basic(t)?;
+        if !txids.insert(ids::txid(t)) {
+            return Err(BlockError::Duplicate);
+        }
+    }
+    Ok(())
+}
+
+/// Resultado económico de conectar un bloque.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ConnectSummary {
+    /// Quanta quemados (tarifa base + penalización por tamaño).
+    pub burned: u64,
+    /// Propinas cobradas por el minero.
+    pub tips: u64,
+    /// Entradas gastadas (para el registro de deshacer).
+    pub spent: Vec<(OutPoint, Coin)>,
+}
+
+/// Valida contra el UTXO y verifica todas las firmas. No modifica el estado: devuelve
+/// lo gastado para que `quantic-chainstate` lo aplique de forma atómica.
+pub fn connect_block(
+    b: &Block,
+    view: &impl UtxoView,
+    ctx: &BlockContext<'_>,
+) -> Result<ConnectSummary, BlockError> {
+    let mut created: HashMap<OutPoint, Coin> = HashMap::new();
+    let mut spent_in_block: HashSet<OutPoint> = HashSet::new();
+    let mut summary = ConnectSummary::default();
+    // (tx, entrada, salidas gastadas por la tx)
+    let mut jobs: Vec<(usize, usize, std::sync::Arc<Vec<TxOut>>)> = Vec::new();
+    let flags = ScriptFlags {
+        recovery_active: ctx.emergency,
+        discourage_unknown_leaf: false,
+    };
+
+    for (ti, tx) in b.txs.iter().enumerate() {
+        let txid = ids::txid(tx);
+        if ti > 0 {
+            let mut in_sum = Amount::ZERO;
+            let mut spent_outs = Vec::with_capacity(tx.inputs.len());
+            for inp in &tx.inputs {
+                if !spent_in_block.insert(inp.prevout) {
+                    return Err(BlockError::MissingInput);
+                }
+                let coin = created
+                    .remove(&inp.prevout)
+                    .or_else(|| view.coin(&inp.prevout))
+                    .ok_or(BlockError::MissingInput)?;
+                if coin.coinbase
+                    && ctx.height < coin.height.saturating_add(ctx.params.coinbase_maturity)
+                {
+                    return Err(BlockError::Immature);
+                }
+                in_sum = in_sum
+                    .checked_add(coin.out.value)
+                    .ok_or(BlockError::BadAmounts)?;
+                spent_outs.push(coin.out.clone());
+                summary.spent.push((inp.prevout, coin));
+            }
+            let out_sum = tx
+                .outputs
+                .iter()
+                .try_fold(Amount::ZERO, |a, o| a.checked_add(o.value))
+                .ok_or(BlockError::BadAmounts)?;
+            let fee = in_sum.checked_sub(out_sum).ok_or(BlockError::BadAmounts)?;
+            let (burn, tip) = split_fee(fee.0, tx.vsize() as u64, ctx.base_fee)
+                .ok_or(BlockError::FeeBelowBase)?;
+            summary.burned = summary.burned.saturating_add(burn);
+            summary.tips = summary.tips.saturating_add(tip);
+
+            if ctx.emergency {
+                let idx = ctx.commits.ok_or(BlockError::MissingCommit)?;
+                for inp in &tx.inputs {
+                    let leaf = inp.witness.0.first().and_then(|l| Leaf::decode(l));
+                    if let Some(l @ Leaf::Hybrid(_)) = leaf
+                        && !commit_reveal::check(
+                            idx,
+                            &txid,
+                            &l.hash(),
+                            ctx.height,
+                            ctx.params.reveal_delay,
+                        )
+                    {
+                        return Err(BlockError::MissingCommit);
+                    }
+                }
+            }
+            let shared = std::sync::Arc::new(spent_outs);
+            for ii in 0..tx.inputs.len() {
+                jobs.push((ti, ii, shared.clone()));
+            }
+        }
+        for (vout, o) in tx.outputs.iter().enumerate() {
+            let op = OutPoint {
+                txid,
+                vout: vout as u32,
+            };
+            created.insert(
+                op,
+                Coin {
+                    out: o.clone(),
+                    height: ctx.height,
+                    coinbase: ti == 0,
+                },
+            );
+        }
+    }
+
+    // Firmas en paralelo. Estimación: bloque de 8 MB ≈ 1 100 entradas × ~0,5 ms (verificación
+    // doble) / 4 núcleos ≈ 140 ms. Medir con `cargo bench` antes de fijar límites.
+    jobs.par_iter().try_for_each(|(ti, ii, spent)| {
+        let tx = b.txs.get(*ti).ok_or(BlockError::Script(*ti, *ii))?;
+        verify_input(tx, *ii, spent, flags).map_err(|_| BlockError::Script(*ti, *ii))
+    })?;
+
+    // Coinbase: subsidio penalizado por tamaño + propinas. La penalización se quema.
+    let size = b.to_bytes().len() as u64;
+    let base_sub = subsidy(ctx.height);
+    let sub = penalized_subsidy(base_sub, size, ctx.size_limits.0, ctx.size_limits.1)
+        .ok_or(BlockError::TooLarge)?;
+    summary.burned = summary.burned.saturating_add(base_sub - sub);
+    let cb_out = b
+        .txs
+        .first()
+        .map(|t| t.outputs.iter().map(|o| o.value.0).sum::<u64>())
+        .unwrap_or(0);
+    if cb_out > sub.saturating_add(summary.tips) {
+        return Err(BlockError::BadCoinbase);
+    }
+    Ok(summary)
+}
