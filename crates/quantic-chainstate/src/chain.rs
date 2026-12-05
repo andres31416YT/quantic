@@ -1,0 +1,1160 @@
+//! La cadena (M0-1): índice de bloques + estado UTXO + elección de la mejor cadena.
+//!
+//! `activate_best_chain` pasa por [`reorg::choose`] en cada cambio de rama, así que valen las
+//! tres defensas de consenso: límite de 20 bloques (más allá, modo seguro), doble trabajo
+//! para ramas que aparecieron tarde (minadas en secreto) y checkpoints. Un bloque inválido
+//! queda marcado `FAILED` y todos sus descendientes `FAILED_CHILD`.
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
+
+use quantic_consensus::{
+    BlockError, ChainParams,
+    blocksize::limits,
+    checkpoint::{self, Checkpoint},
+    emission::subsidy,
+    fees::{MIN_BASE_FEE, next_base_fee},
+    genesis::genesis,
+    pow::{block_work, expected_bits, meets_target, target_from_bits},
+    reorg::{Branch, ForkDecision, choose},
+    validation::{BlockContext, check_block, check_header, connect_block},
+};
+use quantic_crypto::{hash::sha256d, ids};
+use quantic_primitives::{
+    Amount, AuxPow, Block, BlockHeader, Decodable, Encodable, Hash48, OutPoint, Transaction, TxIn,
+    TxOut, Witness,
+    encode::{DecodeError, Reader},
+};
+use quantic_storage::{Column, KvStore, Op, StorageError};
+use ruint::aliases::U256;
+use thiserror::Error;
+use tracing::{info, warn};
+
+use crate::{
+    ChainState, ChainStateError,
+    index::{BlockIndex, BlockIndexEntry, status},
+};
+
+/// Tope de ids en un localizador (igual que `MAX_LOCATOR` de la red).
+pub const MAX_LOCATOR: usize = 101;
+
+const META_SAFE_MODE: &[u8] = b"safe_mode";
+
+/// Errores.
+#[derive(Debug, Error)]
+pub enum ChainError {
+    /// Estado o almacenamiento.
+    #[error(transparent)]
+    State(#[from] ChainStateError),
+    /// Bloque o encabezado inválido.
+    #[error("inválido: {0}")]
+    Invalid(#[from] BlockError),
+    /// Padre desconocido.
+    #[error("padre desconocido")]
+    Orphan,
+    /// Ya se sabe inválido.
+    #[error("bloque ya marcado inválido")]
+    KnownInvalid,
+    /// Desciende de un bloque inválido.
+    #[error("desciende de un bloque inválido")]
+    FailedAncestor,
+    /// Contradice un checkpoint vigente.
+    #[error("contradice un checkpoint")]
+    Checkpoint,
+    /// La red todavía no tiene génesis (mainnet y testnet: SUPUESTO S4).
+    #[error("la red no tiene génesis todavía")]
+    NoGenesis,
+    /// La base de datos es de otra red.
+    #[error("el génesis guardado no es el de esta red")]
+    WrongGenesis,
+    /// Operación solo para regtest.
+    #[error("solo en regtest")]
+    RegtestOnly,
+}
+
+impl From<StorageError> for ChainError {
+    fn from(e: StorageError) -> Self {
+        Self::State(ChainStateError::Storage(e))
+    }
+}
+
+impl From<DecodeError> for ChainError {
+    fn from(e: DecodeError) -> Self {
+        Self::State(ChainStateError::Corrupt(e))
+    }
+}
+
+/// Modo seguro: hay una rama válida con más trabajo que diverge más de lo permitido.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SafeMode {
+    /// Altura del ancestro común.
+    pub fork_height: u64,
+    /// Punta de la rama que no se siguió.
+    pub candidate: Hash48,
+    /// Bloques de la cadena activa que habría que deshacer.
+    pub depth: u64,
+}
+
+impl SafeMode {
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::new();
+        self.fork_height.encode(&mut v);
+        self.candidate.encode(&mut v);
+        self.depth.encode(&mut v);
+        v
+    }
+    fn from_bytes(b: &[u8]) -> Result<Self, DecodeError> {
+        let mut r = Reader::new(b);
+        Ok(Self {
+            fork_height: u64::decode(&mut r)?,
+            candidate: Hash48::decode(&mut r)?,
+            depth: u64::decode(&mut r)?,
+        })
+    }
+}
+
+/// Resultado de una activación.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Activation {
+    /// Bloques conectados.
+    pub connected: u64,
+    /// Bloques deshechos.
+    pub disconnected: u64,
+    /// Bloques que resultaron inválidos al conectarlos.
+    pub failed: Vec<Hash48>,
+}
+
+/// Estado de una punta (para `getchaintips`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipStatus {
+    /// Punta de la cadena activa.
+    Active,
+    /// Rama con todos los datos, no activa.
+    ValidFork,
+    /// Encabezados válidos, faltan datos.
+    HeadersOnly,
+    /// Inválida.
+    Invalid,
+}
+
+/// Una punta.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainTip {
+    /// Id.
+    pub id: Hash48,
+    /// Altura.
+    pub height: u64,
+    /// Bloques desde la cadena activa.
+    pub branch_len: u64,
+    /// Estado.
+    pub status: TipStatus,
+}
+
+/// Contexto derivado de la cadena para validar un hijo de `parent`.
+struct Derived {
+    height: u64,
+    mtp: u64,
+    bits: u32,
+    base_fee: u64,
+    size_limits: (u64, u64),
+}
+
+/// Trabajo de un encabezado (0 si los bits son inválidos; esos no pasan `check_header`).
+pub fn header_work(h: &BlockHeader) -> U256 {
+    target_from_bits(h.bits).map_or(U256::ZERO, block_work)
+}
+
+/// La cadena.
+pub struct Chain {
+    params: ChainParams,
+    store: Arc<dyn KvStore>,
+    state: ChainState,
+    index: BlockIndex,
+    candidates: HashSet<Hash48>,
+    checkpoints: BTreeMap<u64, Hash48>,
+    safe_mode: Option<SafeMode>,
+}
+
+fn block_vbytes(b: &Block) -> u64 {
+    b.txs.iter().map(|t| t.vsize() as u64).sum()
+}
+
+impl Chain {
+    /// Abre (o crea, con el génesis de la red) la cadena sobre `store`.
+    pub fn open(store: Arc<dyn KvStore>, params: ChainParams) -> Result<Self, ChainError> {
+        let state = ChainState::new(store.clone());
+        let mut c = Self {
+            params,
+            store: store.clone(),
+            state,
+            index: BlockIndex::new(),
+            candidates: HashSet::new(),
+            checkpoints: BTreeMap::new(),
+            safe_mode: None,
+        };
+        let mut raw = Vec::new();
+        store.for_each(Column::Headers, &mut |k, v| {
+            raw.push((k.to_vec(), v.to_vec()));
+            true
+        })?;
+        let mut entries = Vec::with_capacity(raw.len());
+        for (k, v) in raw {
+            let id: [u8; 48] = k
+                .as_slice()
+                .try_into()
+                .map_err(|_| DecodeError::UnexpectedEof)?;
+            entries.push(BlockIndexEntry::from_bytes(Hash48(id), &v)?);
+        }
+        entries.sort_by_key(|e| (e.height, e.first_seen));
+        for e in entries {
+            let w = header_work(&e.header);
+            c.index.insert(e, w);
+        }
+        let g = genesis(&c.params);
+        match (&g, c.index.is_empty()) {
+            (Some(g), true) => c.init_genesis(g)?,
+            (Some(g), false) => {
+                let gid = ids::block_id(&g.header);
+                let ok = c.index.get(&gid).is_some_and(|e| e.height == 0);
+                if !ok {
+                    return Err(ChainError::WrongGenesis);
+                }
+            }
+            // Sin génesis definido no puede haber datos: la base es de otra red.
+            (None, false) => return Err(ChainError::WrongGenesis),
+            (None, true) => {}
+        }
+        // Datos de cadena completos, en orden de altura.
+        let mut by_height: Vec<(u64, Hash48)> = c.index.iter().map(|e| (e.height, e.id)).collect();
+        by_height.sort();
+        for (_, id) in by_height {
+            c.refresh_chain_data(&id);
+        }
+        if let Some((tip, _)) = c.state.tip()?
+            && !c.index.set_tip(&tip)
+        {
+            return Err(ChainError::WrongGenesis);
+        }
+        if let Some(b) = store.get(Column::Meta, META_SAFE_MODE)? {
+            c.safe_mode = Some(SafeMode::from_bytes(&b)?);
+        }
+        let mut cps = Vec::new();
+        store.for_each(Column::Checkpoints, &mut |k, v| {
+            cps.push((k.to_vec(), v.to_vec()));
+            true
+        })?;
+        for (k, v) in cps {
+            if let (Ok(h), Ok(id)) = (
+                <[u8; 8]>::try_from(k.as_slice()),
+                <[u8; 48]>::try_from(v.as_slice()),
+            ) {
+                c.checkpoints.insert(u64::from_be_bytes(h), Hash48(id));
+            }
+        }
+        let tip_work = c.index.tip().map(|e| e.chainwork).unwrap_or_default();
+        c.candidates = c
+            .index
+            .iter()
+            .filter(|e| e.chain_data && !e.failed() && e.chainwork > tip_work)
+            .map(|e| e.id)
+            .collect();
+        Ok(c)
+    }
+
+    fn init_genesis(&mut self, g: &Block) -> Result<(), ChainError> {
+        let id = ids::block_id(&g.header);
+        let mut e = BlockIndexEntry::new(id, g.header.clone(), 0);
+        e.status = status::VALID_HEADER | status::HAVE_DATA | status::CONNECTED;
+        e.size = g.to_bytes().len() as u64;
+        e.vbytes = block_vbytes(g);
+        e.base_fee = MIN_BASE_FEE;
+        self.store.write(vec![
+            Op::Put(Column::Blocks, id.0.to_vec(), g.to_bytes()),
+            Op::Put(Column::Headers, id.0.to_vec(), e.to_bytes()),
+        ])?;
+        self.index.insert(e, header_work(&g.header));
+        self.state.set_genesis(&id)?;
+        self.index.set_tip(&id);
+        info!(%id, "génesis creado (regtest)");
+        Ok(())
+    }
+
+    /// Parámetros.
+    pub fn params(&self) -> &ChainParams {
+        &self.params
+    }
+
+    /// Estado UTXO.
+    pub fn state(&self) -> &ChainState {
+        &self.state
+    }
+
+    /// Índice.
+    pub fn index(&self) -> &BlockIndex {
+        &self.index
+    }
+
+    /// Punta activa.
+    pub fn tip(&self) -> Option<&BlockIndexEntry> {
+        self.index.tip()
+    }
+
+    /// Altura de la punta (0 sin cadena).
+    pub fn height(&self) -> u64 {
+        self.index.height().unwrap_or(0)
+    }
+
+    /// Id en la cadena activa a la altura `h`.
+    pub fn hash_at(&self, h: u64) -> Option<Hash48> {
+        self.index.active_at(h).map(|e| e.id)
+    }
+
+    /// Entrada del índice.
+    pub fn entry(&self, id: &Hash48) -> Option<&BlockIndexEntry> {
+        self.index.get(id)
+    }
+
+    /// Localizador desde la punta activa.
+    pub fn locator(&self) -> Vec<Hash48> {
+        self.tip()
+            .map(|t| self.index.locator(&t.id, MAX_LOCATOR))
+            .unwrap_or_default()
+    }
+
+    /// Modo seguro vigente.
+    pub fn safe_mode(&self) -> Option<&SafeMode> {
+        self.safe_mode.as_ref()
+    }
+
+    /// Sale del modo seguro (decisión del operador o checkpoint nuevo).
+    pub fn clear_safe_mode(&mut self) -> Result<(), ChainError> {
+        self.safe_mode = None;
+        self.store
+            .write(vec![Op::Delete(Column::Meta, META_SAFE_MODE.to_vec())])?;
+        Ok(())
+    }
+
+    /// Bloque completo, si lo tenemos.
+    pub fn block(&self, id: &Hash48) -> Result<Option<Block>, ChainError> {
+        let Some(b) = self.store.get(Column::Blocks, &id.0)? else {
+            return Ok(None);
+        };
+        Ok(Some(Block::decode(&mut Reader::new(&b))?))
+    }
+
+    fn persist(&self, id: &Hash48) -> Result<(), ChainError> {
+        if let Some(e) = self.index.get(id) {
+            self.store
+                .write(vec![Op::Put(Column::Headers, id.0.to_vec(), e.to_bytes())])?;
+        }
+        Ok(())
+    }
+
+    /// Contexto para validar un hijo de `parent`.
+    fn derive(&self, parent: &BlockIndexEntry) -> Derived {
+        let mut times = Vec::with_capacity(11);
+        let mut sizes = Vec::with_capacity(self.params.block_median_window);
+        let mut cur = Some(parent);
+        let mut n = 0usize;
+        while let Some(e) = cur {
+            if times.len() < 11 {
+                times.push(e.header.time);
+            }
+            sizes.push(e.size);
+            n += 1;
+            if n >= self.params.block_median_window || e.height == 0 {
+                break;
+            }
+            cur = self.index.get(&e.header.prev_block);
+        }
+        times.sort_unstable();
+        let mtp = times.get(times.len() / 2).copied().unwrap_or(0);
+        let (gt, gb) = self
+            .index
+            .ancestor(&parent.id, 0)
+            .map_or((0, self.params.pow_limit_bits), |g| {
+                (g.header.time, g.header.bits)
+            });
+        let bits = expected_bits(&self.params, gt, gb, parent.height, parent.header.time);
+        let size_limits = limits(&sizes, &self.params);
+        let base_fee = if parent.height == 0 {
+            MIN_BASE_FEE
+        } else {
+            next_base_fee(parent.base_fee, parent.vbytes, size_limits.0 / 2)
+        };
+        Derived {
+            height: parent.height + 1,
+            mtp,
+            bits,
+            base_fee,
+            size_limits,
+        }
+    }
+
+    fn block_ctx<'a>(&'a self, d: &Derived, now: u64) -> BlockContext<'a> {
+        BlockContext {
+            params: &self.params,
+            height: d.height,
+            median_time_past: d.mtp,
+            now,
+            expected_bits: d.bits,
+            base_fee: d.base_fee,
+            size_limits: d.size_limits,
+            emergency: false,
+            commits: Some(&self.state),
+        }
+    }
+
+    /// ¿Contradice algún checkpoint vigente un bloque `id` a `height` con padre `prev`?
+    fn conflicts_checkpoint(&self, prev: &Hash48, height: u64, id: &Hash48) -> bool {
+        let tip = self.height();
+        self.checkpoints.range(..=height).any(|(h, cid)| {
+            if tip >= h.saturating_add(self.params.checkpoint_validity) {
+                return false; // caducado
+            }
+            if *h == height {
+                id != cid
+            } else {
+                self.index.ancestor(prev, *h).map(|a| a.id) != Some(*cid)
+            }
+        })
+    }
+
+    /// Acepta un encabezado: padre conocido y válido, checkpoints, dificultad, tiempo y PoW
+    /// (directa o fusionada). No necesita el cuerpo del bloque.
+    pub fn accept_header(
+        &mut self,
+        header: &BlockHeader,
+        aux: Option<&AuxPow>,
+        now: u64,
+    ) -> Result<Hash48, ChainError> {
+        if self.index.is_empty() {
+            return Err(ChainError::NoGenesis);
+        }
+        let id = ids::block_id(header);
+        if let Some(e) = self.index.get(&id) {
+            return if e.failed() {
+                Err(ChainError::KnownInvalid)
+            } else {
+                Ok(id)
+            };
+        }
+        let parent = self
+            .index
+            .get(&header.prev_block)
+            .ok_or(ChainError::Orphan)?;
+        if parent.failed() {
+            return Err(ChainError::FailedAncestor);
+        }
+        let height = parent.height + 1;
+        if self.conflicts_checkpoint(&header.prev_block, height, &id) {
+            return Err(ChainError::Checkpoint);
+        }
+        let d = self.derive(parent);
+        let probe = Block {
+            header: header.clone(),
+            aux_pow: aux.cloned(),
+            txs: Vec::new(),
+        };
+        check_header(&probe, &self.block_ctx(&d, now))?;
+        let mut e = BlockIndexEntry::new(id, header.clone(), height);
+        e.status = status::VALID_HEADER;
+        e.first_seen = now;
+        self.index.insert(e, header_work(header));
+        self.persist(&id)?;
+        Ok(id)
+    }
+
+    /// Acepta un bloque completo (lo guarda; no lo conecta). Una raíz Merkle que no coincide
+    /// no marca el encabezado como inválido: el cuerpo pudo venir alterado de un par.
+    pub fn accept_block(&mut self, block: &Block, now: u64) -> Result<Hash48, ChainError> {
+        let id = self.accept_header(&block.header, block.aux_pow.as_ref(), now)?;
+        let Some(e) = self.index.get(&id) else {
+            return Err(ChainError::Orphan);
+        };
+        if e.has(status::HAVE_DATA) {
+            return Ok(id);
+        }
+        let Some(parent) = self.index.get(&block.header.prev_block) else {
+            return Err(ChainError::Orphan);
+        };
+        let d = self.derive(parent);
+        match check_block(block, &self.block_ctx(&d, now)) {
+            Ok(()) => {}
+            Err(BlockError::BadMerkle) => return Err(BlockError::BadMerkle.into()),
+            Err(err) => {
+                self.mark_failed(&id)?;
+                return Err(err.into());
+            }
+        }
+        let bytes = block.to_bytes();
+        if let Some(e) = self.index.get_mut(&id) {
+            e.status |= status::HAVE_DATA;
+            e.size = bytes.len() as u64;
+            e.vbytes = block_vbytes(block);
+        }
+        let e = self.index.get(&id).map(BlockIndexEntry::to_bytes);
+        let mut batch = vec![Op::Put(Column::Blocks, id.0.to_vec(), bytes)];
+        if let Some(e) = e {
+            batch.push(Op::Put(Column::Headers, id.0.to_vec(), e));
+        }
+        self.store.write(batch)?;
+        self.propagate_chain_data(&id);
+        Ok(id)
+    }
+
+    fn refresh_chain_data(&mut self, id: &Hash48) -> bool {
+        let Some(e) = self.index.get(id) else {
+            return false;
+        };
+        let parent_ok = e.height == 0
+            || self
+                .index
+                .get(&e.header.prev_block)
+                .is_some_and(|p| p.chain_data);
+        let v = e.has(status::HAVE_DATA) && parent_ok;
+        if let Some(e) = self.index.get_mut(id) {
+            e.chain_data = v;
+        }
+        v
+    }
+
+    fn propagate_chain_data(&mut self, id: &Hash48) {
+        let tip_work = self.tip().map(|t| t.chainwork).unwrap_or_default();
+        let mut stack = vec![*id];
+        while let Some(x) = stack.pop() {
+            if !self.refresh_chain_data(&x) {
+                continue;
+            }
+            if let Some(e) = self.index.get(&x)
+                && !e.failed()
+                && e.chainwork > tip_work
+            {
+                self.candidates.insert(x);
+            }
+            stack.extend_from_slice(self.index.children(&x));
+        }
+    }
+
+    /// Recalcula las candidatas desde cero. Hace falta cuando la punta baja por un bloque
+    /// inválido: una rama que antes tenía menos trabajo que la punta vieja puede ser ahora
+    /// la mejor.
+    fn rebuild_candidates(&mut self) {
+        let tip_work = self.tip().map(|t| t.chainwork).unwrap_or_default();
+        self.candidates = self
+            .index
+            .iter()
+            .filter(|e| e.chain_data && !e.failed() && e.chainwork > tip_work)
+            .map(|e| e.id)
+            .collect();
+    }
+
+    fn mark_failed(&mut self, id: &Hash48) -> Result<(), ChainError> {
+        if let Some(e) = self.index.get_mut(id) {
+            e.status |= status::FAILED;
+        }
+        self.candidates.remove(id);
+        self.persist(id)?;
+        for d in self.index.descendants(id) {
+            if let Some(e) = self.index.get_mut(&d) {
+                e.status |= status::FAILED_CHILD;
+            }
+            self.candidates.remove(&d);
+            self.persist(&d)?;
+        }
+        warn!(%id, "bloque marcado inválido (y sus descendientes)");
+        Ok(())
+    }
+
+    fn disconnect_tip(&mut self) -> Result<(), ChainError> {
+        let Some(tip) = self.index.tip().cloned() else {
+            return Err(ChainError::NoGenesis);
+        };
+        if tip.height == 0 {
+            return Err(ChainError::NoGenesis);
+        }
+        let block = self.block(&tip.id)?.ok_or(ChainError::Orphan)?;
+        let parent = self
+            .index
+            .get(&tip.header.prev_block)
+            .ok_or(ChainError::Orphan)?;
+        self.state.undo_block(&block, (parent.id, parent.height))?;
+        let pid = parent.id;
+        self.index.set_tip(&pid);
+        // La rama que se deja sigue siendo candidata (por si la nueva falla).
+        self.candidates.insert(tip.id);
+        Ok(())
+    }
+
+    fn connect(&mut self, id: &Hash48, now: u64) -> Result<(), ChainError> {
+        let e = self.index.get(id).cloned().ok_or(ChainError::Orphan)?;
+        let parent = self
+            .index
+            .get(&e.header.prev_block)
+            .ok_or(ChainError::Orphan)?;
+        let d = self.derive(parent);
+        let block = self.block(id)?.ok_or(ChainError::Orphan)?;
+        let summary = {
+            let ctx = self.block_ctx(&d, now);
+            check_block(&block, &ctx)?;
+            connect_block(&block, &self.state, &ctx)?
+        };
+        self.state.apply_block(&block, e.height, &summary)?;
+        if let Some(x) = self.index.get_mut(id) {
+            x.status |= status::CONNECTED;
+            x.base_fee = d.base_fee;
+        }
+        self.persist(id)?;
+        self.index.set_tip(id);
+        Ok(())
+    }
+
+    fn enter_safe_mode(&mut self, sm: SafeMode) -> Result<(), ChainError> {
+        if self.safe_mode.as_ref() != Some(&sm) {
+            warn!(
+                fork = sm.fork_height,
+                depth = sm.depth,
+                "MODO SEGURO: rama válida con más trabajo diverge más de lo permitido"
+            );
+            self.store.write(vec![Op::Put(
+                Column::Meta,
+                META_SAFE_MODE.to_vec(),
+                sm.to_bytes(),
+            )])?;
+            self.safe_mode = Some(sm);
+        }
+        Ok(())
+    }
+
+    /// Lleva la cadena activa a la mejor punta permitida.
+    pub fn activate_best_chain(&mut self, now: u64) -> Result<Activation, ChainError> {
+        let mut out = Activation::default();
+        loop {
+            let Some(tip) = self.index.tip().cloned() else {
+                return Err(ChainError::NoGenesis);
+            };
+            let mut cands: Vec<&BlockIndexEntry> = self
+                .candidates
+                .iter()
+                .filter_map(|id| self.index.get(id))
+                .filter(|e| e.chain_data && !e.failed() && e.chainwork > tip.chainwork)
+                .collect();
+            cands.sort_by(|a, b| b.chainwork.cmp(&a.chainwork).then(a.seq.cmp(&b.seq)));
+            let mut chosen = None;
+            let mut safe = None;
+            for c in cands {
+                let Some(fork) = self.index.find_fork(&tip.id, &c.id) else {
+                    continue;
+                };
+                if fork.id == tip.id {
+                    chosen = Some((c.id, fork.height));
+                    break;
+                }
+                let first = |id: &Hash48| {
+                    self.index
+                        .ancestor(id, fork.height + 1)
+                        .map_or(now, |a| a.first_seen)
+                };
+                let active = Branch {
+                    work: tip.chainwork - fork.chainwork,
+                    depth: tip.height - fork.height,
+                    first_seen: first(&tip.id),
+                };
+                let cand = Branch {
+                    work: c.chainwork - fork.chainwork,
+                    depth: c.height - fork.height,
+                    first_seen: first(&c.id),
+                };
+                match choose(&active, &cand, self.params.max_reorg_depth) {
+                    ForkDecision::Reorg => {
+                        chosen = Some((c.id, fork.height));
+                        break;
+                    }
+                    ForkDecision::SafeMode => {
+                        safe = Some(SafeMode {
+                            fork_height: fork.height,
+                            candidate: c.id,
+                            depth: active.depth,
+                        });
+                        break;
+                    }
+                    ForkDecision::KeepActive => {}
+                }
+            }
+            if let Some(sm) = safe {
+                self.enter_safe_mode(sm)?;
+                break;
+            }
+            let Some((target, fork_height)) = chosen else {
+                break;
+            };
+            while self.height() > fork_height {
+                self.disconnect_tip()?;
+                out.disconnected += 1;
+            }
+            let path: Vec<Hash48> = (fork_height + 1
+                ..=self.index.get(&target).map_or(0, |e| e.height))
+                .filter_map(|h| self.index.ancestor(&target, h).map(|e| e.id))
+                .collect();
+            for id in path {
+                match self.connect(&id, now) {
+                    Ok(()) => out.connected += 1,
+                    Err(ChainError::Invalid(e)) => {
+                        warn!(%id, "no conecta: {e}");
+                        self.mark_failed(&id)?;
+                        out.failed.push(id);
+                        self.rebuild_candidates();
+                        break;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let tip_work = self.tip().map(|t| t.chainwork).unwrap_or_default();
+        let idx = &self.index;
+        self.candidates.retain(|id| {
+            idx.get(id)
+                .is_some_and(|e| !e.failed() && e.chainwork > tip_work)
+        });
+        Ok(out)
+    }
+
+    /// Acepta un bloque y activa la mejor cadena.
+    pub fn process_block(&mut self, block: &Block, now: u64) -> Result<Activation, ChainError> {
+        self.accept_block(block, now)?;
+        self.activate_best_chain(now)
+    }
+
+    /// Agrega un checkpoint **verificado** (5 de 7 firmas dobles). Si la cadena activa lo
+    /// contradice, se deshace hasta antes del bloque que no coincide, que queda inválido.
+    pub fn add_checkpoint(&mut self, cp: &Checkpoint, now: u64) -> Result<bool, ChainError> {
+        if !checkpoint::verify(cp, &self.params) {
+            return Ok(false);
+        }
+        self.insert_checkpoint(cp.height, cp.block_id, now)?;
+        Ok(true)
+    }
+
+    fn insert_checkpoint(&mut self, height: u64, id: Hash48, now: u64) -> Result<(), ChainError> {
+        self.checkpoints.insert(height, id);
+        self.store.write(vec![Op::Put(
+            Column::Checkpoints,
+            height.to_be_bytes().to_vec(),
+            id.0.to_vec(),
+        )])?;
+        // Toda rama conocida que lo contradice queda inválida.
+        let bad: Vec<Hash48> = self
+            .index
+            .iter()
+            .filter(|e| e.height == height && e.id != id && !e.failed())
+            .map(|e| e.id)
+            .collect();
+        for b in bad {
+            while self.index.is_active(&b) {
+                self.disconnect_tip()?;
+            }
+            self.mark_failed(&b)?;
+        }
+        self.rebuild_candidates();
+        self.activate_best_chain(now)?;
+        Ok(())
+    }
+
+    /// Puntas de todas las ramas.
+    pub fn chain_tips(&self) -> Vec<ChainTip> {
+        let Some(tip) = self.tip() else {
+            return Vec::new();
+        };
+        let mut out: Vec<ChainTip> = self
+            .index
+            .leaves()
+            .into_iter()
+            .map(|e| {
+                let fork = self.index.find_fork(&tip.id, &e.id).map_or(0, |f| f.height);
+                let status = if e.id == tip.id {
+                    TipStatus::Active
+                } else if e.failed() {
+                    TipStatus::Invalid
+                } else if e.chain_data {
+                    TipStatus::ValidFork
+                } else {
+                    TipStatus::HeadersOnly
+                };
+                ChainTip {
+                    id: e.id,
+                    height: e.height,
+                    branch_len: e.height - fork,
+                    status,
+                }
+            })
+            .collect();
+        if !out.iter().any(|t| t.status == TipStatus::Active) {
+            out.push(ChainTip {
+                id: tip.id,
+                height: tip.height,
+                branch_len: 0,
+                status: TipStatus::Active,
+            });
+        }
+        out.sort_by_key(|t| std::cmp::Reverse(t.height));
+        out
+    }
+
+    /// Arma y mina (CPU) un bloque sobre la punta, con solo la coinbase. **Solo regtest.**
+    pub fn mine_regtest_block(&self, to: Hash48, now: u64) -> Result<Block, ChainError> {
+        if !self.params.pow_no_retarget {
+            return Err(ChainError::RegtestOnly);
+        }
+        let tip = self.tip().ok_or(ChainError::NoGenesis)?;
+        let d = self.derive(tip);
+        let coinbase = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint::NULL,
+                sequence: u32::MAX,
+                witness: Witness::default(),
+            }],
+            outputs: vec![TxOut {
+                value: Amount(subsidy(d.height)),
+                commitment: to,
+            }],
+            lock_time: u32::try_from(d.height).map_err(|_| ChainError::RegtestOnly)?,
+        };
+        let mut b = Block {
+            header: BlockHeader {
+                version: 1,
+                prev_block: tip.id,
+                merkle_root: Hash48::ZERO,
+                witness_root: Hash48::ZERO,
+                time: now.max(d.mtp + 1),
+                bits: d.bits,
+                nonce: 0,
+            },
+            aux_pow: None,
+            txs: vec![coinbase],
+        };
+        b.header.merkle_root = ids::tx_merkle_root(&b);
+        b.header.witness_root = ids::witness_merkle_root(&b);
+        let target = target_from_bits(b.header.bits).ok_or(BlockError::BadBits)?;
+        while !meets_target(&sha256d(&b.header.to_bytes()), target) {
+            b.header.nonce = b.header.nonce.checked_add(1).ok_or(BlockError::BadPow)?;
+        }
+        Ok(b)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use quantic_storage::MemoryStore;
+
+    use super::*;
+
+    const T0: u64 = quantic_consensus::genesis::REGTEST_GENESIS_TIME;
+
+    fn open() -> (Chain, Arc<dyn KvStore>) {
+        let store: Arc<dyn KvStore> = Arc::new(MemoryStore::default());
+        (
+            Chain::open(store.clone(), ChainParams::regtest()).unwrap(),
+            store,
+        )
+    }
+
+    fn to(n: u8) -> Hash48 {
+        Hash48([n; 48])
+    }
+
+    /// Mina un hijo de `parent` (cualquier rama) con hora `time`.
+    fn child(c: &Chain, parent: &Hash48, time: u64, pay: u8, extra: u64) -> Block {
+        let p = c.entry(parent).unwrap();
+        let h = p.height + 1;
+        let cb = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint::NULL,
+                sequence: u32::MAX,
+                witness: Witness::default(),
+            }],
+            outputs: vec![TxOut {
+                value: Amount(subsidy(h) + extra),
+                commitment: to(pay),
+            }],
+            lock_time: h as u32,
+        };
+        let mut b = Block {
+            header: BlockHeader {
+                version: 1,
+                prev_block: *parent,
+                merkle_root: Hash48::ZERO,
+                witness_root: Hash48::ZERO,
+                time,
+                bits: c.params().pow_limit_bits,
+                nonce: 0,
+            },
+            aux_pow: None,
+            txs: vec![cb],
+        };
+        b.header.merkle_root = ids::tx_merkle_root(&b);
+        b.header.witness_root = ids::witness_merkle_root(&b);
+        let t = target_from_bits(b.header.bits).unwrap();
+        while !meets_target(&sha256d(&b.header.to_bytes()), t) {
+            b.header.nonce += 1;
+        }
+        b
+    }
+
+    /// Extiende `from` con `n` bloques; devuelve la punta. Hora de bloque = `T0 + altura`.
+    fn extend(c: &mut Chain, from: Hash48, n: u64, pay: u8, now: u64) -> Hash48 {
+        let mut cur = from;
+        for _ in 0..n {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(c, &cur, T0 + h * 120, pay, 0);
+            cur = c.accept_block(&b, now).unwrap();
+            c.activate_best_chain(now).unwrap();
+        }
+        cur
+    }
+
+    fn coin_of(c: &Chain, id: &Hash48) -> bool {
+        let b = c.block(id).unwrap().unwrap();
+        let op = OutPoint {
+            txid: ids::txid(&b.txs[0]),
+            vout: 0,
+        };
+        quantic_consensus::UtxoView::coin(c.state(), &op).is_some()
+    }
+
+    #[test]
+    fn genesis_cadena_lineal_y_reapertura() {
+        let (mut c, store) = open();
+        let g = c.tip().unwrap().id;
+        assert_eq!(c.height(), 0);
+        let now = T0 + 100_000;
+        let tip = extend(&mut c, g, 30, 1, now);
+        assert_eq!(c.height(), 30);
+        assert_eq!(c.hash_at(30), Some(tip));
+        assert!(coin_of(&c, &tip));
+        let loc = c.locator();
+        assert_eq!(loc.first(), Some(&tip));
+        assert_eq!(loc.last(), Some(&g));
+        // Reabrir: misma punta e índice.
+        let c2 = Chain::open(store, ChainParams::regtest()).unwrap();
+        assert_eq!(c2.tip().unwrap().id, tip);
+        assert_eq!(c2.index().len(), 31);
+        assert_eq!(c2.tip().unwrap().chainwork, c.tip().unwrap().chainwork);
+    }
+
+    #[test]
+    fn otra_red_o_sin_genesis() {
+        let (_c, store) = open();
+        assert!(matches!(
+            Chain::open(store, ChainParams::testnet()),
+            Err(ChainError::WrongGenesis)
+        ));
+        let mut m = Chain::open(Arc::new(MemoryStore::default()), ChainParams::mainnet()).unwrap();
+        assert!(m.tip().is_none());
+        let (c, _) = open();
+        let b = child(&c, &c.tip().unwrap().id, T0 + 120, 1, 0);
+        assert!(matches!(
+            m.accept_block(&b, T0 + 1_000),
+            Err(ChainError::NoGenesis)
+        ));
+    }
+
+    #[test]
+    fn reorg_corta_restaura_el_utxo() {
+        let (mut c, _) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 3, 1, now);
+        assert_eq!(c.height(), 5);
+        // Rama B, vista a tiempo, con más trabajo.
+        let mut cur = fork;
+        for _ in 0..4 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now + 10).unwrap();
+        }
+        let r = c.activate_best_chain(now + 10).unwrap();
+        assert_eq!((r.disconnected, r.connected), (3, 4));
+        assert_eq!(c.tip().unwrap().id, cur);
+        assert!(
+            !coin_of(&c, &a),
+            "la coinbase de la rama vieja salió del UTXO"
+        );
+        assert!(coin_of(&c, &cur));
+        assert!(c.safe_mode().is_none());
+        let tips = c.chain_tips();
+        assert_eq!(tips[0].status, TipStatus::Active);
+        assert!(
+            tips.iter()
+                .any(|t| t.id == a && t.status == TipStatus::ValidFork && t.branch_len == 3)
+        );
+    }
+
+    #[test]
+    fn rama_oculta_necesita_el_doble_de_trabajo() {
+        let (mut c, _) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 3, 1, now);
+        // B aparece 10 min después que A: minada en secreto.
+        let late = now + 600;
+        let mut cur = fork;
+        for i in 0..7u64 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, late).unwrap();
+            c.activate_best_chain(late).unwrap();
+            // 4..6 bloques (más que 3, menos que 2·3): se queda en A.
+            if i < 6 {
+                assert_eq!(c.tip().unwrap().id, a, "con {} bloques no alcanza", i + 1);
+            }
+        }
+        assert_eq!(c.tip().unwrap().id, cur, "con 7 > 2·3 sí reorganiza");
+    }
+
+    #[test]
+    fn reorg_profunda_entra_en_modo_seguro() {
+        let (mut c, store) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let a = extend(&mut c, g, 25, 1, now);
+        let mut cur = g;
+        for _ in 0..26 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now).unwrap();
+        }
+        c.activate_best_chain(now).unwrap();
+        assert_eq!(c.tip().unwrap().id, a, "no deshace 25 > 20 bloques");
+        let sm = c.safe_mode().unwrap().clone();
+        assert_eq!((sm.fork_height, sm.depth, sm.candidate), (0, 25, cur));
+        // Persiste.
+        let c2 = Chain::open(store, ChainParams::regtest()).unwrap();
+        assert_eq!(c2.safe_mode(), Some(&sm));
+    }
+
+    #[test]
+    fn bloque_invalido_marca_a_sus_hijos() {
+        let (mut c, _) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 1, 1, now);
+        // B1 cobra de más (lo detecta connect_block, no check_block).
+        let b1 = child(&c, &fork, T0 + 3 * 120 + 1, 2, 1);
+        let b1id = c.accept_block(&b1, now).unwrap();
+        let b2 = child(&c, &b1id, T0 + 4 * 120 + 1, 2, 0);
+        let b2id = c.accept_block(&b2, now).unwrap();
+        let r = c.activate_best_chain(now).unwrap();
+        assert_eq!(r.failed, vec![b1id]);
+        assert_eq!(c.tip().unwrap().id, a, "vuelve a la rama válida");
+        assert!(c.entry(&b1id).unwrap().has(status::FAILED));
+        assert!(c.entry(&b2id).unwrap().has(status::FAILED_CHILD));
+        let b3 = child(&c, &b2id, T0 + 5 * 120 + 1, 2, 0);
+        assert!(matches!(
+            c.accept_block(&b3, now),
+            Err(ChainError::FailedAncestor)
+        ));
+        assert!(matches!(
+            c.accept_block(&b1, now),
+            Err(ChainError::KnownInvalid)
+        ));
+    }
+
+    #[test]
+    fn huerfano_y_cuerpo_alterado() {
+        let (mut c, _) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let mut b = child(&c, &g, T0 + 120, 1, 0);
+        let mut orphan = b.clone();
+        orphan.header.prev_block = to(9);
+        assert!(matches!(
+            c.accept_block(&orphan, now),
+            Err(ChainError::Orphan)
+        ));
+        // Cuerpo que no coincide con la raíz Merkle: se rechaza sin marcar el encabezado.
+        let good = b.clone();
+        b.txs[0].outputs[0].value = Amount(1);
+        assert!(c.accept_block(&b, now).is_err());
+        let id = ids::block_id(&b.header);
+        assert!(!c.entry(&id).unwrap().failed());
+        c.process_block(&good, now).unwrap();
+        assert_eq!(c.tip().unwrap().id, id);
+    }
+
+    #[test]
+    fn encabezado_del_futuro_o_con_bits_malos() {
+        let (mut c, _) = open();
+        let g = c.tip().unwrap().id;
+        let b = child(&c, &g, T0 + 10_000, 1, 0);
+        assert!(matches!(
+            c.accept_block(&b, T0 + 10_000 - 601),
+            Err(ChainError::Invalid(BlockError::BadTime))
+        ));
+        let mut bad = child(&c, &g, T0 + 120, 1, 0);
+        bad.header.bits = 0x1d00_ffff;
+        assert!(matches!(
+            c.accept_header(&bad.header, None, T0 + 1_000),
+            Err(ChainError::Invalid(BlockError::BadBits))
+        ));
+    }
+
+    #[test]
+    fn checkpoint_rechaza_ramas_que_lo_contradicen() {
+        let (mut c, _) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 3, 1, now);
+        let a3 = c.hash_at(3).unwrap();
+        // Rama B ya conocida a la altura 3 (sin activar todavía).
+        let b3 = child(&c, &fork, T0 + 3 * 120 + 1, 2, 0);
+        let b3id = c.accept_block(&b3, now).unwrap();
+        c.insert_checkpoint(3, a3, now).unwrap();
+        assert!(c.entry(&b3id).unwrap().failed());
+        let b4 = child(&c, &b3id, T0 + 4 * 120 + 1, 2, 0);
+        assert!(c.accept_block(&b4, now).is_err());
+        let b3x = child(&c, &fork, T0 + 3 * 120 + 7, 3, 0);
+        assert!(matches!(
+            c.accept_block(&b3x, now),
+            Err(ChainError::Checkpoint)
+        ));
+        assert_eq!(c.tip().unwrap().id, a);
+        // Un checkpoint que contradice la cadena activa la hace retroceder.
+        let (mut d, _) = open();
+        let dg = d.tip().unwrap().id;
+        let dfork = extend(&mut d, dg, 2, 1, now);
+        extend(&mut d, dfork, 3, 1, now);
+        let mut cur = dfork;
+        for _ in 0..2 {
+            let h = d.entry(&cur).unwrap().height + 1;
+            cur = d
+                .accept_block(&child(&d, &cur, T0 + h * 120 + 1, 2, 0), now)
+                .unwrap();
+        }
+        let other3 = d.index().ancestor(&cur, 3).unwrap().id;
+        d.insert_checkpoint(3, other3, now).unwrap();
+        assert_eq!(d.tip().unwrap().id, cur, "pasa a la única rama compatible");
+    }
+
+    #[test]
+    fn mina_en_regtest_y_no_fuera() {
+        let (mut c, _) = open();
+        for i in 1..=5u64 {
+            let b = c.mine_regtest_block(to(1), T0 + i * 120).unwrap();
+            c.process_block(&b, T0 + i * 120).unwrap();
+        }
+        assert_eq!(c.height(), 5);
+        let m = Chain::open(Arc::new(MemoryStore::default()), ChainParams::mainnet()).unwrap();
+        assert!(matches!(
+            m.mine_regtest_block(to(1), T0),
+            Err(ChainError::RegtestOnly)
+        ));
+    }
+}

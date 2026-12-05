@@ -78,6 +78,12 @@ pub trait KvStore: Send + Sync {
     fn get(&self, col: Column, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError>;
     /// Aplica un lote de forma atómica.
     fn write(&self, batch: Vec<Op>) -> Result<(), StorageError>;
+    /// Recorre una columna en orden de clave; `f` devuelve `false` para cortar.
+    fn for_each(
+        &self,
+        col: Column,
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError>;
 }
 
 type MemMap = BTreeMap<(Column, Vec<u8>), Vec<u8>>;
@@ -102,6 +108,22 @@ impl KvStore for MemoryStore {
                 Op::Delete(c, k) => {
                     m.remove(&(c, k));
                 }
+            }
+        }
+        Ok(())
+    }
+    fn for_each(
+        &self,
+        col: Column,
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError> {
+        let m = self.inner.read();
+        for ((_, k), v) in m
+            .range((col, Vec::new())..)
+            .take_while(|((c, _), _)| *c == col)
+        {
+            if !f(k, v) {
+                break;
             }
         }
         Ok(())

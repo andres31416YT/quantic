@@ -93,9 +93,59 @@ pub fn asert_next_target(
     next.min(pow_limit)
 }
 
+/// `bits` que debe llevar un bloque cuyo padre está a `parent_height` con hora `parent_time`.
+/// El ancla de ASERT es el génesis (altura 0, hora `anchor_time`, objetivo `anchor_bits`); su
+/// "padre" se toma un intervalo antes, así una cadena en horario mantiene el objetivo del ancla.
+pub fn expected_bits(
+    p: &crate::ChainParams,
+    anchor_time: u64,
+    anchor_bits: u32,
+    parent_height: u64,
+    parent_time: u64,
+) -> u32 {
+    if p.pow_no_retarget {
+        return p.pow_limit_bits;
+    }
+    let (Some(limit), Some(anchor)) = (
+        target_from_bits(p.pow_limit_bits),
+        target_from_bits(anchor_bits),
+    ) else {
+        return p.pow_limit_bits;
+    };
+    let spacing = p.target_spacing as i64;
+    let anchor_parent_time = anchor_time as i64 - spacing;
+    let next = asert_next_target(
+        anchor,
+        (parent_time as i64).saturating_sub(anchor_parent_time),
+        parent_height.min(i64::MAX as u64) as i64,
+        spacing,
+        p.asert_half_life as i64,
+        limit,
+    );
+    bits_from_target(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bits_esperados_en_horario_y_regtest() {
+        let p = crate::ChainParams::mainnet();
+        let b = expected_bits(&p, 1_000, 0x1c0f_ffff, 10, 1_000 + 10 * p.target_spacing);
+        assert_eq!(b, 0x1c0f_ffff);
+        // Bloques el doble de lentos: el objetivo sube (más fácil).
+        let slow = expected_bits(
+            &p,
+            1_000,
+            0x1c0f_ffff,
+            1_000,
+            1_000 + 2_000 * p.target_spacing,
+        );
+        assert!(target_from_bits(slow).unwrap() > target_from_bits(0x1c0f_ffff).unwrap());
+        let r = crate::ChainParams::regtest();
+        assert_eq!(expected_bits(&r, 0, 1, 5, 1), r.pow_limit_bits);
+    }
 
     #[test]
     fn bits_ida_y_vuelta() {

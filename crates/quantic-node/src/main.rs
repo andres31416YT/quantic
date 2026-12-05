@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::Parser;
-use quantic_chainstate::ChainState;
+use quantic_chainstate::Chain;
 use quantic_consensus::ChainParams;
 use quantic_p2p::{
     banman::BanMan,
@@ -160,8 +160,13 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     check_bootstrap(&params)?;
-    let chain = ChainState::new(open_store(&cfg)?);
-    let height = Arc::new(AtomicU64::new(chain.tip_height()));
+    let chain = Chain::open(open_store(&cfg)?, params.clone())?;
+    match chain.tip() {
+        Some(t) => info!(height = t.height, tip = %t.id, "cadena cargada"),
+        // SUPUESTO S4: mainnet y testnet arrancan sin génesis hasta la ceremonia.
+        None => tracing::warn!("esta red no tiene génesis todavía: el nodo corre sin cadena"),
+    }
+    let height = Arc::new(AtomicU64::new(chain.height()));
     info!(network = cfg.network, p2p = %cfg.listen, rpc = %cfg.rpc_listen, "iniciando quanticd");
 
     // P2P: gestor de conexiones (≥ 10 salientes completas + 2 solo-bloques, entrantes, libreta).
