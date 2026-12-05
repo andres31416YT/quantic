@@ -4,6 +4,7 @@ members = [
     "crates/quantic-primitives",
     "crates/quantic-crypto",
     "crates/quantic-script",
+    "crates/quantic-consensus",
 ]
 
 [workspace.package]

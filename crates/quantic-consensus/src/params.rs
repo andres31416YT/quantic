@@ -1,0 +1,114 @@
+//! Parámetros por red. Los valores marcados SUPUESTO se fijan antes del génesis.
+use quantic_crypto::slhdsa;
+
+/// Red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    /// Red principal.
+    Mainnet,
+    /// Red de pruebas pública.
+    Testnet,
+    /// Red local de pruebas (dificultad mínima, bloques a demanda).
+    Regtest,
+}
+
+/// Custodio de checkpoints: llaves ML-DSA-87 y SLH-DSA-SHA2-256s.
+#[derive(Clone, Debug)]
+pub struct CheckpointSigner {
+    /// Llave ML-DSA-87.
+    pub mldsa_pk: Vec<u8>,
+    /// Llave SLH-DSA-SHA2-256s.
+    pub slh_pk: Vec<u8>,
+}
+
+/// Parámetros de consenso y red.
+#[derive(Clone, Debug)]
+pub struct ChainParams {
+    /// Red.
+    pub network: Network,
+    /// Bytes mágicos al inicio de cada mensaje P2P.
+    pub magic: [u8; 4],
+    /// Puerto P2P (SUPUESTO S2: 9733).
+    pub default_port: u16,
+    /// Prefijo Bech32m de direcciones (SUPUESTO S2: "qtc").
+    pub hrp: &'static str,
+    /// Intervalo objetivo entre bloques, segundos.
+    pub target_spacing: u64,
+    /// Vida media de ASERT, segundos (SUPUESTO S7: 2 días).
+    pub asert_half_life: u64,
+    /// Objetivo máximo (dificultad mínima) en formato compacto.
+    pub pow_limit_bits: u32,
+    /// Límite inferior del bloque adaptativo, bytes.
+    pub min_block_bytes: u64,
+    /// Límite superior del bloque adaptativo, bytes.
+    pub max_block_bytes: u64,
+    /// Ventana de la mediana de tamaños (720 bloques = 24 h).
+    pub block_median_window: usize,
+    /// Profundidad máxima de reorganización automática.
+    pub max_reorg_depth: u64,
+    /// Bloques antes de poder gastar una coinbase.
+    pub coinbase_maturity: u64,
+    /// Etiqueta que la coinbase de Bitcoin incluye antes del id de bloque (AuxPoW).
+    pub auxpow_tag: &'static [u8],
+    /// Custodios de checkpoints.
+    pub checkpoint_signers: Vec<CheckpointSigner>,
+    /// Firmas necesarias (5 de 7).
+    pub checkpoint_threshold: usize,
+    /// Cada cuántos bloques hay checkpoint (30 = cada hora).
+    pub checkpoint_interval: u64,
+    /// Validez de un checkpoint (262 800 bloques ≈ 1 año).
+    pub checkpoint_validity: u64,
+    /// Bloques que un commit debe tener antes de su reveal (SUPUESTO S8: 12).
+    pub reveal_delay: u64,
+    /// Conjunto SLH-DSA de la hoja de recuperación estándar.
+    pub recovery_params: slhdsa::Params,
+}
+
+impl ChainParams {
+    /// Parámetros de la red principal.
+    pub fn mainnet() -> Self {
+        Self {
+            network: Network::Mainnet,
+            magic: *b"QTC\x01",
+            default_port: 9733,
+            hrp: "qtc",
+            target_spacing: 120,
+            asert_half_life: 2 * 24 * 3600,
+            pow_limit_bits: 0x1d00_ffff,
+            min_block_bytes: 4_000_000,
+            max_block_bytes: 8_000_000,
+            block_median_window: 720,
+            max_reorg_depth: 20,
+            coinbase_maturity: 100,
+            auxpow_tag: b"QNTCBLK:",
+            checkpoint_signers: Vec::new(), // SUPUESTO S4: se cargan en la ceremonia de génesis
+            checkpoint_threshold: 5,
+            checkpoint_interval: 30,
+            checkpoint_validity: 262_800,
+            reveal_delay: 12,
+            recovery_params: slhdsa::Params::Sha2_192s,
+        }
+    }
+    /// Red de pruebas.
+    pub fn testnet() -> Self {
+        Self {
+            network: Network::Testnet,
+            magic: *b"QTC\x02",
+            default_port: 19733,
+            hrp: "tqtc",
+            ..Self::mainnet()
+        }
+    }
+    /// Regtest: dificultad mínima, sin checkpoints.
+    pub fn regtest() -> Self {
+        Self {
+            network: Network::Regtest,
+            magic: *b"QTC\x03",
+            default_port: 29733,
+            hrp: "rqtc",
+            pow_limit_bits: 0x207f_ffff,
+            checkpoint_threshold: 0,
+            ..Self::mainnet()
+        }
+    }
+}

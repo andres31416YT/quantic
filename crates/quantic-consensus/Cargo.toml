@@ -1,0 +1,21 @@
+[package]
+name = "quantic-consensus"
+description = "Reglas de consenso: PoW/AuxPoW, dificultad ASERT, bloque adaptativo, tarifas, emisión, reorganizaciones, checkpoints"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+quantic-script.workspace = true
+thiserror.workspace = true
+rayon.workspace = true
+ruint.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
