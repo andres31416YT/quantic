@@ -550,4 +550,4 @@ cargo run -p quantic-node --bin quanticd -- --network regtest
 cargo build --release -p quantic-node --features production   # requiere clang y libclang
 ```
 
-Pendiente: el correo de reportes de `CODE_OF_CONDUCT.md` (marcador `SUPUESTO`) y un segundo revisor en `CODEOWNERS` para cumplir la regla de dos revisiones en consenso.
+Pendiente: un segundo revisor en `CODEOWNERS` para cumplir la regla de dos revisiones en consenso.
