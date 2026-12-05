@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 pub struct Node {
     /// Parámetros de la red.
     pub params: ChainParams,
-    /// Cadena: índice, UTXO y elección de la mejor punta.
-    pub chain: Mutex<Chain>,
+    /// Cadena: índice, UTXO y elección de la mejor punta (compartida con la sincronización).
+    pub chain: Arc<Mutex<Chain>>,
     /// Mempool.
     pub mempool: Mutex<Mempool>,
     /// Tarifa base vigente.
@@ -32,13 +32,13 @@ impl Node {
     /// Nuevo nodo.
     pub fn new(
         params: ChainParams,
-        chain: Chain,
+        chain: Arc<Mutex<Chain>>,
         mempool_bytes: usize,
         connman: Arc<ConnMan>,
     ) -> Arc<Self> {
         Arc::new(Self {
             params,
-            chain: Mutex::new(chain),
+            chain,
             mempool: Mutex::new(Mempool::new(mempool_bytes)),
             base_fee: Mutex::new(quantic_consensus::fees::MIN_BASE_FEE),
             connman,

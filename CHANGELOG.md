@@ -28,6 +28,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   punteros de salto, localizador y persistencia; `activate_best_chain` con `reorg::choose` (máx. 20
   bloques, si no modo seguro persistido; doble trabajo para ramas ocultas) y checkpoints.
   Génesis de regtest; mainnet y testnet sin génesis hasta la ceremonia (SUPUESTO S4).
+- Sincronización (M0-2): encabezados primero con presincronización anti-DoS (`min_chainwork`,
+  compromisos salados cada 512), descarga paralela con ventana de 1.024, 16 por par, tope de
+  256 MiB en vuelo, plazos adaptativos y corte de pares que traban la ventana; difusión de bloques
+  nuevos por `headers`/`inv`. Protocolo 3: `headers` lleva la AuxPoW.
 - RPC: `getbestblockhash`, `getblockhash`, `getblockheader`, `getchaintips` y `generatetoaddress`
   (solo regtest).
 - `quantic-seeder`: sembrador DNS con rastreador P2P, disponibilidad en ventanas de 2 h a 1 mes y zona

@@ -2,6 +2,7 @@
 use std::net::SocketAddr;
 
 use quantic_crypto::slhdsa;
+use ruint::aliases::U256;
 
 /// Red.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,9 @@ pub struct ChainParams {
     pub max_block_bytes: u64,
     /// Ventana de la mediana de tamaños (720 bloques = 24 h).
     pub block_median_window: usize,
+    /// Trabajo mínimo de una cadena para guardar sus encabezados sin presincronizar
+    /// (anti-DoS de encabezados de poco trabajo). También marca el fin de la descarga inicial.
+    pub min_chainwork: U256,
     /// Profundidad máxima de reorganización automática.
     pub max_reorg_depth: u64,
     /// Bloques antes de poder gastar una coinbase.
@@ -92,6 +96,9 @@ impl ChainParams {
             min_block_bytes: 4_000_000,
             max_block_bytes: 8_000_000,
             block_median_window: 720,
+            // SUPUESTO: se fija en cada versión con el trabajo de la cadena real (todavía no hay
+            // cadena). Con 0 no hay presincronización.
+            min_chainwork: U256::ZERO,
             max_reorg_depth: 20,
             coinbase_maturity: 100,
             allow_same_netgroup: false,
