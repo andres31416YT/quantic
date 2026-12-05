@@ -1,0 +1,103 @@
+//! Funciones hash.
+//!
+//! * SHA3-384 para todo lo que identifica datos (txid, bloques, Merkle, compromisos):
+//!   192 bits de resistencia a colisiones clásica, ~128 bits frente a búsqueda cuántica.
+//! * SHA-256d solo para la prueba de trabajo (compatibilidad con mineros de Bitcoin).
+use quantic_primitives::{Hash32, Hash48};
+use sha2::Sha256;
+use sha3::{Digest, Sha3_384};
+
+/// SHA3-384 de `data`.
+pub fn sha3_384(data: &[u8]) -> Hash48 {
+    let mut h = [0u8; 48];
+    h.copy_from_slice(&Sha3_384::digest(data));
+    Hash48(h)
+}
+
+/// Hash con separación de dominio: SHA3-384( len(tag) ‖ tag ‖ partes… ).
+/// Cada uso tiene su etiqueta, de modo que un hash de un contexto nunca vale en otro.
+pub fn tagged(tag: &str, parts: &[&[u8]]) -> Hash48 {
+    let mut d = Sha3_384::new();
+    // Las etiquetas son constantes cortas (< 256 bytes); se trunca por seguridad de tipos.
+    d.update([tag.len().min(255) as u8]);
+    d.update(tag.as_bytes());
+    for p in parts {
+        d.update(p);
+    }
+    let mut h = [0u8; 48];
+    h.copy_from_slice(&d.finalize());
+    Hash48(h)
+}
+
+/// SHA-256 doble (prueba de trabajo y estructuras de Bitcoin).
+pub fn sha256d(data: &[u8]) -> Hash32 {
+    let first = Sha256::digest(data);
+    let mut h = [0u8; 32];
+    h.copy_from_slice(&Sha256::digest(first));
+    Hash32(h)
+}
+
+/// Etiquetas de dominio usadas en todo el protocolo. Cambiar una es un hard fork.
+pub mod tags {
+    /// Id de transacción.
+    pub const TXID: &str = "Quantic/txid";
+    /// Id de transacción con testigo.
+    pub const WTXID: &str = "Quantic/wtxid";
+    /// Id de bloque.
+    pub const BLOCK: &str = "Quantic/block";
+    /// Nodo interno de árbol Merkle de transacciones.
+    pub const MERKLE: &str = "Quantic/merkle";
+    /// Hoja de gasto.
+    pub const LEAF: &str = "Quantic/leaf";
+    /// Nodo interno del árbol de hojas.
+    pub const BRANCH: &str = "Quantic/branch";
+    /// Mensaje firmado por una entrada.
+    pub const SIGHASH: &str = "Quantic/sighash";
+    /// Mensaje firmado por los custodios de checkpoints.
+    pub const CHECKPOINT: &str = "Quantic/checkpoint";
+    /// Compromiso de commit-reveal.
+    pub const COMMIT: &str = "Quantic/commit";
+}
+
+/// Raíz Merkle con separación de dominio y sin la ambigüedad de duplicar el último
+/// elemento (CVE-2012-2459 de Bitcoin): un número impar de nodos se promociona tal cual.
+pub fn merkle_root(leaves: &[Hash48]) -> Hash48 {
+    if leaves.is_empty() {
+        return Hash48::ZERO;
+    }
+    let mut level: Vec<Hash48> = leaves.to_vec();
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        for pair in level.chunks(2) {
+            match pair {
+                [a, b] => next.push(tagged(tags::MERKLE, &[&a.0, &b.0])),
+                [a] => next.push(*a),
+                _ => {}
+            }
+        }
+        level = next;
+    }
+    level.first().copied().unwrap_or(Hash48::ZERO)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha3_384_vector_vacio() {
+        // NIST FIPS 202, SHA3-384("")
+        assert_eq!(
+            sha3_384(b"").to_string(),
+            "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004"
+        );
+    }
+
+    #[test]
+    fn merkle_sin_duplicado() {
+        let a = sha3_384(b"a");
+        let b = sha3_384(b"b");
+        let c = sha3_384(b"c");
+        assert_ne!(merkle_root(&[a, b, c]), merkle_root(&[a, b, c, c]));
+    }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "quantic-crypto"
+description = "Criptografía de Quantic: SHA3-384, SHA-256d, Schnorr+ML-DSA-87, SLH-DSA, KEM híbrido X25519+ML-KEM-1024, KMAC256"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+ml-dsa.workspace = true
+slh-dsa.workspace = true
+ml-kem.workspace = true
+k256.workspace = true
+x25519-dalek.workspace = true
+sha3.workspace = true
+sha2.workspace = true
+tiny-keccak.workspace = true
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
+subtle.workspace = true
+libcrux-ml-dsa = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+hex.workspace = true
+
+[[bench]]
+name = "firmas"
+harness = false
+
+[lints]
+workspace = true
+
+[features]
+# Verificación ML-DSA con dos implementaciones independientes (obligatoria en mainnet).
+dual-verify = ["dep:libcrux-ml-dsa"]

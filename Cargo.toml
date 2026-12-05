@@ -1,0 +1,86 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/quantic-primitives",
+    "crates/quantic-crypto",
+    "crates/quantic-script",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ORG/quantic"   # SUPUESTO: definir organización
+authors = ["Quantic developers"]
+
+[workspace.dependencies]
+# --- internos ---
+quantic-primitives = { path = "crates/quantic-primitives", version = "0.1.0" }
+quantic-crypto     = { path = "crates/quantic-crypto", version = "0.1.0" }
+quantic-script     = { path = "crates/quantic-script", version = "0.1.0" }
+quantic-consensus  = { path = "crates/quantic-consensus", version = "0.1.0" }
+quantic-chainstate = { path = "crates/quantic-chainstate", version = "0.1.0" }
+quantic-storage    = { path = "crates/quantic-storage", version = "0.1.0" }
+quantic-mempool    = { path = "crates/quantic-mempool", version = "0.1.0" }
+quantic-p2p        = { path = "crates/quantic-p2p", version = "0.1.0" }
+quantic-rpc        = { path = "crates/quantic-rpc", version = "0.1.0" }
+quantic-wallet     = { path = "crates/quantic-wallet", version = "0.1.0" }
+quantic-testkit    = { path = "crates/quantic-testkit", version = "0.1.0" }
+
+# --- criptografía (versiones fijadas; cambios solo con revisión de seguridad) ---
+ml-dsa           = "=0.1.2"     # FIPS 204, RustCrypto
+slh-dsa          = "=0.2.0"     # FIPS 205, RustCrypto
+ml-kem           = "=0.3.4"     # FIPS 203, RustCrypto
+k256             = { version = "=0.14.0", default-features = false, features = ["schnorr", "arithmetic"] }
+x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["zeroize", "static_secrets"] }
+sha3             = "=0.12.0"
+sha2             = "=0.11.3"
+tiny-keccak      = { version = "2.0.2", features = ["kmac"] }
+chacha20poly1305 = "=0.11.0"
+zeroize          = { version = "1.9", features = ["derive"] }
+getrandom        = "0.4.3"
+subtle           = "2.6"
+libcrux-ml-dsa   = "=0.0.12"   # segunda implementación ML-DSA (verificación formal), solo para verificar
+
+# --- general ---
+thiserror  = "2"
+hex        = "0.4"
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml       = "1"
+bech32     = "0.12"
+bip39      = "3"
+rayon      = "1.12"
+tokio      = { version = "1.54", features = ["full"] }
+axum       = "0.8"
+clap       = { version = "4.6", features = ["derive", "env"] }
+tracing    = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+parking_lot = "0.12"
+rocksdb    = { version = "0.25", default-features = false, features = ["lz4", "zstd"] }
+reqwest    = { version = "0.13", default-features = false, features = ["json"] }
+anyhow     = "1"
+ruint      = "1.20"   # >= 1.20: RUSTSEC-2026-0220 (flags de desplazamiento)
+
+# --- pruebas ---
+proptest  = "1.12"
+criterion = "0.8"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"          # un pánico en consenso detiene el nodo en vez de seguir en estado dudoso
+overflow-checks = true   # la aritmética de montos nunca envuelve en silencio
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+
+# Dependencias optimizadas también en desarrollo: SLH-DSA sin optimizar tarda ~20 s por firma.
+[profile.dev.package."*"]
+opt-level = 3

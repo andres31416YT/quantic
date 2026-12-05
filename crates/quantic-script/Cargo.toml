@@ -1,0 +1,15 @@
+[package]
+name = "quantic-script"
+description = "Hojas de gasto, árbol de compromisos, sighash y verificación de entradas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-primitives.workspace = true
+quantic-crypto.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
