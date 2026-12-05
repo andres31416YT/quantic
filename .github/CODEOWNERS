@@ -1,5 +1,7 @@
-# Consenso y criptografía: dos revisores obligatorios (SUPUESTO: reemplazar por los usuarios reales)
-/crates/quantic-consensus/  @quantic/consensus
-/crates/quantic-crypto/     @quantic/crypto
-/crates/quantic-script/     @quantic/consensus
-/spec/                      @quantic/consensus
+# Consenso y criptografía. La regla del proyecto pide dos revisores; hoy hay un solo
+# mantenedor, así que agregar un segundo usuario aquí cuando se sume al equipo.
+/crates/quantic-consensus/  @andres31416YT
+/crates/quantic-crypto/     @andres31416YT
+/crates/quantic-script/     @andres31416YT
+/crates/quantic-primitives/ @andres31416YT
+/spec/                      @andres31416YT
