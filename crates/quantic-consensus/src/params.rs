@@ -30,7 +30,8 @@ pub struct ChainParams {
     pub magic: [u8; 4],
     /// Puerto P2P (SUPUESTO S2: 9733).
     pub default_port: u16,
-    /// Prefijo Bech32m de direcciones (SUPUESTO S2: "qtc").
+    /// Prefijo Bech32m de direcciones. S2: libres en SLIP-0173. Mainnet 88 caracteres, pruebas 89;
+    /// Bech32m solo garantiza detectar errores hasta 90.
     pub hrp: &'static str,
     /// Intervalo objetivo entre bloques, segundos.
     pub target_spacing: u64,
@@ -69,9 +70,9 @@ impl ChainParams {
     pub fn mainnet() -> Self {
         Self {
             network: Network::Mainnet,
-            magic: *b"QTC\x01",
+            magic: *b"QTI\x01",
             default_port: 9733,
-            hrp: "qtc",
+            hrp: "qt",
             target_spacing: 120,
             asert_half_life: 2 * 24 * 3600,
             pow_limit_bits: 0x1d00_ffff,
@@ -93,9 +94,9 @@ impl ChainParams {
     pub fn testnet() -> Self {
         Self {
             network: Network::Testnet,
-            magic: *b"QTC\x02",
+            magic: *b"QTI\x02",
             default_port: 19733,
-            hrp: "tqtc",
+            hrp: "tqt",
             ..Self::mainnet()
         }
     }
@@ -103,9 +104,9 @@ impl ChainParams {
     pub fn regtest() -> Self {
         Self {
             network: Network::Regtest,
-            magic: *b"QTC\x03",
+            magic: *b"QTI\x03",
             default_port: 29733,
-            hrp: "rqtc",
+            hrp: "rqt",
             pow_limit_bits: 0x207f_ffff,
             checkpoint_threshold: 0,
             ..Self::mainnet()

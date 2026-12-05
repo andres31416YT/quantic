@@ -27,7 +27,7 @@ enum Cmd {
     Address {
         #[arg(long, default_value_t = 0)]
         index: u32,
-        #[arg(long, default_value = "qtc")]
+        #[arg(long, default_value = "qt")]
         hrp: String,
     },
 }

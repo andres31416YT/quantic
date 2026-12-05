@@ -2862,6 +2862,7 @@ version = "0.1.0"
 dependencies = [
  "bech32",
  "bip39",
+ "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
  "quantic-script",
