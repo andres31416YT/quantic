@@ -54,11 +54,17 @@ async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
         tx,
     );
     cm.listen(l);
+    let (_announce, local) = mpsc::channel(1);
     tokio::spawn(sync::run(
-        chain.clone(),
-        cm.clone(),
+        sync::Shared {
+            chain: chain.clone(),
+            mempool: Arc::new(Mutex::new(quantic_mempool::Mempool::default())),
+            connman: cm.clone(),
+        },
         rx,
+        local,
         SyncConfig::default(),
+        quantic_node::relay::RelayConfig::default(),
     ));
     Node {
         chain,

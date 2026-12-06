@@ -7,7 +7,7 @@
 pub mod chain;
 pub mod index;
 
-pub use chain::{Chain, ChainError};
+pub use chain::{Chain, ChainError, ChainEvent};
 
 use std::{collections::HashMap, sync::Arc};
 

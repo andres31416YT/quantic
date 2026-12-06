@@ -175,7 +175,22 @@ pub struct Chain {
     checkpoints: BTreeMap<u64, Hash48>,
     safe_mode: Option<SafeMode>,
     best_header: Option<Hash48>,
+    events: Vec<ChainEvent>,
+    events_overflow: bool,
 }
+
+/// Cambio de la cadena activa, para quien mantiene la mempool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainEvent {
+    /// Bloque conectado a la punta.
+    Connected(Hash48),
+    /// Bloque deshecho de la punta.
+    Disconnected(Hash48),
+}
+
+/// Eventos guardados sin que nadie los recoja (descarga inicial): pasado esto se descartan y
+/// [`Chain::take_events`] avisa que hubo desborde.
+const MAX_EVENTS: usize = 10_000;
 
 fn block_vbytes(b: &Block) -> u64 {
     b.txs.iter().map(|t| t.vsize() as u64).sum()
@@ -194,6 +209,8 @@ impl Chain {
             checkpoints: BTreeMap::new(),
             safe_mode: None,
             best_header: None,
+            events: Vec::new(),
+            events_overflow: false,
         };
         let mut raw = Vec::new();
         store.for_each(Column::Headers, &mut |k, v| {
@@ -675,7 +692,23 @@ impl Chain {
         self.index.set_tip(&pid);
         // La rama que se deja sigue siendo candidata (por si la nueva falla).
         self.candidates.insert(tip.id);
+        self.push_event(ChainEvent::Disconnected(tip.id));
         Ok(())
+    }
+
+    fn push_event(&mut self, e: ChainEvent) {
+        if self.events.len() >= MAX_EVENTS {
+            self.events.clear();
+            self.events_overflow = true;
+        }
+        self.events.push(e);
+    }
+
+    /// Bloques conectados y deshechos desde la última llamada, en orden. `true` si se
+    /// perdieron eventos por desborde: hay que rehacer la mempool desde cero.
+    pub fn take_events(&mut self) -> (Vec<ChainEvent>, bool) {
+        let overflow = std::mem::take(&mut self.events_overflow);
+        (std::mem::take(&mut self.events), overflow)
     }
 
     fn connect(&mut self, id: &Hash48, now: u64) -> Result<(), ChainError> {
@@ -698,6 +731,7 @@ impl Chain {
         }
         self.persist(id)?;
         self.index.set_tip(id);
+        self.push_event(ChainEvent::Connected(*id));
         Ok(())
     }
 

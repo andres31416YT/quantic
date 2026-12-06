@@ -26,8 +26,10 @@ use parking_lot::Mutex;
 use quantic_chainstate::{Chain, ChainError, chain::header_work, index::status};
 use quantic_consensus::BlockError;
 use quantic_crypto::ids;
+use quantic_mempool::Mempool;
 use quantic_p2p::{
     MAX_HEADERS, MAX_LOCATOR, MAX_MESSAGE_BYTES,
+    banman::Misbehavior,
     connman::ConnMan,
     message::{HeaderEntry, InvKind, Message},
     peer::{PeerEvent, PeerInfo, unix_now},
@@ -36,7 +38,11 @@ use quantic_primitives::{Block, Hash48};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use crate::presync::{Presync, Step};
+use crate::{
+    pool,
+    presync::{Presync, Step},
+    relay::{Action as RelayAction, RelayConfig, TxRelay},
+};
 
 /// Configuración.
 #[derive(Clone, Copy, Debug)]
@@ -713,38 +719,120 @@ impl Sync {
     }
 }
 
-/// Conecta la sincronización con el gestor de conexiones. Termina cuando se cierra `events`.
+/// Separa los elementos de `inv`/`getdata`/`notfound` en bloques y transacciones.
+type Items = Vec<(InvKind, Hash48)>;
+
+fn split(items: Items) -> (Items, Items) {
+    items.into_iter().partition(|(k, _)| *k == InvKind::Block)
+}
+
+/// Lo que comparte el bucle del nodo.
+pub struct Shared {
+    /// Cadena.
+    pub chain: Arc<Mutex<Chain>>,
+    /// Mempool.
+    pub mempool: Arc<Mutex<Mempool>>,
+    /// Gestor de conexiones.
+    pub connman: Arc<ConnMan>,
+}
+
+/// Bucle del nodo: sincronización de bloques, retransmisión de transacciones y mempool al día
+/// con la cadena. `local` recibe los wtxid de transacciones propias ya aceptadas en la mempool
+/// (`sendrawtransaction`). Termina cuando se cierra `events`.
 pub async fn run(
-    chain: Arc<Mutex<Chain>>,
-    connman: Arc<ConnMan>,
+    shared: Shared,
     mut events: mpsc::Receiver<PeerEvent>,
+    mut local: mpsc::Receiver<Hash48>,
     cfg: SyncConfig,
+    rcfg: RelayConfig,
 ) {
+    let Shared {
+        chain,
+        mempool,
+        connman,
+    } = shared;
     let mut sync = Sync::new(cfg);
+    let mut relay = TxRelay::new(rcfg);
     let mut senders: HashMap<SocketAddr, mpsc::Sender<Message>> = HashMap::new();
     let mut tick = tokio::time::interval(cfg.tick);
     let mut last_height = None;
+    let mut local_open = true;
     loop {
+        let mut racts: Vec<RelayAction> = Vec::new();
         let acts = tokio::select! {
             ev = events.recv() => match ev {
                 None => break,
-                Some(PeerEvent::Ready { addr, info, sender, .. }) => {
+                Some(PeerEvent::Ready { addr, outbound, info, tx_relay, sender, .. }) => {
                     senders.insert(addr, sender);
-                    sync.on_ready(&chain.lock(), addr, &info, unix_now(), Instant::now())
+                    let now = Instant::now();
+                    relay.on_ready(addr, outbound, tx_relay, now);
+                    sync.on_ready(&chain.lock(), addr, &info, unix_now(), now)
                 }
                 Some(PeerEvent::Message(addr, m)) => {
-                    sync.on_message(&mut chain.lock(), addr, m, unix_now(), Instant::now())
+                    let now = Instant::now();
+                    let mut c = chain.lock();
+                    match m {
+                        Message::Inv(items) => {
+                            let (b, t) = split(items);
+                            if !t.is_empty() {
+                                racts = relay.on_inv(addr, &t, &mempool.lock(), now);
+                            }
+                            if b.is_empty() {
+                                Vec::new()
+                            } else {
+                                sync.on_message(&mut c, addr, Message::Inv(b), unix_now(), now)
+                            }
+                        }
+                        Message::GetData(items) => {
+                            let (b, t) = split(items);
+                            if !t.is_empty() {
+                                racts = relay.on_getdata(addr, &t, &mempool.lock());
+                            }
+                            if b.is_empty() {
+                                Vec::new()
+                            } else {
+                                sync.on_message(&mut c, addr, Message::GetData(b), unix_now(), now)
+                            }
+                        }
+                        Message::NotFound(items) => {
+                            let (b, t) = split(items);
+                            relay.on_notfound(addr, &t);
+                            if b.is_empty() {
+                                Vec::new()
+                            } else {
+                                sync.on_message(&mut c, addr, Message::NotFound(b), unix_now(), now)
+                            }
+                        }
+                        Message::Tx(tx) => {
+                            racts = relay.on_tx(addr, *tx, &c, &mut mempool.lock(), now);
+                            Vec::new()
+                        }
+                        other => sync.on_message(&mut c, addr, other, unix_now(), now),
+                    }
                 }
                 Some(PeerEvent::Disconnected(addr, _)) => {
                     senders.remove(&addr);
                     sync.on_disconnect(addr);
+                    relay.on_disconnect(addr);
                     Vec::new()
                 }
             },
-            _ = tick.tick() => sync.tick(&chain.lock(), Instant::now()),
+            w = local.recv(), if local_open => {
+                match w {
+                    Some(w) => relay.local(w),
+                    None => local_open = false,
+                }
+                Vec::new()
+            }
+            _ = tick.tick() => {
+                let now = Instant::now();
+                racts = relay.tick(&mempool.lock(), now);
+                sync.tick(&chain.lock(), now)
+            }
         };
         let (mut acts, height) = {
-            let c = chain.lock();
+            let mut c = chain.lock();
+            pool::update_mempool(&mut c, &mut mempool.lock());
             let mut a = acts;
             a.extend(sync.announce(&c, unix_now()));
             (a, c.tip().map(|t| t.height))
@@ -752,22 +840,32 @@ pub async fn run(
         if height != last_height {
             last_height = height;
             connman.set_tip(height.unwrap_or(0));
+            relay.new_tip();
         }
+        let send = |addr: SocketAddr, m: Message| {
+            if let Some(s) = senders.get(&addr)
+                && s.try_send(m).is_err()
+            {
+                debug!(%addr, "cola de salida llena; se corta");
+                connman.disconnect(addr);
+            }
+        };
         for a in acts.drain(..) {
             match a {
-                Action::Send(addr, m) => {
-                    if let Some(s) = senders.get(&addr)
-                        && s.try_send(m).is_err()
-                    {
-                        debug!(%addr, "cola de salida llena; se corta");
-                        connman.disconnect(addr);
-                    }
-                }
+                Action::Send(addr, m) => send(addr, m),
                 Action::Disconnect(addr, why) => {
                     debug!(%addr, %why, "se corta");
                     connman.disconnect(addr);
                 }
                 Action::Punish(addr, why) => connman.punish(addr, &why),
+            }
+        }
+        for a in racts {
+            match a {
+                RelayAction::Send(addr, m) => send(addr, m),
+                RelayAction::Misbehave(addr, why) => {
+                    connman.misbehave(addr, Misbehavior::InvalidTx, &why);
+                }
             }
         }
     }

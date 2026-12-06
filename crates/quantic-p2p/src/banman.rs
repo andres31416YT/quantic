@@ -10,6 +10,7 @@
 //! | --- | --- | --- |
 //! | Mensaje mal formado | 100 | Baneo inmediato |
 //! | Encabezado con PoW inválido | 100 | Baneo inmediato |
+//! | Transacción inválida por consenso | 100 | Baneo inmediato (una no estándar no suma) |
 //! | `addr` con más de 1.000 direcciones | 20 | Se ignora el mensaje |
 //! | Mensaje antes de `verack` | 10 | Se desconecta |
 //! | `version` o `verack` repetido | 1 | Se ignora |
@@ -51,13 +52,15 @@ pub enum Misbehavior {
     BeforeVerack,
     /// `version` o `verack` repetido.
     DuplicateHandshake,
+    /// Transacción inválida por consenso (firma, montos), no solo no estándar.
+    InvalidTx,
 }
 
 impl Misbehavior {
     /// Puntos que suma la falta.
     pub fn weight(self) -> u32 {
         match self {
-            Misbehavior::Malformed | Misbehavior::InvalidPow => 100,
+            Misbehavior::Malformed | Misbehavior::InvalidPow | Misbehavior::InvalidTx => 100,
             Misbehavior::AddrOversize => 20,
             Misbehavior::BeforeVerack => 10,
             Misbehavior::DuplicateHandshake => 1,

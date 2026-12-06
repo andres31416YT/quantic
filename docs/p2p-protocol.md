@@ -45,6 +45,7 @@ Se comprueban al decodificar, **antes** de reservar memoria.
 | --- | --- | --- |
 | Mensaje mal formado | 100 | Baneo inmediato |
 | Encabezado con PoW inválido | 100 | Baneo inmediato |
+| Transacción inválida por consenso (firma) | 100 | Baneo inmediato; una solo no estándar o de tarifa baja no suma |
 | `addr` con más de 1.000 direcciones | 20 | Se ignora el mensaje |
 | Mensaje antes de `verack` | 10 | Se desconecta |
 | `version` o `verack` repetido | 1 | Se ignora |
@@ -159,3 +160,40 @@ Reglas:
 - a los demás, `inv`;
 - a un par que ya la conoce no se le manda nada.
 
+## Retransmisión de transacciones
+
+`crates/quantic-node/src/relay.rs`; la mempool sigue a la cadena en `pool.rs`.
+
+**Anuncio.** Por `inv` con el **wtxid** (incluye testigos: dos versiones de la misma tx con
+firmas distintas no se confunden). Cada par tiene un reloj con retraso exponencial de media
+2 s (salientes) o 5 s (entrantes), topado en 10 veces la media, que se renueva cada vez que vence
+aunque no haya nada que anunciar: el primer par en anunciar una tx no delata su origen. Hasta
+1.000 wtxid por `inv`; no se anuncia a quien ya la conoce.
+
+**Pedido.** Cada wtxid se le pide a un solo par a la vez, con plazo de 60 s; si no responde o
+manda `notfound`, se le pide a otro que la haya anunciado. `getdata` se responde con `tx` (hasta
+1.000) y el resto con `notfound`. Una `tx` que no se pidió a ese par se descarta sin validarla.
+
+**Con quién no.** Nada se anuncia, se pide ni se sirve a un par que anunció `relay = false`
+ni por las 2 salientes solo de bloques.
+
+**Topes por par** (lo que pasa de ahí se descarta sin castigo):
+
+| Tope | Valor |
+| --- | --- |
+| Anuncios pendientes de pedir | 5.000 |
+| Pedidos en vuelo | 100 |
+| Cubeta de anuncios | 5.000, se repone a 100/s |
+| wtxid recordados como "ya la conoce" | 50.000 |
+
+Con 100.000 wtxid inventados un par ocupa como mucho ~5.000 entradas y 100 pedidos
+(`inundacion_de_100000_anuncios_queda_acotada`).
+
+**Huérfanas** (falta una entrada): hasta 100, de ≤ 100 KB cada una, caducan a los 20 min y, si
+no hay lugar, sale una al azar. Entran solas cuando llega el padre.
+
+**Mempool y cadena.** Al conectar un bloque salen sus tx y las que gastan lo mismo. Al
+deshacerlo (reorganización), sus tx vuelven revalidadas contra el estado y la tarifa base nuevos.
+Las tx rechazadas se recuerdan hasta el próximo bloque.
+
+`sendrawtransaction` acepta la tx en la mempool y la anuncia con el mismo retraso.

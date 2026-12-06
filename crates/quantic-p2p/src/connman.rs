@@ -536,6 +536,7 @@ impl ConnMan {
                 addr,
                 outbound,
                 info,
+                tx_relay,
                 sender,
                 stats,
             } => {
@@ -588,6 +589,7 @@ impl ConnMan {
                 Some(PeerEvent::Ready {
                     addr,
                     outbound,
+                    tx_relay: tx_relay && conn.relays(),
                     info,
                     sender,
                     stats,
@@ -995,7 +997,7 @@ impl ConnMan {
                     ready: e.ready,
                     version: e.info.as_ref().map(|i| i.version),
                     start_height: e.info.as_ref().map(|i| i.start_height),
-                    misbehavior: s.map_or(0, |s| s.score.load(Ordering::Relaxed)),
+                    misbehavior: s.map_or(0, |s| s.total_score()),
                     bytes_sent: s.map_or(0, |s| s.bytes_sent.load(Ordering::Relaxed)),
                     bytes_recv: s.map_or(0, |s| s.bytes_recv.load(Ordering::Relaxed)),
                     ping_ms: ping.filter(|p| *p != u64::MAX),
@@ -1069,6 +1071,27 @@ impl ConnMan {
     pub fn disconnect(&self, addr: SocketAddr) {
         if let Some(e) = self.state.lock().peers.get(&addr) {
             e.close.notify_one();
+        }
+    }
+
+    /// Suma puntos de mal comportamiento detectados por el nodo (no por el protocolo de pares).
+    /// Al llegar a [`crate::banman::BAN_THRESHOLD`] castiga como [`Self::punish`].
+    pub fn misbehave(&self, addr: SocketAddr, m: crate::banman::Misbehavior, reason: &str) {
+        let total = {
+            let st = self.state.lock();
+            let Some(e) = st.peers.get(&addr) else {
+                return;
+            };
+            match &e.stats {
+                Some(s) => {
+                    s.node_score.fetch_add(m.weight(), Ordering::Relaxed);
+                    s.total_score()
+                }
+                None => m.weight(),
+            }
+        };
+        if total >= crate::banman::BAN_THRESHOLD {
+            self.punish(addr, reason);
         }
     }
 
