@@ -70,7 +70,61 @@ impl RpcBackend for Node {
                     "base_fee": Self::base_fee(&c),
                 }))
             }
-            "getmempoolinfo" => Ok(json!({ "size": self.mempool.lock().len() })),
+            "getmempoolinfo" => {
+                let mp = self.mempool.lock();
+                Ok(json!({
+                    "size": mp.len(),
+                    "bytes": mp.bytes(),
+                    "min_tip_rate": mp.min_tip_rate(),
+                }))
+            }
+            "estimatefee" => {
+                let target = params.first().and_then(Value::as_u64).unwrap_or(6);
+                if !(1..=1_008).contains(&target) {
+                    return Err(RpcError::invalid("objetivo entre 1 y 1008 bloques"));
+                }
+                let target = u32::try_from(target).unwrap_or(12);
+                let tip = self
+                    .mempool
+                    .lock()
+                    .estimator()
+                    .estimate(target)
+                    .ok_or_else(|| RpcError::invalid("sin datos suficientes para estimar"))?;
+                let blocks = quantic_mempool::estimator::TARGETS
+                    .iter()
+                    .copied()
+                    .find(|t| *t >= target)
+                    .unwrap_or(12);
+                let base = Self::base_fee(&self.chain.lock());
+                Ok(json!({
+                    "blocks": blocks,
+                    "tip_rate": tip,
+                    "base_fee": base,
+                    "fee_rate": base.saturating_add(tip),
+                }))
+            }
+            "submitpackage" => {
+                let parent = tx_param(params, 0)?;
+                let child = tx_param(params, 1)?;
+                let (pw, cw) = (
+                    quantic_crypto::ids::wtxid(&parent),
+                    quantic_crypto::ids::wtxid(&child),
+                );
+                let chain = self.chain.lock();
+                let (p, c) = self
+                    .mempool
+                    .lock()
+                    .accept_package(
+                        parent,
+                        child,
+                        chain.state(),
+                        &quantic_node::pool::accept_ctx(&chain),
+                    )
+                    .map_err(|e| RpcError::invalid(e.to_string()))?;
+                let _ = self.announce.try_send(pw);
+                let _ = self.announce.try_send(cw);
+                Ok(json!([p.to_string(), c.to_string()]))
+            }
             "getsafemode" => {
                 let c = self.chain.lock();
                 Ok(match c.safe_mode() {
@@ -232,6 +286,12 @@ impl Node {
         self.connman.set_tip(c.height());
         Ok(Value::Array(out))
     }
+}
+
+fn tx_param(params: &[Value], i: usize) -> Result<Transaction, RpcError> {
+    let s = str_param(params, i, "tx en hex")?;
+    let b = hex::decode(s).map_err(|_| RpcError::invalid("hex inválido"))?;
+    Transaction::from_bytes(&b).map_err(|e| RpcError::invalid(e.to_string()))
 }
 
 fn hash_param(params: &[Value], i: usize) -> Result<Hash48, RpcError> {
