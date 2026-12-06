@@ -58,12 +58,51 @@ pub struct TxIn {
 }
 
 /// Salida.
+///
+/// Una salida de valor 0 es un **commit** de commit-reveal (C13): no entra al UTXO,
+/// `commitment` es la clave `H("Quantic/commit-key" ‖ hash_hoja)` y `reveal` es
+/// `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`. Codificación: `valor ‖ commitment`, y
+/// solo si el valor es 0, `‖ C` (48 B fijos). Decodificada, `reveal` es `Some` si y solo si el
+/// valor es 0; [`TxOut::is_well_formed`] lo comprueba en salidas armadas a mano.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TxOut {
     /// Valor en quanta.
     pub value: Amount,
-    /// Raíz Merkle SHA3-384 de las hojas de gasto. Ver `quantic-script`.
+    /// Raíz Merkle SHA3-384 de las hojas de gasto (ver `quantic-script`), o la clave del commit
+    /// si el valor es 0.
     pub commitment: Hash48,
+    /// `C` del commit; solo en salidas de valor 0.
+    pub reveal: Option<Hash48>,
+}
+
+impl TxOut {
+    /// Salida de pago.
+    pub fn pay(value: Amount, commitment: Hash48) -> Self {
+        Self {
+            value,
+            commitment,
+            reveal: None,
+        }
+    }
+
+    /// Salida de commit (valor 0).
+    pub fn commit(key: Hash48, c: Hash48) -> Self {
+        Self {
+            value: Amount::ZERO,
+            commitment: key,
+            reveal: Some(c),
+        }
+    }
+
+    /// ¿Es un commit?
+    pub fn is_commit(&self) -> bool {
+        self.value == Amount::ZERO
+    }
+
+    /// `reveal` presente si y solo si el valor es 0 (si no, la codificación lo perdería).
+    pub fn is_well_formed(&self) -> bool {
+        self.is_commit() == self.reveal.is_some()
+    }
 }
 
 /// Transacción.
@@ -145,13 +184,24 @@ impl Encodable for TxOut {
     fn encode(&self, out: &mut Vec<u8>) {
         self.value.encode(out);
         self.commitment.encode(out);
+        if self.is_commit() {
+            self.reveal.unwrap_or(Hash48::ZERO).encode(out);
+        }
     }
 }
 impl Decodable for TxOut {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let value = Amount::decode(r)?;
+        let commitment = Hash48::decode(r)?;
+        let reveal = if value == Amount::ZERO {
+            Some(Hash48::decode(r)?)
+        } else {
+            None
+        };
         Ok(Self {
-            value: Amount::decode(r)?,
-            commitment: Hash48::decode(r)?,
+            value,
+            commitment,
+            reveal,
         })
     }
 }

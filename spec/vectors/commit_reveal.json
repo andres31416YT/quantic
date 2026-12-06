@@ -1,0 +1,10 @@
+{
+ "regla": "C13: commit = salida de valor 0 con clave = H(\"Quantic/commit-key\" ‖ hash_hoja) y C = H(\"Quantic/commit\" ‖ txid_reveal ‖ hash_hoja); H = SHA3-384 etiquetado (largo de la etiqueta en 1 byte ‖ etiqueta ‖ datos). Codificación de la salida: valor (8 B LE) ‖ commitment (48 B) ‖ C (48 B, solo si el valor es 0)",
+ "generado_por": "Python hashlib, implementación independiente",
+ "hash_hoja": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+ "txid_reveal": "abababababababababababababababababababababababababababababababababababababababababababababababab",
+ "clave": "17ab3b5269cff7a16a052996171cd06ca84e605b18d70a060aa1a6f5d736995c8f963bb0b56a63d580f5d26848ec6c47",
+ "c": "04db32a5365f7d49ec15ccce0eed74312f9b0871bf6942f08071a86efccce868ddb313dd8bdc9b6953873ebcfa6c57dd",
+ "salida_commit_hex": "000000000000000017ab3b5269cff7a16a052996171cd06ca84e605b18d70a060aa1a6f5d736995c8f963bb0b56a63d580f5d26848ec6c4704db32a5365f7d49ec15ccce0eed74312f9b0871bf6942f08071a86efccce868ddb313dd8bdc9b6953873ebcfa6c57dd",
+ "salida_pago_valor_5_hex": "0500000000000000111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+}

@@ -58,3 +58,10 @@ name = "peer_fsm"
 path = "fuzz_targets/peer_fsm.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_commit"
+path = "fuzz_targets/decode_commit.rs"
+test = false
+doc = false
+bench = false

@@ -109,6 +109,9 @@ pub enum BlockError {
     /// Falta el commit previo exigido por la válvula.
     #[error("falta commit previo")]
     MissingCommit,
+    /// Salida de commit mal formada (valor 0 sin `C`, o `C` en una salida con valor).
+    #[error("salida de commit mal formada")]
+    BadCommitOutput,
 }
 
 /// Valida encabezado y prueba de trabajo (directa o fusionada).
@@ -139,6 +142,9 @@ fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
     }
     let mut total = Amount::ZERO;
     for o in &tx.outputs {
+        if !o.is_well_formed() {
+            return Err(BlockError::BadCommitOutput);
+        }
         total = total.checked_add(o.value).ok_or(BlockError::BadAmounts)?;
     }
     let mut seen = HashSet::new();
@@ -189,6 +195,8 @@ pub struct ConnectSummary {
     pub tips: u64,
     /// Entradas gastadas (para el registro de deshacer).
     pub spent: Vec<(OutPoint, Coin)>,
+    /// Claves de commit cuyo commit más antiguo consumió este bloque (solo con la válvula).
+    pub commits_used: Vec<Hash48>,
 }
 
 /// Valida contra el UTXO y verifica todas las firmas. No modifica el estado: devuelve
@@ -245,18 +253,31 @@ pub fn connect_block(
 
             if ctx.emergency {
                 let idx = ctx.commits.ok_or(BlockError::MissingCommit)?;
+                let mut tx_keys: Vec<Hash48> = Vec::new();
                 for inp in &tx.inputs {
                     let leaf = inp.witness.0.first().and_then(|l| Leaf::decode(l));
-                    if let Some(l @ Leaf::Hybrid(_)) = leaf
-                        && !commit_reveal::check(
-                            idx,
-                            &txid,
-                            &l.hash(),
-                            ctx.height,
-                            ctx.params.reveal_delay,
-                        )
-                    {
-                        return Err(BlockError::MissingCommit);
+                    if let Some(l @ Leaf::Hybrid(_)) = leaf {
+                        let leaf_hash = l.hash();
+                        let key = commit_reveal::commit_key(&leaf_hash);
+                        // Un commit cubre todas las entradas de esa hoja en su tx (mismo `C`).
+                        if tx_keys.contains(&key) {
+                            continue;
+                        }
+                        // Y sirve para una sola tx: otra revelación de la misma hoja en el bloque
+                        // necesitaría el commit siguiente, que el índice aún no ve.
+                        if summary.commits_used.contains(&key)
+                            || !commit_reveal::check(
+                                idx,
+                                &txid,
+                                &leaf_hash,
+                                ctx.height,
+                                ctx.params.reveal_delay,
+                            )
+                        {
+                            return Err(BlockError::MissingCommit);
+                        }
+                        tx_keys.push(key);
+                        summary.commits_used.push(key);
                     }
                 }
             }

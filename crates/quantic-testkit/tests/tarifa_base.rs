@@ -106,6 +106,7 @@ fn setup() -> (Chain, AccountKeys, Vec<Coin>, u64) {
             .map(|_| TxOut {
                 value: Amount(each),
                 commitment: to,
+                reveal: None,
             })
             .collect();
         splits.push(spend(
@@ -137,6 +138,7 @@ fn full_block(c: &Chain, keys: &AccountKeys, coins: &mut Vec<Coin>) -> Vec<Trans
             vec![TxOut {
                 value: Amount(COIN_VALUE - fee),
                 commitment: to,
+                reveal: None,
             }],
         );
         let len = tx.to_bytes().len() as u64;
@@ -207,6 +209,7 @@ fn pagar_un_quanta_menos_que_la_base_se_rechaza() {
             vec![TxOut {
                 value: Amount(value_in - fee),
                 commitment: to,
+                reveal: None,
             }],
         )
     };

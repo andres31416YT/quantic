@@ -32,6 +32,7 @@ pub fn coinbase(height: u64, value: u64, to: Hash48) -> Transaction {
         outputs: vec![TxOut {
             value: Amount(value),
             commitment: to,
+            reveal: None,
         }],
         lock_time: height as u32,
     }

@@ -46,15 +46,6 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - `simulacion-red/`: modelos en Python que fijaron los parámetros de la red, con sus figuras,
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
-### Corregido
-- Tarifa base (issue #19): se ajustaba con los **vbytes** del bloque contra un objetivo en
-  **bytes**. Un bloque lleno de 4 MB tiene ~1,07 M vbytes, nunca llegaba al objetivo de 2 MB y la
-  base quedaba en el mínimo (spam a ~2 QTIC cada 100 bloques). Ahora se mide en bytes.
-- Tarifa base: con bloques bajo el objetivo baja al menos 1 por bloque. Antes, por truncamiento,
-  quedaba pegada en 8 tras un ataque y nunca volvía al mínimo.
-- Cartera: la llave pública SLH-DSA se deriva una vez por dirección; antes se regeneraba en cada
-  firma.
-
 ### Cambiado
 - Parámetros S1–S13 fijados antes del génesis (S4 sigue abierto hasta la ceremonia): vida media de
   ASERT 12 h (antes 2 días), espera del commit 21 bloques (antes 12), hoja de recuperación
@@ -66,6 +57,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- Commit-reveal (issue #18): gana el commit **más antiguo** de cada hoja, no cualquiera con 21
+  bloques. Un commit es ahora una salida de valor 0 con clave `H("Quantic/commit-key" ‖ hoja)` y
+  `C` (48 B extra solo en esas salidas). Cada commit se consume al usarse, hay hasta 8 pendientes
+  por clave y todo se deshace en una reorganización. Sigue latente:
+  `ChainParams::emergency_from_height` es `None` en todas las redes.
+- Tarifa base (issue #19): se ajustaba con los **vbytes** del bloque contra un objetivo en
+  **bytes**. Un bloque lleno de 4 MB tiene ~1,07 M vbytes, nunca llegaba al objetivo de 2 MB y la
+  base quedaba en el mínimo (spam a ~2 QTIC cada 100 bloques). Ahora se mide en bytes.
+- Tarifa base: con bloques bajo el objetivo baja al menos 1 por bloque. Antes, por truncamiento,
+  quedaba pegada en 8 tras un ataque y nunca volvía al mínimo.
+- Cartera: la llave pública SLH-DSA se deriva una vez por dirección; antes se regeneraba en cada
+  firma.
 - `quanticd` expande `~` en `datadir`; antes creaba una carpeta llamada `~` en el directorio actual.
 - `quanticd` escribe el token RPC en `<datadir>/.cookie` (0600 en Unix); antes no lo guardaba
   y no había forma de autenticarse en el RPC.
