@@ -13,5 +13,8 @@ quantic-script.workspace = true
 quantic-consensus.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+quantic-wallet.workspace = true
+
 [lints]
 workspace = true

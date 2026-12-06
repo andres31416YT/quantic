@@ -129,7 +129,7 @@ impl RpcBackend for Node {
                 let id = self
                     .mempool
                     .lock()
-                    .accept(tx, chain.state(), Self::base_fee(&chain))
+                    .accept(tx, chain.state(), &quantic_node::pool::accept_ctx(&chain))
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
                 // Cola llena: la tx queda en la mempool y se anunciará cuando un par la pida o
                 // en el próximo bloque; no se bloquea el RPC.

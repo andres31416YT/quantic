@@ -3069,6 +3069,7 @@ dependencies = [
  "quantic-crypto",
  "quantic-primitives",
  "quantic-script",
+ "quantic-wallet",
  "thiserror",
 ]
 
