@@ -1,5 +1,5 @@
 //! SLH-DSA (FIPS 205), firma basada solo en hashes. Se usa en dos lugares:
-//! * Hoja de recuperación de cada salida (SHA2-192s según el diseño; S6 propone 256s).
+//! * Hoja de recuperación: SHA2-256s (S6). SHA2-192s sigue siendo una versión de hoja válida.
 //! * Segunda firma de los checkpoints (SHA2-256s, categoría 5).
 //!
 //! Su seguridad no depende de retículos: si ML-DSA cayera, sigue en pie.

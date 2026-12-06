@@ -14,7 +14,7 @@ use quantic_consensus::{
     blocksize::limits,
     checkpoint::{self, Checkpoint},
     emission::subsidy,
-    fees::{MIN_BASE_FEE, next_base_fee},
+    fees::{MIN_BASE_FEE, base_fee_target, next_base_fee},
     genesis::genesis,
     pow::{block_work, expected_bits, meets_target, target_from_bits},
     reorg::{Branch, ForkDecision, choose},
@@ -454,7 +454,8 @@ impl Chain {
         let base_fee = if parent.height == 0 {
             MIN_BASE_FEE
         } else {
-            next_base_fee(parent.base_fee, parent.vbytes, size_limits.0 / 2)
+            // C10: bytes del padre contra la mitad del límite duro vigente (bytes, no vbytes).
+            next_base_fee(parent.base_fee, parent.size, base_fee_target(size_limits.0))
         };
         Derived {
             height: parent.height + 1,
@@ -890,6 +891,27 @@ impl Chain {
 
     /// Arma y mina (CPU) un bloque sobre la punta, con solo la coinbase. **Solo regtest.**
     pub fn mine_regtest_block(&self, to: Hash48, now: u64) -> Result<Block, ChainError> {
+        self.mine_regtest_block_with(to, Vec::new(), now)
+    }
+
+    /// Tarifa base (quanta/vbyte) que debe pagar el próximo bloque sobre la punta.
+    pub fn next_block_base_fee(&self) -> Option<u64> {
+        self.tip().map(|t| self.derive(t).base_fee)
+    }
+
+    /// Límites (duro, zona libre) en bytes del próximo bloque sobre la punta.
+    pub fn next_block_size_limits(&self) -> Option<(u64, u64)> {
+        self.tip().map(|t| self.derive(t).size_limits)
+    }
+
+    /// Como [`Self::mine_regtest_block`], con `txs` después de la coinbase (que cobra solo el
+    /// subsidio). **Solo regtest.** No valida las tx: eso lo hace `process_block`.
+    pub fn mine_regtest_block_with(
+        &self,
+        to: Hash48,
+        txs: Vec<Transaction>,
+        now: u64,
+    ) -> Result<Block, ChainError> {
         if !self.params.pow_no_retarget {
             return Err(ChainError::RegtestOnly);
         }
@@ -919,7 +941,7 @@ impl Chain {
                 nonce: 0,
             },
             aux_pow: None,
-            txs: vec![coinbase],
+            txs: std::iter::once(coinbase).chain(txs).collect(),
         };
         b.header.merkle_root = ids::tx_merkle_root(&b);
         b.header.witness_root = ids::witness_merkle_root(&b);

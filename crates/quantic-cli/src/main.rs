@@ -64,7 +64,8 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Address { index, hrp } => {
             let phrase = std::env::var("QUANTIC_MNEMONIC")?;
             let w = Wallet::from_mnemonic(&phrase, "")?;
-            let k = w.keys(0, index, slhdsa::Params::Sha2_192s)?;
+            // Hoja de recuperación estándar (S6).
+            let k = w.keys(0, index, slhdsa::Params::Sha2_256s)?;
             let a = address::encode(&hrp, &commitment(&k))
                 .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
             println!("{a}");

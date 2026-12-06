@@ -1,0 +1,5 @@
+Objetivo                                   | 100 bloques (QTIC) | base tras 100 |             24 h (QTIC) | base tras 24 h
+Código de #24 (vbytes contra límite/2)     |                2,1 |             1 |                    17,3 |              1
+6,4 MB fijo (#20)                          |                2,1 |             1 |                    17,3 |              1
+0,8 × límite vigente, en bytes             |               64,2 |           167 | más que toda la emisión | 26.823.155.376
+límite/2, en bytes (elegido)               |           22.314,6 |       260.058 | más que toda la emisión |        ≈ 10^37
