@@ -49,7 +49,7 @@ Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyF
 | S12 | Reemplazo por tarifa | Full-RBF y CPFP desde el lanzamiento (política, no consenso) | Con tarifa base variable, una tx puede quedar trabada sin poder subirla; los canales L2 lo necesitan. La cartera ya exige ≥7 confirmaciones, así que no se depende de 0 confirmaciones |
 | S13 | Umbrales de confirmaciones | 100 QTIC (12) y 10.000 QTIC (21), mínimo 7 | Valores por defecto; se revisan cuando haya precio de mercado |
 
-Pendiente de implementar: full-RBF y CPFP (#17) y la regla del commit más antiguo (#18). La tarifa base ya rige en la validación, medida en bytes (#19).
+Pendiente de implementar: full-RBF y CPFP (#17). La regla del commit más antiguo (#18) ya está implementada, latente. La tarifa base ya rige en la validación, medida en bytes (#19).
 
 ## Stack tecnológico
 

@@ -78,6 +78,10 @@ pub struct ChainParams {
     pub checkpoint_validity: u64,
     /// Bloques que un commit debe tener antes de su reveal (S8).
     pub reveal_delay: u64,
+    /// Altura desde la que rige la válvula de emergencia (C12, C13). `None` en todas las redes:
+    /// el mecanismo de activación todavía no está definido (requiere su propia QIP). Solo las
+    /// pruebas lo cambian.
+    pub emergency_from_height: Option<u64>,
     /// Conjunto SLH-DSA de la hoja de recuperación estándar (S6).
     pub recovery_params: slhdsa::Params,
 }
@@ -117,6 +121,7 @@ impl ChainParams {
             // S8: debe ser mayor que max_reorg_depth (20), así nadie puede meter un reveal rival
             // reorganizando.
             reveal_delay: 21,
+            emergency_from_height: None,
             // S6: categoría 5, igual que la hoja A y los checkpoints.
             recovery_params: slhdsa::Params::Sha2_256s,
         }
