@@ -13,6 +13,7 @@ use quantic_p2p::{connman::ConnMan, peer::unix_now};
 use quantic_primitives::{Decodable, Hash48, Transaction};
 use quantic_rpc::{RpcBackend, RpcError};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 /// Nodo.
 pub struct Node {
@@ -20,12 +21,12 @@ pub struct Node {
     pub params: ChainParams,
     /// Cadena: índice, UTXO y elección de la mejor punta (compartida con la sincronización).
     pub chain: Arc<Mutex<Chain>>,
-    /// Mempool.
-    pub mempool: Mutex<Mempool>,
-    /// Tarifa base vigente.
-    pub base_fee: Mutex<u64>,
+    /// Mempool (compartida con la retransmisión).
+    pub mempool: Arc<Mutex<Mempool>>,
     /// Gestor de conexiones P2P.
     pub connman: Arc<ConnMan>,
+    /// wtxid de transacciones propias aceptadas, para anunciarlas.
+    pub announce: mpsc::Sender<Hash48>,
 }
 
 impl Node {
@@ -33,16 +34,24 @@ impl Node {
     pub fn new(
         params: ChainParams,
         chain: Arc<Mutex<Chain>>,
-        mempool_bytes: usize,
+        mempool: Arc<Mutex<Mempool>>,
         connman: Arc<ConnMan>,
+        announce: mpsc::Sender<Hash48>,
     ) -> Arc<Self> {
         Arc::new(Self {
             params,
             chain,
-            mempool: Mutex::new(Mempool::new(mempool_bytes)),
-            base_fee: Mutex::new(quantic_consensus::fees::MIN_BASE_FEE),
+            mempool,
             connman,
+            announce,
         })
+    }
+
+    /// Tarifa base que debe pagar una tx para entrar en el próximo bloque.
+    fn base_fee(chain: &Chain) -> u64 {
+        chain
+            .next_block_base_fee()
+            .unwrap_or(quantic_consensus::fees::MIN_BASE_FEE)
     }
 }
 
@@ -58,7 +67,7 @@ impl RpcBackend for Node {
                     "chainwork": c.tip().map(|t| format!("{:x}", t.chainwork)),
                     "headers": c.index().len(),
                     "safe_mode": c.safe_mode().is_some(),
-                    "base_fee": *self.base_fee.lock(),
+                    "base_fee": Self::base_fee(&c),
                 }))
             }
             "getmempoolinfo" => Ok(json!({ "size": self.mempool.lock().len() })),
@@ -115,13 +124,16 @@ impl RpcBackend for Node {
                 let bytes = hex::decode(hex_tx).map_err(|e| RpcError::invalid(e.to_string()))?;
                 let tx = Transaction::from_bytes(&bytes)
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
-                let fee = *self.base_fee.lock();
+                let wtxid = quantic_crypto::ids::wtxid(&tx);
                 let chain = self.chain.lock();
                 let id = self
                     .mempool
                     .lock()
-                    .accept(tx, chain.state(), fee)
+                    .accept(tx, chain.state(), Self::base_fee(&chain))
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
+                // Cola llena: la tx queda en la mempool y se anunciará cuando un par la pida o
+                // en el próximo bloque; no se bloquea el RPC.
+                let _ = self.announce.try_send(wtxid);
                 Ok(json!(id.to_string()))
             }
             "getpeerinfo" => serde_json::to_value(self.connman.peer_info())
@@ -203,11 +215,18 @@ impl Node {
         let mut c = self.chain.lock();
         for _ in 0..n {
             let now = unix_now();
+            let txs = {
+                let limit = c.next_block_size_limits().map_or(0, |l| l.0);
+                // Margen para el encabezado y la coinbase.
+                let room = usize::try_from(limit.saturating_sub(64 * 1024)).unwrap_or(0);
+                self.mempool.lock().select(room, Self::base_fee(&c))
+            };
             let b = c
-                .mine_regtest_block(to, now)
+                .mine_regtest_block_with(to, txs, now)
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
             c.process_block(&b, now)
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
+            quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
             out.push(json!(quantic_crypto::ids::block_id(&b.header).to_string()));
         }
         self.connman.set_tip(c.height());

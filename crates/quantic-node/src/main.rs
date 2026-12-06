@@ -251,11 +251,16 @@ async fn main() -> anyhow::Result<()> {
     retry_addnodes(connman.clone(), pending, port);
 
     let chain = Arc::new(parking_lot::Mutex::new(chain));
+    let mempool = Arc::new(parking_lot::Mutex::new(quantic_mempool::Mempool::new(
+        cfg.mempool_mb * 1024 * 1024,
+    )));
+    let (announce_tx, announce_rx) = mpsc::channel(4096);
     let node = node::Node::new(
         params.clone(),
         chain.clone(),
-        cfg.mempool_mb * 1024 * 1024,
+        mempool.clone(),
         connman.clone(),
+        announce_tx,
     );
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).
@@ -270,12 +275,17 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // Sincronización por encabezados y descarga de bloques (M0-2).
+    // Sincronización (M0-2), retransmisión de transacciones y mempool al día con la cadena.
     let sync = tokio::spawn(quantic_node::sync::run(
-        chain.clone(),
-        connman.clone(),
+        quantic_node::sync::Shared {
+            chain: chain.clone(),
+            mempool,
+            connman: connman.clone(),
+        },
         rx,
+        announce_rx,
         quantic_node::sync::SyncConfig::default(),
+        quantic_node::relay::RelayConfig::default(),
     ));
     shutdown_signal().await;
     info!("apagando: se guardan peers.dat y anchors.dat");

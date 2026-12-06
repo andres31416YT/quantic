@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Retransmisión de transacciones: `inv` por wtxid con retraso exponencial (2 s salientes, 5 s
+  entrantes), `getdata` → `tx`/`notfound`, nada a pares `relay = false` ni a solo-bloques, topes
+  por par (5.000 pendientes, 100 en vuelo, cubeta de 5.000 a 100/s) y huérfanas (100, ≤ 100 KB,
+  20 min, desalojo al azar). Una tx inválida por consenso suma 100 puntos; una no estándar, nada.
+- Mempool al día con la cadena: un bloque conectado saca sus tx y las que entran en conflicto;
+  uno deshecho devuelve las suyas revalidadas. `sendrawtransaction` anuncia la tx y
+  `generatetoaddress` mina las de la mempool.
 - P2P: máquina de estados del par (`Conectado → VersiónRecibida → Listo`) con plazos de 60 s para
   el apretón de manos, `ping` cada 2 min y corte sin `pong` en 20 min, y detección de autoconexión.
   `version` lleva la altura real, el reloj, `addr_from` y `relay` (protocolo 2).
@@ -57,6 +64,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- RPC: la tarifa base de `getblockchaininfo` y `sendrawtransaction` era siempre la mínima (nunca
+  se actualizaba); ahora es la del próximo bloque. Las plantillas descartan las tx que ya no la
+  pagan.
 - Commit-reveal (issue #18): gana el commit **más antiguo** de cada hoja, no cualquiera con 21
   bloques. Un commit es ahora una salida de valor 0 con clave `H("Quantic/commit-key" ‖ hoja)` y
   `C` (48 B extra solo en esas salidas). Cada commit se consume al usarse, hay hasta 8 pendientes

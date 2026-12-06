@@ -538,6 +538,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 
 - [x] **M0-1** Índice de bloques con trabajo acumulado y punta activa (`quantic-chainstate/src/index.rs`), conectado a `reorg::choose` y al modo seguro.
 - [x] **M0-2** Sincronización por encabezados con localizador y descarga paralela de bloques.
+- [x] **M0-2.1** Retransmisión de transacciones por wtxid (retraso Poisson, topes por par, huérfanas) y mempool al día con la cadena.
 - [ ] **M0-3** Bloques compactos obligatorios (ids cortos SipHash de 8 B, `getblocktxn`).
 - [ ] **M0-4** Poda (mínimo 2 días de bloques, 11.520 MB) y modo archivo.
 - [x] **M0-5** Gestor de salientes: ≥ 10 conexiones, ≤ 2 por /16, persistencia de direcciones.
