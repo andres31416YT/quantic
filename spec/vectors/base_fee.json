@@ -1,0 +1,126 @@
+{
+ "regla": "C10: base' = base + max(1, base·(bytes−objetivo)/objetivo/8) si bytes > objetivo; base + min(−1, …) si bytes < objetivo (nunca bajo 1); objetivo = límite duro vigente / 2, en bytes; divisiones enteras truncadas hacia cero",
+ "generado_por": "simulacion-red/s9_costo_spam.py (next_base_fee, implementación independiente de la de Rust)",
+ "bloques": [
+  {
+   "base": 1,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 2
+  },
+  {
+   "base": 2,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 3
+  },
+  {
+   "base": 3,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 4
+  },
+  {
+   "base": 4,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 5
+  },
+  {
+   "base": 5,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 6
+  },
+  {
+   "base": 6,
+   "bytes": 4000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 7
+  },
+  {
+   "base": 7,
+   "bytes": 2000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 7
+  },
+  {
+   "base": 7,
+   "bytes": 3000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 8
+  },
+  {
+   "base": 8,
+   "bytes": 5000000,
+   "limite_duro": 5000000,
+   "base_siguiente": 9
+  },
+  {
+   "base": 9,
+   "bytes": 8000000,
+   "limite_duro": 8000000,
+   "base_siguiente": 10
+  },
+  {
+   "base": 10,
+   "bytes": 4000000,
+   "limite_duro": 8000000,
+   "base_siguiente": 10
+  },
+  {
+   "base": 10,
+   "bytes": 0,
+   "limite_duro": 4000000,
+   "base_siguiente": 9
+  },
+  {
+   "base": 9,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 8
+  },
+  {
+   "base": 8,
+   "bytes": 1000000,
+   "limite_duro": 4000000,
+   "base_siguiente": 7
+  },
+  {
+   "base": 7,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 6
+  },
+  {
+   "base": 6,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 5
+  },
+  {
+   "base": 5,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 4
+  },
+  {
+   "base": 4,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 3
+  },
+  {
+   "base": 3,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 2
+  },
+  {
+   "base": 2,
+   "bytes": 400,
+   "limite_duro": 4000000,
+   "base_siguiente": 1
+  }
+ ]
+}

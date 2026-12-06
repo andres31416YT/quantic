@@ -12,7 +12,9 @@ impl Amount {
     pub const ZERO: Amount = Amount(0);
     /// Quanta por QTIC.
     pub const COIN: u64 = 100_000_000;
-    /// Tope duro por salida y por suma de salidas (regla de consenso). SUPUESTO S1: ajustar al calendario final.
+    /// Tope duro por salida y por suma de salidas (regla de consenso).
+    /// S1: tope por salida y por transacción, no suministro total. El suministro llega a 30 M
+    /// hacia el año 245.
     pub const MAX_MONEY: Amount = Amount(30_000_000 * Self::COIN);
 
     /// Suma comprobada; `None` si desborda o supera `MAX_MONEY`.
