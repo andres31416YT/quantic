@@ -1,26 +1,57 @@
-//! Mempool. Aplica las reglas de consenso **más** reglas de política más estrictas
-//! (estándar): un nodo nunca retransmite algo que no minaría.
+//! Mempool. Aplica las reglas de consenso de una transacción suelta **más** reglas de política
+//! más estrictas (estándar): un nodo nunca retransmite algo que no minaría.
 //!
-//! Política al lanzamiento:
-//! * versión de transacción 1 y hojas conocidas (0x01, 0x02) solamente;
-//! * tarifa ≥ base vigente · vsize + propina mínima de retransmisión;
-//! * reemplazo por tarifa completo (full-RBF) y CPFP desde el lanzamiento (S12); ver issue #17.
-//!   Aún no implementado: hoy no se reemplaza ninguna transacción;
-//! * tope de memoria de 300 MB; se expulsa la menor propina por vbyte.
+//! Política al lanzamiento (S12, issue #17):
+//! * versión de transacción 1, ≤ 100.000 vbytes y hojas conocidas (0x01, 0x02) solamente;
+//! * tarifa ≥ base vigente · vsize (consenso) y propina ≥ la mínima de retransmisión
+//!   ([`MIN_RELAY_TIP`] o la mínima dinámica si la mempool se llenó);
+//! * cadenas de tx sin confirmar: ≤ [`MAX_ANCESTORS`] ancestros y ≤ [`MAX_DESCENDANTS`]
+//!   descendientes, cada grupo ≤ 101.000 vbytes contando la propia;
+//! * **reemplazo por tarifa completo** (full-RBF, sin señal): ver [`Mempool::accept`];
+//! * **CPFP**: las plantillas eligen por propina de paquete (la tx con sus ancestros), y un par
+//!   padre-hijo se puede aceptar junto aunque el padre solo no llegue a la propina mínima
+//!   ([`Mempool::accept_package`]). La tarifa base la tiene que pagar cada tx por sí misma: es
+//!   consenso;
+//! * tope de memoria de 300 MB: sale el paquete (tx + descendientes) de menor propina por vbyte
+//!   y la propina mínima sube por encima de lo expulsado; baja a la mitad cada 12 h de bloques.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeSet, HashMap};
+pub mod estimator;
 
-use quantic_consensus::{UtxoView, fees::split_fee};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use quantic_consensus::{
+    UtxoView,
+    fees::split_fee,
+    validation::{Coin, check_tx_basic},
+};
 use quantic_crypto::ids;
 use quantic_primitives::{Amount, Block, Encodable, Hash48, OutPoint, Transaction, TxOut};
 use quantic_script::{ScriptFlags, verify_input};
 use thiserror::Error;
 
+pub use estimator::FeeEstimator;
+
 /// Propina mínima de retransmisión, quanta por vbyte (política).
 pub const MIN_RELAY_TIP: u64 = 1;
 /// Tope de memoria por defecto.
 pub const DEFAULT_MAX_BYTES: usize = 300 * 1024 * 1024;
+/// Ancestros sin confirmar por tx, contándola.
+pub const MAX_ANCESTORS: usize = 25;
+/// vbytes de la tx y sus ancestros sin confirmar.
+pub const MAX_ANCESTOR_VSIZE: u64 = 101_000;
+/// Descendientes sin confirmar por tx, contándola.
+pub const MAX_DESCENDANTS: usize = 25;
+/// vbytes de la tx y sus descendientes sin confirmar.
+pub const MAX_DESCENDANT_VSIZE: u64 = 101_000;
+/// Transacciones que puede desalojar un reemplazo (las que choca y sus descendientes).
+pub const MAX_REPLACED: usize = 100;
+/// Tamaño máximo de una tx estándar.
+pub const MAX_STANDARD_VSIZE: u64 = 100_000;
+/// Bloques en que la propina mínima dinámica baja a la mitad (12 h con bloques de 2 min).
+pub const ROLLING_HALF_LIFE_BLOCKS: u32 = 360;
+/// Las tasas internas van en milésimas de quanta por vbyte.
+const SCALE: u64 = 1_000;
 
 /// Motivo de rechazo.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -28,31 +59,58 @@ pub enum MempoolError {
     /// Ya está.
     #[error("ya está en la mempool")]
     Duplicate,
-    /// No estándar.
+    /// No estándar (política).
     #[error("no estándar: {0}")]
     NonStandard(&'static str),
-    /// Gasta algo ya gastado por otra tx de la mempool.
-    #[error("conflicto con otra transacción")]
-    Conflict,
+    /// Inválida por consenso sin mirar el UTXO (entradas repetidas, salidas mal formadas).
+    #[error("inválida: {0}")]
+    Invalid(&'static str),
+    /// Gasta lo mismo que otra tx de la mempool y no cumple las reglas de reemplazo.
+    #[error("reemplazo rechazado: {0}")]
+    Replacement(&'static str),
     /// Entrada desconocida.
     #[error("entrada faltante")]
     MissingInput,
-    /// Tarifa insuficiente.
-    #[error("tarifa insuficiente")]
+    /// Gasta una coinbase que todavía no maduró.
+    #[error("coinbase inmadura")]
+    Immature,
+    /// No paga la tarifa base (consenso).
+    #[error("tarifa por debajo de la base")]
     LowFee,
+    /// Paga la base pero la propina no llega a la mínima de retransmisión.
+    #[error("propina por debajo de la mínima")]
+    LowTip,
+    /// Demasiados ancestros o descendientes sin confirmar.
+    #[error("cadena sin confirmar demasiado larga: {0}")]
+    TooLong(&'static str),
+    /// Paquete mal armado.
+    #[error("paquete inválido: {0}")]
+    Package(&'static str),
     /// Firma inválida.
     #[error("firma inválida")]
     BadSignature,
-    /// Mempool llena y la tx paga menos que la peor.
+    /// Mempool llena y la tx paga menos que lo que habría que sacar.
     #[error("mempool llena")]
     Full,
 }
 
 impl MempoolError {
     /// ¿Inválida por consenso (y no solo por política)? Un par que la retransmite se castiga.
+    /// Una coinbase inmadura no cuenta: madura sola, o se vuelve válida tras una reorganización.
     pub fn is_consensus_invalid(&self) -> bool {
-        matches!(self, MempoolError::BadSignature)
+        matches!(self, MempoolError::BadSignature | MempoolError::Invalid(_))
     }
+}
+
+/// Datos de la cadena con que se valida.
+#[derive(Clone, Copy, Debug)]
+pub struct AcceptCtx {
+    /// Tarifa base del próximo bloque.
+    pub base_fee: u64,
+    /// Altura del próximo bloque.
+    pub next_height: u64,
+    /// Madurez de la coinbase (parámetro de la red).
+    pub coinbase_maturity: u64,
 }
 
 /// Entrada de la mempool.
@@ -70,22 +128,62 @@ pub struct Entry {
     pub fee: u64,
     /// wtxid (con testigos): identifica la tx en la retransmisión.
     pub wtxid: Hash48,
+    /// Altura de la punta al entrar.
+    pub height: u64,
+    parents: HashSet<Hash48>,
+    children: HashSet<Hash48>,
+    /// (cantidad, vbytes, propina) de la tx con sus ancestros.
+    anc: (usize, u64, u64),
+    /// (cantidad, vbytes, propina) de la tx con sus descendientes.
+    desc: (usize, u64, u64),
 }
 
 impl Entry {
-    fn tip_rate(&self) -> u64 {
+    /// Propina por vbyte.
+    pub fn tip_rate(&self) -> u64 {
         self.tip / self.vsize.max(1)
     }
+    /// Ancestros sin confirmar, contándola.
+    pub fn ancestor_count(&self) -> usize {
+        self.anc.0
+    }
+    /// Descendientes sin confirmar, contándola.
+    pub fn descendant_count(&self) -> usize {
+        self.desc.0
+    }
+    fn desc_score(&self) -> u64 {
+        rate(self.desc.2, self.desc.1)
+    }
+}
+
+fn rate(tip: u64, vsize: u64) -> u64 {
+    let r = u128::from(tip) * u128::from(SCALE) / u128::from(vsize.max(1));
+    u64::try_from(r).unwrap_or(u64::MAX)
+}
+
+/// Tx validada sin firmas, lista para entrar.
+struct Checked {
+    tx: Transaction,
+    id: Hash48,
+    size: usize,
+    vsize: u64,
+    fee: u64,
+    tip: u64,
+    spent: Vec<TxOut>,
+    parents: HashSet<Hash48>,
+    conflicts: HashSet<Hash48>,
 }
 
 /// Mempool.
 pub struct Mempool {
     entries: HashMap<Hash48, Entry>,
-    by_rate: BTreeSet<(u64, Hash48)>,
+    by_desc: BTreeSet<(u64, Hash48)>,
     spends: HashMap<OutPoint, Hash48>,
     by_wtxid: HashMap<Hash48, Hash48>,
     bytes: usize,
     max_bytes: usize,
+    rolling_min: f64,
+    estimator: FeeEstimator,
 }
 
 impl Default for Mempool {
@@ -99,11 +197,13 @@ impl Mempool {
     pub fn new(max_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
-            by_rate: BTreeSet::new(),
+            by_desc: BTreeSet::new(),
             spends: HashMap::new(),
             by_wtxid: HashMap::new(),
             bytes: 0,
             max_bytes,
+            rolling_min: 0.0,
+            estimator: FeeEstimator::default(),
         }
     }
 
@@ -117,14 +217,36 @@ impl Mempool {
         self.entries.is_empty()
     }
 
-    /// Vacía la mempool (mantiene el tope).
+    /// Vacía la mempool (mantiene el tope y el estimador).
     pub fn clear(&mut self) {
+        let est = std::mem::take(&mut self.estimator);
         *self = Self::new(self.max_bytes);
+        self.estimator = est;
     }
 
     /// Bytes ocupados.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Estimador de tarifas.
+    pub fn estimator(&self) -> &FeeEstimator {
+        &self.estimator
+    }
+
+    /// Estimador de tarifas (para cargarlo de disco).
+    pub fn estimator_mut(&mut self) -> &mut FeeEstimator {
+        &mut self.estimator
+    }
+
+    /// Propina mínima por vbyte para entrar ahora (la de retransmisión o la dinámica).
+    pub fn min_tip_rate(&self) -> u64 {
+        let dynamic = (self.rolling_min / SCALE as f64).ceil() as u64;
+        dynamic.max(MIN_RELAY_TIP)
+    }
+
+    fn min_rate_scaled(&self) -> u64 {
+        (MIN_RELAY_TIP * SCALE).max(self.rolling_min.ceil() as u64)
     }
 
     /// Entrada por txid.
@@ -142,25 +264,77 @@ impl Mempool {
         self.by_wtxid.contains_key(wtxid)
     }
 
-    /// Bloque conectado: salen las tx minadas y las que gastan algo que el bloque gastó.
-    pub fn remove_for_block(&mut self, b: &Block) {
-        for tx in &b.txs {
-            self.remove(&ids::txid(tx));
-            for i in &tx.inputs {
-                if let Some(other) = self.spends.get(&i.prevout).copied() {
-                    self.remove(&other);
-                }
+    fn ancestors(&self, id: &Hash48) -> HashSet<Hash48> {
+        let mut out = HashSet::new();
+        let mut stack: Vec<Hash48> = self
+            .entries
+            .get(id)
+            .map(|e| e.parents.iter().copied().collect())
+            .unwrap_or_default();
+        while let Some(p) = stack.pop() {
+            if out.insert(p)
+                && let Some(e) = self.entries.get(&p)
+            {
+                stack.extend(e.parents.iter().copied());
             }
+        }
+        out
+    }
+
+    fn descendants(&self, id: &Hash48) -> HashSet<Hash48> {
+        let mut out = HashSet::new();
+        let mut stack: Vec<Hash48> = self
+            .entries
+            .get(id)
+            .map(|e| e.children.iter().copied().collect())
+            .unwrap_or_default();
+        while let Some(c) = stack.pop() {
+            if out.insert(c)
+                && let Some(e) = self.entries.get(&c)
+            {
+                stack.extend(e.children.iter().copied());
+            }
+        }
+        out
+    }
+
+    /// Recalcula los agregados de ancestros y descendientes de `id`.
+    fn recompute(&mut self, id: &Hash48) {
+        let sum = |set: &HashSet<Hash48>, me: &Entry| {
+            set.iter().filter_map(|x| self.entries.get(x)).fold(
+                (1usize, me.vsize, me.tip),
+                |a, e| {
+                    (
+                        a.0 + 1,
+                        a.1.saturating_add(e.vsize),
+                        a.2.saturating_add(e.tip),
+                    )
+                },
+            )
+        };
+        let Some(me) = self.entries.get(id) else {
+            return;
+        };
+        let anc = sum(&self.ancestors(id), me);
+        let desc = sum(&self.descendants(id), me);
+        let old = me.desc_score();
+        self.by_desc.remove(&(old, *id));
+        if let Some(e) = self.entries.get_mut(id) {
+            e.anc = anc;
+            e.desc = desc;
+            let s = e.desc_score();
+            self.by_desc.insert((s, *id));
         }
     }
 
-    /// Valida y acepta una transacción.
-    pub fn accept(
-        &mut self,
+    /// Valida sin firmas. `pkg_parent`: padre del mismo paquete que todavía no está.
+    fn check(
+        &self,
         tx: Transaction,
         view: &impl UtxoView,
-        base_fee: u64,
-    ) -> Result<Hash48, MempoolError> {
+        ctx: &AcceptCtx,
+        pkg_parent: Option<(&Hash48, &Transaction)>,
+    ) -> Result<Checked, MempoolError> {
         let id = ids::txid(&tx);
         if self.entries.contains_key(&id) {
             return Err(MempoolError::Duplicate);
@@ -168,97 +342,499 @@ impl Mempool {
         if tx.version != 1 || tx.is_coinbase() {
             return Err(MempoolError::NonStandard("versión o coinbase"));
         }
+        check_tx_basic(&tx).map_err(|_| MempoolError::Invalid("entradas o salidas"))?;
+        let vsize = tx.vsize() as u64;
+        if vsize > MAX_STANDARD_VSIZE {
+            return Err(MempoolError::NonStandard("demasiado grande"));
+        }
         let mut spent: Vec<TxOut> = Vec::with_capacity(tx.inputs.len());
+        let mut parents = HashSet::new();
+        let mut conflicts = HashSet::new();
         let mut in_sum = Amount::ZERO;
         for i in &tx.inputs {
-            if self.spends.contains_key(&i.prevout) {
-                return Err(MempoolError::Conflict);
+            if let Some(c) = self.spends.get(&i.prevout) {
+                conflicts.insert(*c);
             }
-            let c = view.coin(&i.prevout).ok_or(MempoolError::MissingInput)?;
+            let out = if let Some(p) = self.entries.get(&i.prevout.txid) {
+                parents.insert(i.prevout.txid);
+                p.tx.outputs.get(i.prevout.vout as usize).cloned()
+            } else if let Some((pid, ptx)) = pkg_parent.filter(|(p, _)| **p == i.prevout.txid) {
+                parents.insert(*pid);
+                ptx.outputs.get(i.prevout.vout as usize).cloned()
+            } else {
+                match view.coin(&i.prevout) {
+                    Some(Coin {
+                        out,
+                        height,
+                        coinbase,
+                    }) => {
+                        if coinbase
+                            && ctx.next_height < height.saturating_add(ctx.coinbase_maturity)
+                        {
+                            return Err(MempoolError::Immature);
+                        }
+                        Some(out)
+                    }
+                    None => None,
+                }
+            };
+            let out = out.ok_or(MempoolError::MissingInput)?;
             in_sum = in_sum
-                .checked_add(c.out.value)
-                .ok_or(MempoolError::NonStandard("montos"))?;
-            spent.push(c.out);
+                .checked_add(out.value)
+                .ok_or(MempoolError::Invalid("montos"))?;
+            spent.push(out);
         }
         let out_sum = tx
             .outputs
             .iter()
             .try_fold(Amount::ZERO, |a, o| a.checked_add(o.value))
-            .ok_or(MempoolError::NonStandard("montos"))?;
-        let fee = in_sum.checked_sub(out_sum).ok_or(MempoolError::LowFee)?;
-        let vsize = tx.vsize() as u64;
-        let (_, tip) = split_fee(fee.0, vsize, base_fee).ok_or(MempoolError::LowFee)?;
-        let fee = fee.0;
-        if tip < MIN_RELAY_TIP.saturating_mul(vsize) {
-            return Err(MempoolError::LowFee);
-        }
+            .ok_or(MempoolError::Invalid("montos"))?;
+        let fee = in_sum
+            .checked_sub(out_sum)
+            .ok_or(MempoolError::Invalid("gasta más de lo que tiene"))?;
+        let (_, tip) = split_fee(fee.0, vsize, ctx.base_fee).ok_or(MempoolError::LowFee)?;
+        Ok(Checked {
+            size: tx.to_bytes().len(),
+            fee: fee.0,
+            tip,
+            vsize,
+            spent,
+            parents,
+            conflicts,
+            id,
+            tx,
+        })
+    }
+
+    fn verify_sigs(c: &Checked) -> Result<(), MempoolError> {
         let flags = ScriptFlags {
             recovery_active: false,
             discourage_unknown_leaf: true,
         };
-        for idx in 0..tx.inputs.len() {
-            verify_input(&tx, idx, &spent, flags).map_err(|_| MempoolError::BadSignature)?;
-        }
-        let entry = Entry {
-            size: tx.to_bytes().len(),
-            vsize,
-            tip,
-            fee,
-            wtxid: ids::wtxid(&tx),
-            tx,
-        };
-        self.make_room(entry.size, entry.tip_rate())?;
-        for i in &entry.tx.inputs {
-            self.spends.insert(i.prevout, id);
-        }
-        self.bytes += entry.size;
-        self.by_wtxid.insert(entry.wtxid, id);
-        self.by_rate.insert((entry.tip_rate(), id));
-        self.entries.insert(id, entry);
-        Ok(id)
-    }
-
-    fn make_room(&mut self, need: usize, rate: u64) -> Result<(), MempoolError> {
-        while self.bytes + need > self.max_bytes {
-            let Some(&(worst_rate, worst)) = self.by_rate.iter().next() else {
-                return Err(MempoolError::Full);
-            };
-            if worst_rate >= rate {
-                return Err(MempoolError::Full);
-            }
-            self.remove(&worst);
+        for idx in 0..c.tx.inputs.len() {
+            verify_input(&c.tx, idx, &c.spent, flags).map_err(|_| MempoolError::BadSignature)?;
         }
         Ok(())
     }
 
-    /// Quita una transacción (minada o expulsada).
-    pub fn remove(&mut self, id: &Hash48) {
-        if let Some(e) = self.entries.remove(id) {
-            self.by_rate.remove(&(e.tip_rate(), *id));
-            for i in &e.tx.inputs {
-                self.spends.remove(&i.prevout);
+    /// Ancestros (en la mempool) que tendría una tx con esos padres.
+    fn ancestors_of_parents(&self, parents: &HashSet<Hash48>) -> HashSet<Hash48> {
+        let mut out = HashSet::new();
+        for p in parents {
+            if self.entries.contains_key(p) {
+                out.insert(*p);
+                out.extend(self.ancestors(p));
             }
-            self.by_wtxid.remove(&e.wtxid);
-            self.bytes -= e.size;
+        }
+        out
+    }
+
+    /// Topes de ancestros y descendientes para una tx nueva de `vsize` con esos ancestros
+    /// (`extra` = ancestros que todavía no están: el padre de un paquete).
+    fn check_limits(
+        &self,
+        anc: &HashSet<Hash48>,
+        vsize: u64,
+        extra: (usize, u64),
+    ) -> Result<(), MempoolError> {
+        let in_pool: Vec<&Entry> = anc.iter().filter_map(|a| self.entries.get(a)).collect();
+        let count = 1 + extra.0 + in_pool.len();
+        let total = in_pool.iter().fold(vsize.saturating_add(extra.1), |s, e| {
+            s.saturating_add(e.vsize)
+        });
+        if count > MAX_ANCESTORS || total > MAX_ANCESTOR_VSIZE {
+            return Err(MempoolError::TooLong("ancestros"));
+        }
+        for e in in_pool {
+            if e.desc.0 + 1 + extra.0 > MAX_DESCENDANTS
+                || e.desc.1.saturating_add(vsize).saturating_add(extra.1) > MAX_DESCENDANT_VSIZE
+            {
+                return Err(MempoolError::TooLong("descendientes"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Valida y acepta una transacción.
+    ///
+    /// **Reemplazo (full-RBF).** Si gasta algo que ya gasta otra tx de la mempool, entra en su
+    /// lugar solo si:
+    /// 1. desaloja ≤ [`MAX_REPLACED`] tx (las que choca y sus descendientes);
+    /// 2. no gasta salidas de lo que desaloja;
+    /// 3. no agrega entradas sin confirmar nuevas: cada padre en la mempool ya era padre de
+    ///    alguna de las que choca;
+    /// 4. su propina total ≥ la de todo lo desalojado + [`MIN_RELAY_TIP`] · su vsize (paga
+    ///    su propio ancho de banda);
+    /// 5. su propina por vbyte es mayor que la de cada tx con la que choca.
+    pub fn accept(
+        &mut self,
+        tx: Transaction,
+        view: &impl UtxoView,
+        ctx: &AcceptCtx,
+    ) -> Result<Hash48, MempoolError> {
+        let c = self.check(tx, view, ctx, None)?;
+        if rate(c.tip, c.vsize) < self.min_rate_scaled() {
+            return Err(MempoolError::LowTip);
+        }
+        let evict = self.replacement(&c)?;
+        let anc = self.ancestors_of_parents(&c.parents);
+        self.check_limits(&anc, c.vsize, (0, 0))?;
+        Self::verify_sigs(&c)?;
+        for id in &evict {
+            self.remove_one(id, true);
+        }
+        let id = c.id;
+        self.insert(c, ctx.next_height.saturating_sub(1));
+        self.trim();
+        if self.entries.contains_key(&id) {
+            Ok(id)
+        } else {
+            Err(MempoolError::Full)
         }
     }
 
-    /// Elige transacciones para una plantilla de bloque: mayor propina por vbyte primero,
-    /// sin pasar de `max_bytes` y solo las que pagan la tarifa base `base_fee` vigente (pudo
-    /// subir después de aceptarlas).
-    pub fn select(&self, max_bytes: usize, base_fee: u64) -> Vec<Transaction> {
-        let mut out = Vec::new();
-        let mut used = 0usize;
-        for (_, id) in self.by_rate.iter().rev() {
-            let Some(e) = self.entries.get(id) else {
+    /// Reglas de reemplazo. Devuelve lo que hay que desalojar.
+    fn replacement(&self, c: &Checked) -> Result<HashSet<Hash48>, MempoolError> {
+        if c.conflicts.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut evict = HashSet::new();
+        for x in &c.conflicts {
+            evict.insert(*x);
+            evict.extend(self.descendants(x));
+            if evict.len() > MAX_REPLACED {
+                return Err(MempoolError::Replacement("desaloja más de 100"));
+            }
+        }
+        if c.parents.iter().any(|p| evict.contains(p)) {
+            return Err(MempoolError::Replacement("gasta lo que reemplaza"));
+        }
+        let old_parents: HashSet<Hash48> = c
+            .conflicts
+            .iter()
+            .filter_map(|x| self.entries.get(x))
+            .flat_map(|e| e.parents.iter().copied())
+            .collect();
+        if c.parents.iter().any(|p| !old_parents.contains(p)) {
+            return Err(MempoolError::Replacement("entrada sin confirmar nueva"));
+        }
+        let evicted_tip = evict
+            .iter()
+            .filter_map(|x| self.entries.get(x))
+            .fold(0u64, |s, e| s.saturating_add(e.tip));
+        let need = evicted_tip.saturating_add(MIN_RELAY_TIP.saturating_mul(c.vsize));
+        if c.tip < need {
+            return Err(MempoolError::Replacement("propina total insuficiente"));
+        }
+        let my_rate = rate(c.tip, c.vsize);
+        if c.conflicts
+            .iter()
+            .filter_map(|x| self.entries.get(x))
+            .any(|e| rate(e.tip, e.vsize) >= my_rate)
+        {
+            return Err(MempoolError::Replacement("propina por vbyte no mayor"));
+        }
+        Ok(evict)
+    }
+
+    /// Acepta un padre y su hijo juntos (CPFP 1+1): el padre puede tener una propina por debajo
+    /// de la mínima si la del par alcanza. Cada uno paga su tarifa base (consenso). El padre no
+    /// puede reemplazar nada; el hijo debe gastar al padre.
+    pub fn accept_package(
+        &mut self,
+        parent: Transaction,
+        child: Transaction,
+        view: &impl UtxoView,
+        ctx: &AcceptCtx,
+    ) -> Result<(Hash48, Hash48), MempoolError> {
+        let pid = ids::txid(&parent);
+        if self.entries.contains_key(&pid) {
+            let cid = self.accept(child, view, ctx)?;
+            return Ok((pid, cid));
+        }
+        if !child.inputs.iter().any(|i| i.prevout.txid == pid) {
+            return Err(MempoolError::Package("el hijo no gasta al padre"));
+        }
+        let p = self.check(parent, view, ctx, None)?;
+        if !p.conflicts.is_empty() {
+            return Err(MempoolError::Package("el padre choca con la mempool"));
+        }
+        let c = self.check(child, view, ctx, Some((&pid, &p.tx)))?;
+        if !c.conflicts.is_empty() {
+            return Err(MempoolError::Package("el hijo choca con la mempool"));
+        }
+        let pkg_rate = rate(c.tip.saturating_add(p.tip), c.vsize.saturating_add(p.vsize));
+        if pkg_rate < self.min_rate_scaled() {
+            return Err(MempoolError::LowTip);
+        }
+        let p_anc = self.ancestors_of_parents(&p.parents);
+        self.check_limits(&p_anc, p.vsize, (0, 0))?;
+        let mut c_parents = c.parents.clone();
+        c_parents.remove(&pid);
+        let mut c_anc = self.ancestors_of_parents(&c_parents);
+        c_anc.extend(p_anc);
+        self.check_limits(&c_anc, c.vsize, (1, p.vsize))?;
+        Self::verify_sigs(&p)?;
+        Self::verify_sigs(&c)?;
+        let cid = c.id;
+        let h = ctx.next_height.saturating_sub(1);
+        self.insert(p, h);
+        self.insert(c, h);
+        self.trim();
+        if self.entries.contains_key(&pid) && self.entries.contains_key(&cid) {
+            Ok((pid, cid))
+        } else {
+            Err(MempoolError::Full)
+        }
+    }
+
+    fn insert(&mut self, c: Checked, height: u64) {
+        let id = c.id;
+        let wtxid = ids::wtxid(&c.tx);
+        // Hijos que ya estaban (tx que vuelve de un bloque deshecho).
+        let children: HashSet<Hash48> = (0..c.tx.outputs.len())
+            .filter_map(|v| {
+                self.spends
+                    .get(&OutPoint {
+                        txid: id,
+                        vout: v as u32,
+                    })
+                    .copied()
+            })
+            .collect();
+        for i in &c.tx.inputs {
+            self.spends.insert(i.prevout, id);
+        }
+        for p in &c.parents {
+            if let Some(e) = self.entries.get_mut(p) {
+                e.children.insert(id);
+            }
+        }
+        for ch in &children {
+            if let Some(e) = self.entries.get_mut(ch) {
+                e.parents.insert(id);
+            }
+        }
+        self.bytes += c.size;
+        self.by_wtxid.insert(wtxid, id);
+        let rate_now = c.tip / c.vsize.max(1);
+        let e = Entry {
+            size: c.size,
+            vsize: c.vsize,
+            tip: c.tip,
+            fee: c.fee,
+            wtxid,
+            height,
+            anc: (1, c.vsize, c.tip),
+            desc: (1, c.vsize, c.tip),
+            parents: c.parents,
+            children,
+            tx: c.tx,
+        };
+        self.by_desc.insert((e.desc_score(), id));
+        self.entries.insert(id, e);
+        let mut affected = self.ancestors(&id);
+        affected.extend(self.descendants(&id));
+        affected.insert(id);
+        for a in affected {
+            self.recompute(&a);
+        }
+        self.estimator.track(id, height, rate_now);
+    }
+
+    /// Saca `id`. `with_descendants`: también sus descendientes (desalojo, reemplazo,
+    /// conflicto); si no, es una tx minada y sus descendientes se quedan.
+    fn remove_one(&mut self, id: &Hash48, with_descendants: bool) {
+        let mut gone: HashSet<Hash48> = HashSet::from([*id]);
+        if with_descendants {
+            gone.extend(self.descendants(id));
+        }
+        let mut affected = HashSet::new();
+        for g in &gone {
+            affected.extend(self.ancestors(g));
+            affected.extend(self.descendants(g));
+        }
+        for g in &gone {
+            let Some(e) = self.entries.remove(g) else {
                 continue;
             };
-            if used + e.size > max_bytes || e.fee < base_fee.saturating_mul(e.vsize) {
+            self.by_desc.remove(&(e.desc_score(), *g));
+            for i in &e.tx.inputs {
+                if self.spends.get(&i.prevout) == Some(g) {
+                    self.spends.remove(&i.prevout);
+                }
+            }
+            for p in &e.parents {
+                if let Some(pe) = self.entries.get_mut(p) {
+                    pe.children.remove(g);
+                }
+            }
+            for c in &e.children {
+                if let Some(ce) = self.entries.get_mut(c) {
+                    ce.parents.remove(g);
+                }
+            }
+            self.by_wtxid.remove(&e.wtxid);
+            self.bytes -= e.size;
+            self.estimator.forget(g);
+        }
+        for a in affected.difference(&gone) {
+            self.recompute(a);
+        }
+    }
+
+    /// Quita una transacción y sus descendientes.
+    pub fn remove(&mut self, id: &Hash48) {
+        self.remove_one(id, true);
+    }
+
+    /// Hasta que entre en el tope: sale el paquete de menor propina por vbyte (la tx con sus
+    /// descendientes) y la mínima dinámica sube por encima de lo que salió.
+    fn trim(&mut self) {
+        while self.bytes > self.max_bytes {
+            let Some(&(score, worst)) = self.by_desc.iter().next() else {
+                break;
+            };
+            let floor = (score + MIN_RELAY_TIP * SCALE) as f64;
+            if floor > self.rolling_min {
+                self.rolling_min = floor;
+            }
+            self.remove_one(&worst, true);
+        }
+    }
+
+    /// Bloque conectado a la altura `height`: salen las tx minadas (registrándolas en el
+    /// estimador), las que gastan algo que el bloque gastó (con sus descendientes) y la
+    /// propina mínima dinámica decae.
+    pub fn remove_for_block(&mut self, b: &Block, height: u64) {
+        self.estimator.begin_block(height);
+        for tx in b.txs.iter().skip(1) {
+            let id = ids::txid(tx);
+            if self.entries.contains_key(&id) {
+                self.estimator.mined(&id, height);
+                self.remove_one(&id, false);
+            }
+            for i in &tx.inputs {
+                if let Some(other) = self.spends.get(&i.prevout).copied() {
+                    self.remove_one(&other, true);
+                }
+            }
+        }
+        self.rolling_min *= 0.5f64.powf(1.0 / f64::from(ROLLING_HALF_LIFE_BLOCKS));
+        if self.rolling_min < (MIN_RELAY_TIP * SCALE) as f64 / 2.0 {
+            self.rolling_min = 0.0;
+        }
+    }
+
+    /// Después de una reorganización: saca lo que ya no vale contra el estado nuevo (entradas
+    /// que desaparecieron o coinbase que dejó de estar madura), con sus descendientes.
+    pub fn revalidate(&mut self, view: &impl UtxoView, ctx: &AcceptCtx) {
+        let bad: Vec<Hash48> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| {
+                e.tx.inputs.iter().any(|i| {
+                    if self.entries.contains_key(&i.prevout.txid) {
+                        return false;
+                    }
+                    match view.coin(&i.prevout) {
+                        None => true,
+                        Some(c) => {
+                            c.coinbase
+                                && ctx.next_height < c.height.saturating_add(ctx.coinbase_maturity)
+                        }
+                    }
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in bad {
+            self.remove_one(&id, true);
+        }
+    }
+
+    /// Elige transacciones para una plantilla de bloque por **propina de paquete**: la tx con
+    /// sus ancestros todavía no elegidos, mayor propina por vbyte primero (así un hijo con
+    /// propina alta arrastra a su padre: CPFP). Sin pasar de `max_bytes` y solo tx que pagan la
+    /// base `base_fee` vigente (pudo subir después de aceptarlas): una que no la paga se queda
+    /// afuera con todos sus descendientes. Salen en orden: cada padre antes que sus hijos.
+    pub fn select(&self, max_bytes: usize, base_fee: u64) -> Vec<Transaction> {
+        // Fuera: las que no pagan la base y sus descendientes.
+        let mut excluded = HashSet::new();
+        for (id, e) in &self.entries {
+            if e.fee < base_fee.saturating_mul(e.vsize) {
+                excluded.insert(*id);
+                excluded.extend(self.descendants(id));
+            }
+        }
+        let mut selected: HashSet<Hash48> = HashSet::new();
+        let pkg_score = |id: &Hash48, selected: &HashSet<Hash48>| -> (u64, HashSet<Hash48>) {
+            let mut pkg: HashSet<Hash48> = self
+                .ancestors(id)
+                .into_iter()
+                .filter(|a| !selected.contains(a))
+                .collect();
+            pkg.insert(*id);
+            let (vs, tip) = pkg
+                .iter()
+                .filter_map(|x| self.entries.get(x))
+                .fold((0u64, 0u64), |a, e| {
+                    (a.0.saturating_add(e.vsize), a.1.saturating_add(e.tip))
+                });
+            (rate(tip, vs), pkg)
+        };
+        let mut heap: BTreeSet<(u64, Hash48)> = BTreeSet::new();
+        let mut score_of: HashMap<Hash48, u64> = HashMap::new();
+        for id in self.entries.keys().filter(|i| !excluded.contains(*i)) {
+            let (s, _) = pkg_score(id, &selected);
+            heap.insert((s, *id));
+            score_of.insert(*id, s);
+        }
+        let mut out = Vec::new();
+        let mut used = 0usize;
+        while let Some(&(s, id)) = heap.iter().next_back() {
+            heap.remove(&(s, id));
+            score_of.remove(&id);
+            if selected.contains(&id) {
                 continue;
             }
-            used += e.size;
-            out.push(e.tx.clone());
+            let (_, pkg) = pkg_score(&id, &selected);
+            let size: usize = pkg
+                .iter()
+                .filter_map(|x| self.entries.get(x))
+                .map(|e| e.size)
+                .sum();
+            if used + size > max_bytes {
+                continue;
+            }
+            used += size;
+            let mut ordered: Vec<&Entry> = pkg.iter().filter_map(|x| self.entries.get(x)).collect();
+            ordered.sort_by_key(|e| e.anc.0);
+            for e in ordered {
+                out.push(e.tx.clone());
+            }
+            selected.extend(pkg.iter().copied());
+            // Los descendientes de lo elegido ya no cargan con esos ancestros.
+            let mut touched = HashSet::new();
+            for p in &pkg {
+                touched.extend(self.descendants(p));
+            }
+            for d in touched {
+                if selected.contains(&d) {
+                    continue;
+                }
+                if let Some(old) = score_of.get(&d).copied() {
+                    heap.remove(&(old, d));
+                    let (ns, _) = pkg_score(&d, &selected);
+                    heap.insert((ns, d));
+                    score_of.insert(d, ns);
+                }
+            }
         }
         out
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

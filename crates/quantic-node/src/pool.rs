@@ -1,15 +1,28 @@
 //! Mempool al día con la cadena.
 //!
-//! * Bloque conectado: salen sus transacciones y las que gastan lo mismo que ellas.
+//! * Bloque conectado: salen sus transacciones (y se anotan en el estimador de tarifas) y las
+//!   que gastan lo mismo que ellas, con sus descendientes.
 //! * Bloque deshecho (reorganización): sus transacciones (menos la coinbase) vuelven a la
 //!   mempool, revalidadas contra el estado y la tarifa base **nuevos**, después de aplicar todos
-//!   los cambios. Las que la rama nueva ya minó o contradice no entran.
+//!   los cambios. Las que la rama nueva ya minó o contradice no entran. Después se sacan las
+//!   que dejaron de valer (entradas que desaparecieron, coinbase que dejó de estar madura).
 //! * Si la cadena perdió eventos por desborde (descarga inicial larga), la mempool se vacía:
 //!   es más seguro que quedar con transacciones que ya no valen.
 use quantic_chainstate::{Chain, ChainEvent};
-use quantic_mempool::Mempool;
+use quantic_mempool::{AcceptCtx, Mempool};
 use quantic_primitives::Transaction;
 use tracing::debug;
+
+/// Datos para validar una tx que entraría en el próximo bloque.
+pub fn accept_ctx(chain: &Chain) -> AcceptCtx {
+    AcceptCtx {
+        base_fee: chain
+            .next_block_base_fee()
+            .unwrap_or(quantic_consensus::fees::MIN_BASE_FEE),
+        next_height: chain.tip().map_or(0, |t| t.height + 1),
+        coinbase_maturity: chain.params().coinbase_maturity,
+    }
+}
 
 /// Aplica a la mempool los cambios de la cadena desde la última llamada. Devuelve cuántas
 /// transacciones volvieron de bloques deshechos.
@@ -23,8 +36,9 @@ pub fn update_mempool(chain: &mut Chain, mp: &mut Mempool) -> usize {
     for ev in events {
         match ev {
             ChainEvent::Connected(id) => {
-                if let Ok(Some(b)) = chain.block(&id) {
-                    mp.remove_for_block(&b);
+                let h = chain.index().get(&id).map(|e| e.height);
+                if let (Ok(Some(b)), Some(h)) = (chain.block(&id), h) {
+                    mp.remove_for_block(&b, h);
                 }
             }
             ChainEvent::Disconnected(id) => {
@@ -37,16 +51,18 @@ pub fn update_mempool(chain: &mut Chain, mp: &mut Mempool) -> usize {
     if returned.is_empty() {
         return 0;
     }
-    let base = chain.next_block_base_fee().unwrap_or(1);
+    let ctx = accept_ctx(chain);
     let mut n = 0;
     // Se deshicieron de la punta hacia atrás: se devuelven del más viejo al más nuevo, para que
     // un padre entre antes que su hijo.
     for txs in returned.into_iter().rev() {
         for tx in txs {
-            if mp.accept(tx, chain.state(), base).is_ok() {
+            if mp.accept(tx, chain.state(), &ctx).is_ok() {
                 n += 1;
             }
         }
     }
+    // Al final: un hijo cuyo padre volvió ya lo tiene en la mempool.
+    mp.revalidate(chain.state(), &ctx);
     n
 }

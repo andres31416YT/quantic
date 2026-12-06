@@ -13,6 +13,7 @@ quantic-primitives = { path = "../crates/quantic-primitives" }
 quantic-p2p = { path = "../crates/quantic-p2p" }
 quantic-script = { path = "../crates/quantic-script" }
 quantic-consensus = { path = "../crates/quantic-consensus" }
+quantic-mempool = { path = "../crates/quantic-mempool" }
 ruint = "1"
 
 [[bin]]
@@ -62,6 +63,13 @@ doc = false
 [[bin]]
 name = "decode_commit"
 path = "fuzz_targets/decode_commit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_fee_estimates"
+path = "fuzz_targets/decode_fee_estimates.rs"
 test = false
 doc = false
 bench = false

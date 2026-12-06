@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Mempool (M0-6, issue #17): cadenas sin confirmar (≤ 25 ancestros y 25 descendientes, ≤ 101.000
+  vbytes), reemplazo por tarifa completo (full-RBF: ≤ 100 desalojadas, sin entradas sin confirmar
+  nuevas, propina total ≥ lo desalojado + 1/vB y propina por vbyte mayor), CPFP con aceptación de
+  paquete 1+1 (`submitpackage` y por la red) y plantillas por propina de paquete. Al llenarse sale
+  el paquete de menor propina y la mínima dinámica sube; baja a la mitad cada 360 bloques.
+- Estimador de tarifas (objetivos 1/3/6/12 bloques, ≥ 85 % de éxito) guardado en
+  `fee_estimates.dat` con versión y SHA3-384; RPC `estimatefee`. `getmempoolinfo` da bytes y
+  propina mínima.
+- Fuzzing: objetivo `decode_fee_estimates`.
 - Retransmisión de transacciones: `inv` por wtxid con retraso exponencial (2 s salientes, 5 s
   entrantes), `getdata` → `tx`/`notfound`, nada a pares `relay = false` ni a solo-bloques, topes
   por par (5.000 pendientes, 100 en vuelo, cubeta de 5.000 a 100/s) y huérfanas (100, ≤ 100 KB,
@@ -64,6 +73,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- Mempool: aceptaba tx con entradas repetidas (contaba el valor dos veces) y tx que gastan una
+  coinbase inmadura. Las dos podían llegar a la plantilla y hacer minar un bloque inválido. Ahora
+  aplica `check_tx_basic` y la madurez de consenso, y tras una reorganización saca lo que dejó de
+  valer.
 - RPC: la tarifa base de `getblockchaininfo` y `sendrawtransaction` era siempre la mínima (nunca
   se actualizaba); ahora es la del próximo bloque. Las plantillas descartan las tx que ya no la
   pagan.

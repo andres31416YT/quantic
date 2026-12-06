@@ -197,3 +197,7 @@ deshacerlo (reorganización), sus tx vuelven revalidadas contra el estado y la t
 Las tx rechazadas se recuerdan hasta el próximo bloque.
 
 `sendrawtransaction` acepta la tx en la mempool y la anuncia con el mismo retraso.
+
+**CPFP por la red.** Un padre rechazado solo por propina baja (paga la base) se guarda, con los
+mismos topes que las huérfanas. Si llega un hijo que lo gasta, se prueban juntos como paquete
+1+1 y, si entran, se anuncian los dos. `submitpackage` hace lo mismo por RPC.

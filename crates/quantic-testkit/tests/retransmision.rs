@@ -14,7 +14,7 @@ use quantic_consensus::{ChainParams, emission::subsidy};
 use quantic_crypto::ids;
 use quantic_mempool::Mempool;
 use quantic_node::{
-    pool::update_mempool,
+    pool::{accept_ctx, update_mempool},
     relay::RelayConfig,
     sync::{self, SyncConfig},
 };
@@ -183,7 +183,10 @@ async fn tx_cruza_tres_nodos_en_menos_de_10_s_y_no_llega_al_solo_bloques() {
     let w = ids::wtxid(&tx);
     {
         let chain = a.chain.lock();
-        a.mempool.lock().accept(tx, chain.state(), base).unwrap();
+        a.mempool
+            .lock()
+            .accept(tx, chain.state(), &accept_ctx(&chain))
+            .unwrap();
     }
     a.announce.send(w).await.unwrap();
     let t0 = Instant::now();
@@ -249,7 +252,7 @@ fn reorg_devuelve_la_tx_a_la_mempool_y_entra_en_el_siguiente_bloque() {
     let base = c.next_block_base_fee().unwrap();
     let tx = spend(&alice, &cbs[0], base);
     let txid = ids::txid(&tx);
-    mp.accept(tx, c.state(), base).unwrap();
+    mp.accept(tx, c.state(), &accept_ctx(&c)).unwrap();
     t += 1;
     let lose = c
         .mine_regtest_block_with(to, mp.select(1_000_000, base), t)

@@ -1675,10 +1675,22 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "quantic-consensus",
+ "quantic-mempool",
  "quantic-p2p",
  "quantic-primitives",
  "quantic-script",
  "ruint",
+]
+
+[[package]]
+name = "quantic-mempool"
+version = "0.1.0"
+dependencies = [
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
+ "quantic-script",
+ "thiserror",
 ]
 
 [[package]]

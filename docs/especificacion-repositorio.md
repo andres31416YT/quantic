@@ -543,7 +543,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [ ] **M0-4** Poda (mínimo 2 días de bloques, 11.520 MB) y modo archivo.
 - [x] **M0-5** Gestor de salientes: ≥ 10 conexiones, ≤ 2 por /16, persistencia de direcciones.
 - [x] **M0-5.1** Arranque sin pares: semillas DNS con DNSSEC, lista fija de respaldo y sembrador `quantic-seeder`.
-- [ ] **M0-6** Mempool con paquetes padre-hijo (CPFP) y estimador de tarifas.
+- [x] **M0-6** Mempool con paquetes padre-hijo (CPFP), full-RBF y estimador de tarifas.
 - [ ] **M0-7** RPC restante: `getblock`, `getrawtransaction`, `estimatefee`, `getpeerinfo`, `getcheckpointstatus`.
 - [ ] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).
 - [ ] **M0-9** Difusión, almacenamiento y aplicación de checkpoints; herramienta de firma para custodios con llaves fuera de línea.
