@@ -639,6 +639,7 @@ impl ConnMan {
                             match &m {
                                 Message::Block(_)
                                 | Message::CmpctBlock(_)
+                                | Message::BlockTxn(_)
                                 | Message::Headers(_) => e.last_block = now,
                                 Message::Tx(_) => e.last_tx = now,
                                 _ => {}

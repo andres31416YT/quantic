@@ -15,7 +15,7 @@ Reglas de dependencia (las hace cumplir la revisión de PR; `cargo tree -i <crat
 
 ## Flujo de un bloque
 
-1. `quantic-p2p` recibe `cmpctblock`, reconstruye el bloque con la mempool (95 % de acierto esperado).
+1. `quantic-p2p` recibe `cmpctblock` y `quantic-node` lo arma con la mempool; lo que falta se pide con `getblocktxn` (95 % de acierto esperado).
 2. `check_header` (bits ASERT, tiempo, PoW o AuxPoW) — microsegundos.
 3. `check_block` (tamaño ≤ límite adaptativo, raíces Merkle, coinbase con altura).
 4. `connect_block` (UTXO, madurez, tarifa base, commit-reveal si hay emergencia, firmas en paralelo con rayon).

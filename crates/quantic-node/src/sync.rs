@@ -11,6 +11,11 @@
 //!   se duplica en cada corte (hasta 64 s) y baja de a poco cuando la punta avanza.
 //! * **Difusión.** Con una punta nueva y fuera de IBD se anuncia con `headers` (a quien pidió
 //!   `sendheaders`) o con `inv`.
+//! * **Bloques compactos (M0-3).** Fuera de IBD, los bloques hasta 2 por encima de la punta se
+//!   piden como `cmpctblock` y se arman con la mempool ([`crate::compact`]); lo que falta se pide
+//!   con `getblocktxn`. Si no se pueden armar (choque de ids cortos), se pide el bloque completo
+//!   al mismo par. Se sirven compactos los bloques a ≤ 10 de la punta, y `getblocktxn` solo
+//!   para esos.
 //! * **Datos hostiles.** Encabezados o bloques inválidos castigan al par. Un bloque que no se
 //!   pidió solo se acepta si trae más trabajo que la punta.
 //!
@@ -18,7 +23,10 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -30,6 +38,7 @@ use quantic_mempool::Mempool;
 use quantic_p2p::{
     MAX_HEADERS, MAX_LOCATOR, MAX_MESSAGE_BYTES,
     banman::Misbehavior,
+    compact::{BlockTxn, CompactBlock, GetBlockTxn},
     connman::ConnMan,
     message::{HeaderEntry, InvKind, Message},
     peer::{PeerEvent, PeerInfo, unix_now},
@@ -39,6 +48,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::{
+    compact::{self, Partial, Reconstruct},
     pool,
     presync::{Presync, Step},
     relay::{Action as RelayAction, RelayConfig, TxRelay},
@@ -94,6 +104,21 @@ const MAX_BLOCKS_PER_GETDATA: usize = 16;
 const MAX_UNCONNECTING: u32 = 10;
 /// Encabezados por anuncio; con más se anuncia por `inv`.
 const MAX_ANNOUNCE_HEADERS: usize = 8;
+/// Bloques por encima de la punta que se piden compactos (fuera de IBD).
+const COMPACT_AHEAD: u64 = 2;
+/// Profundidad máxima de un bloque que se sirve compacto o con `getblocktxn`.
+const COMPACT_SERVE_DEPTH: u64 = 10;
+
+/// Contadores de bloques compactos recibidos.
+#[derive(Debug, Default)]
+pub struct CompactStats {
+    /// Armados solo con la mempool.
+    pub from_mempool: AtomicU64,
+    /// Armados tras un `getblocktxn`.
+    pub with_getblocktxn: AtomicU64,
+    /// No se pudieron armar: se pidió el bloque completo.
+    pub fallback: AtomicU64,
+}
 
 #[derive(Debug, Default)]
 struct Peer {
@@ -120,6 +145,9 @@ pub struct Sync {
     headers_peer: Option<SocketAddr>,
     stall: Duration,
     announced: Option<Hash48>,
+    ibd: bool,
+    partials: HashMap<Hash48, (SocketAddr, Box<Partial>)>,
+    stats: Arc<CompactStats>,
 }
 
 fn entry(
@@ -142,6 +170,17 @@ impl Sync {
             flights: HashMap::new(),
             headers_peer: None,
             announced: None,
+            ibd: true,
+            partials: HashMap::new(),
+            stats: Arc::default(),
+        }
+    }
+
+    /// Con contadores compartidos.
+    pub fn with_stats(cfg: SyncConfig, stats: Arc<CompactStats>) -> Self {
+        Self {
+            stats,
+            ..Self::new(cfg)
         }
     }
 
@@ -200,6 +239,7 @@ impl Sync {
     pub fn on_disconnect(&mut self, addr: SocketAddr) {
         self.peers.remove(&addr);
         self.flights.retain(|_, f| f.peer != addr);
+        self.partials.retain(|_, (a, _)| *a != addr);
         if self.headers_peer == Some(addr) {
             self.headers_peer = None;
         }
@@ -217,6 +257,7 @@ impl Sync {
         if !self.peers.contains_key(&addr) {
             return Vec::new();
         }
+        self.ibd = chain.is_ibd(now_unix);
         let mut out = match msg {
             Message::SendHeaders => {
                 if let Some(p) = self.peers.get_mut(&addr) {
@@ -228,6 +269,8 @@ impl Sync {
             Message::GetData(items) => self.serve_blocks(chain, addr, &items),
             Message::Headers(v) => self.on_headers(chain, addr, v, now_unix, now),
             Message::Block(b) => self.on_block(chain, addr, &b, now_unix),
+            Message::GetBlockTxn(g) => self.serve_blocktxn(chain, addr, &g),
+            Message::BlockTxn(bt) => self.on_blocktxn(chain, addr, bt, now_unix),
             Message::Inv(items) => {
                 let unknown = items
                     .iter()
@@ -240,8 +283,7 @@ impl Sync {
             }
             Message::NotFound(items) => {
                 for (k, id) in items {
-                    if k == InvKind::Block && self.flights.get(&id).is_some_and(|f| f.peer == addr)
-                    {
+                    if k != InvKind::Tx && self.flights.get(&id).is_some_and(|f| f.peer == addr) {
                         self.flights.remove(&id);
                         if let Some(p) = self.peers.get_mut(&addr) {
                             p.in_flight = p.in_flight.saturating_sub(1);
@@ -280,15 +322,27 @@ impl Sync {
         let mut out = Vec::new();
         let mut missing = Vec::new();
         let mut served = 0;
+        let tip_h = chain.tip().map_or(0, |t| t.height);
         for (k, id) in items {
-            if *k != InvKind::Block || served >= MAX_BLOCKS_PER_GETDATA {
+            if *k == InvKind::Tx || served >= MAX_BLOCKS_PER_GETDATA {
                 missing.push((*k, *id));
                 continue;
             }
             match chain.block(id) {
                 Ok(Some(b)) => {
                     served += 1;
-                    out.push(Action::Send(addr, Message::Block(Box::new(b))));
+                    let recent = chain
+                        .entry(id)
+                        .is_some_and(|e| tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH);
+                    let m = if *k == InvKind::CmpctBlock && recent {
+                        let nonce = u64::from_le_bytes(
+                            quantic_crypto::rng::array::<8>().unwrap_or([0x5a; 8]),
+                        );
+                        Message::CmpctBlock(Box::new(compact::build(&b, nonce)))
+                    } else {
+                        Message::Block(Box::new(b))
+                    };
+                    out.push(Action::Send(addr, m));
                 }
                 _ => missing.push((*k, *id)),
             }
@@ -297,6 +351,128 @@ impl Sync {
             out.push(Action::Send(addr, Message::NotFound(missing)));
         }
         out
+    }
+
+    /// `getblocktxn`: solo para bloques a ≤ 10 de la punta; índices fuera del bloque cortan.
+    fn serve_blocktxn(&self, chain: &Chain, addr: SocketAddr, g: &GetBlockTxn) -> Vec<Action> {
+        let tip_h = chain.tip().map_or(0, |t| t.height);
+        let recent = chain
+            .entry(&g.block)
+            .is_some_and(|e| tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH);
+        if !recent {
+            return Vec::new();
+        }
+        let Ok(Some(b)) = chain.block(&g.block) else {
+            return Vec::new();
+        };
+        let mut txs = Vec::with_capacity(g.indexes.len());
+        for i in &g.indexes {
+            match b.txs.get(*i as usize) {
+                Some(t) => txs.push(t.clone()),
+                None => {
+                    return vec![Action::Disconnect(
+                        addr,
+                        "getblocktxn fuera del bloque".into(),
+                    )];
+                }
+            }
+        }
+        vec![Action::Send(
+            addr,
+            Message::BlockTxn(BlockTxn {
+                block: g.block,
+                txs,
+            }),
+        )]
+    }
+
+    /// Bloque compacto pedido a este par: se arma con la mempool.
+    pub fn on_cmpct(
+        &mut self,
+        chain: &mut Chain,
+        mp: &Mempool,
+        addr: SocketAddr,
+        cb: CompactBlock,
+        now_unix: u64,
+    ) -> Vec<Action> {
+        if !self.peers.contains_key(&addr) {
+            return Vec::new();
+        }
+        self.ibd = chain.is_ibd(now_unix);
+        let id = ids::block_id(&cb.header);
+        // Solo lo que se le pidió a este par (sin pedir, nada: ni se arma ni se castiga). Los
+        // pedidos siguientes salen en el próximo `tick`.
+        if self.flights.get(&id).is_some_and(|f| f.peer == addr) && !self.partials.contains_key(&id)
+        {
+            let r = Partial::start(cb, mp, &[]);
+            self.on_reconstruct(chain, addr, r, false, now_unix)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn on_blocktxn(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        bt: BlockTxn,
+        now_unix: u64,
+    ) -> Vec<Action> {
+        if !self
+            .partials
+            .get(&bt.block)
+            .is_some_and(|(a, _)| *a == addr)
+        {
+            return Vec::new();
+        }
+        let Some((_, p)) = self.partials.remove(&bt.block) else {
+            return Vec::new();
+        };
+        match p.fill(bt.txs) {
+            Some(r) => self.on_reconstruct(chain, addr, r, true, now_unix),
+            None => vec![Action::Disconnect(addr, "blocktxn mal formado".into())],
+        }
+    }
+
+    fn on_reconstruct(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        r: Reconstruct,
+        asked: bool,
+        now_unix: u64,
+    ) -> Vec<Action> {
+        match r {
+            Reconstruct::Done(b) => {
+                let c = if asked {
+                    &self.stats.with_getblocktxn
+                } else {
+                    &self.stats.from_mempool
+                };
+                c.fetch_add(1, Ordering::Relaxed);
+                self.on_block(chain, addr, &b, now_unix)
+            }
+            Reconstruct::Missing(p, indexes) if !asked => {
+                let id = p.block_id();
+                self.partials.insert(id, (addr, p));
+                vec![Action::Send(
+                    addr,
+                    Message::GetBlockTxn(GetBlockTxn { block: id, indexes }),
+                )]
+            }
+            Reconstruct::Missing(p, _) => self.fallback(addr, p.block_id()),
+            Reconstruct::Collision(id) => self.fallback(addr, id),
+        }
+    }
+
+    /// Choque de ids cortos (o raíces que no coinciden): el bloque completo, al mismo par y con
+    /// el mismo pedido en vuelo.
+    fn fallback(&self, addr: SocketAddr, id: Hash48) -> Vec<Action> {
+        self.stats.fallback.fetch_add(1, Ordering::Relaxed);
+        vec![Action::Send(
+            addr,
+            Message::GetData(vec![(InvKind::Block, id)]),
+        )]
     }
 
     fn set_best_known(chain: &Chain, p: &mut Peer, id: Hash48) {
@@ -581,10 +757,20 @@ impl Sync {
             if let Some(p) = self.peers.get_mut(&addr) {
                 p.in_flight += ids.len();
             }
-            out.push(Action::Send(
-                addr,
-                Message::GetData(ids.into_iter().map(|i| (InvKind::Block, i)).collect()),
-            ));
+            let compact_until = tip.height.saturating_add(COMPACT_AHEAD);
+            let items = ids
+                .into_iter()
+                .map(|i| {
+                    let near = chain.entry(&i).is_some_and(|e| e.height <= compact_until);
+                    let k = if !self.ibd && near {
+                        InvKind::CmpctBlock
+                    } else {
+                        InvKind::Block
+                    };
+                    (k, i)
+                })
+                .collect();
+            out.push(Action::Send(addr, Message::GetData(items)));
         }
         out
     }
@@ -671,6 +857,7 @@ impl Sync {
 
     /// Si la punta cambió y no estamos en IBD, la anuncia.
     pub fn announce(&mut self, chain: &Chain, now_unix: u64) -> Vec<Action> {
+        self.ibd = chain.is_ibd(now_unix);
         let Some(tip) = chain.tip() else {
             return Vec::new();
         };
@@ -723,7 +910,7 @@ impl Sync {
 type Items = Vec<(InvKind, Hash48)>;
 
 fn split(items: Items) -> (Items, Items) {
-    items.into_iter().partition(|(k, _)| *k == InvKind::Block)
+    items.into_iter().partition(|(k, _)| *k != InvKind::Tx)
 }
 
 /// Lo que comparte el bucle del nodo.
@@ -734,6 +921,8 @@ pub struct Shared {
     pub mempool: Arc<Mutex<Mempool>>,
     /// Gestor de conexiones.
     pub connman: Arc<ConnMan>,
+    /// Contadores de bloques compactos.
+    pub compact: Arc<CompactStats>,
 }
 
 /// Bucle del nodo: sincronización de bloques, retransmisión de transacciones y mempool al día
@@ -750,8 +939,9 @@ pub async fn run(
         chain,
         mempool,
         connman,
+        compact,
     } = shared;
-    let mut sync = Sync::new(cfg);
+    let mut sync = Sync::with_stats(cfg, compact);
     let mut relay = TxRelay::new(rcfg);
     let mut senders: HashMap<SocketAddr, mpsc::Sender<Message>> = HashMap::new();
     let mut tick = tokio::time::interval(cfg.tick);
@@ -806,6 +996,10 @@ pub async fn run(
                         Message::Tx(tx) => {
                             racts = relay.on_tx(addr, *tx, &c, &mut mempool.lock(), now);
                             Vec::new()
+                        }
+                        Message::CmpctBlock(cb) => {
+                            let mp = mempool.lock();
+                            sync.on_cmpct(&mut c, &mp, addr, *cb, unix_now())
                         }
                         other => sync.on_message(&mut c, addr, other, unix_now(), now),
                     }
@@ -1090,6 +1284,58 @@ mod tests {
             t,
         );
         assert!(matches!(acts.first(), Some(Action::Punish(..))));
+    }
+
+    #[test]
+    fn sirve_compacto_solo_lo_reciente_y_getblocktxn_acotado() {
+        let (mut src, blocks) = source(20);
+        let t = Instant::now();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&src, addr(1), &info(), NOW, t);
+        let id = |b: &Block| ids::block_id(&b.header);
+        // El último (profundidad 0) va compacto; el 5.º (profundidad 15), completo.
+        let items = vec![
+            (InvKind::CmpctBlock, id(&blocks[19])),
+            (InvKind::CmpctBlock, id(&blocks[4])),
+        ];
+        let acts = s.on_message(&mut src, addr(1), Message::GetData(items), NOW, t);
+        assert!(matches!(&acts[0], Action::Send(_, Message::CmpctBlock(cb))
+            if ids::block_id(&cb.header) == id(&blocks[19]) && cb.prefilled.len() == 1));
+        assert!(matches!(&acts[1], Action::Send(_, Message::Block(b)) if **b == blocks[4]));
+        // getblocktxn: el índice 0 existe; el 1 no (los bloques solo tienen la coinbase).
+        let ask = |indexes: Vec<u32>| {
+            Message::GetBlockTxn(GetBlockTxn {
+                block: id(&blocks[19]),
+                indexes,
+            })
+        };
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0]), NOW, t);
+        assert!(matches!(&acts[0], Action::Send(_, Message::BlockTxn(bt)) if bt.txs.len() == 1));
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0, 1]), NOW, t);
+        assert!(matches!(&acts[0], Action::Disconnect(..)));
+        // De un bloque viejo no se sirve.
+        let old = Message::GetBlockTxn(GetBlockTxn {
+            block: id(&blocks[4]),
+            indexes: vec![0],
+        });
+        assert!(s.on_message(&mut src, addr(1), old, NOW, t).is_empty());
+    }
+
+    #[test]
+    fn compacto_no_pedido_se_ignora_sin_castigo() {
+        let (_src, blocks) = source(3);
+        let mut c = chain();
+        let t = Instant::now();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        let cb = crate::compact::build(&blocks[0], 1);
+        let mp = Mempool::default();
+        let acts = s.on_cmpct(&mut c, &mp, addr(1), cb, NOW);
+        assert!(
+            acts.iter()
+                .all(|a| !matches!(a, Action::Punish(..) | Action::Disconnect(..)))
+        );
+        assert_eq!(c.tip().map(|t| t.height), Some(0), "no se aceptó");
     }
 
     #[test]

@@ -264,6 +264,11 @@ impl Mempool {
         self.by_wtxid.contains_key(wtxid)
     }
 
+    /// Todas las entradas, sin orden (para armar bloques compactos).
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.values()
+    }
+
     fn ancestors(&self, id: &Hash48) -> HashSet<Hash48> {
         let mut out = HashSet::new();
         let mut stack: Vec<Hash48> = self

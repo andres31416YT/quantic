@@ -308,6 +308,7 @@ async fn main() -> anyhow::Result<()> {
             chain: chain.clone(),
             mempool: mempool.clone(),
             connman: connman.clone(),
+            compact: Default::default(),
         },
         rx,
         announce_rx,

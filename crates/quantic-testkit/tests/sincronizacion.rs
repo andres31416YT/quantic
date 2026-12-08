@@ -60,6 +60,7 @@ async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
             chain: chain.clone(),
             mempool: Arc::new(Mutex::new(quantic_mempool::Mempool::default())),
             connman: cm.clone(),
+            compact: Default::default(),
         },
         rx,
         local,

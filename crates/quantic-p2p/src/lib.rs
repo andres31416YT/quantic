@@ -6,6 +6,7 @@
 pub mod addrman;
 pub mod banman;
 pub mod bootstrap;
+pub mod compact;
 pub mod connman;
 #[cfg(feature = "dns")]
 pub mod dns;
