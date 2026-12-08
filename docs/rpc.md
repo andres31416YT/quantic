@@ -11,8 +11,10 @@
 | `getblockheader` | id | encabezado, altura, confirmaciones (−1 fuera de la cadena activa), trabajo acumulado, estado |
 | `getchaintips` | – | puntas de todas las ramas: `active`, `valid-fork`, `headers-only`, `invalid` |
 | `generatetoaddress` | n (≤ 1.000), dirección | ids de los bloques minados. **Solo regtest** |
-| `getblock` | id, verbosidad | bloque |
-| `getrawtransaction` | txid | tx en hex |
+| `getblock` | id, [verbosidad 0/1/2, por defecto 1] | 0: el bloque en hex. 1: encabezado (como `getblockheader`) más `size`, `vsize`, `ntx`, `tx` (txids) y `nextblockhash`. 2: igual, con cada tx entera (como `getrawtransaction` detallado). Error claro si el bloque está podado o solo tenemos su encabezado |
+| `getrawtransaction` | txid, [detallado: `true`/`false` o 1/0], [id de bloque] | tx en hex; detallado: `txid`, `wtxid`, `size`, `vsize`, `vin` (con testigos en hex), `vout` (valor en quanta, `commitment`, `reveal` si es un commit), `hex`, y `blockhash`/`confirmations` o `in_mempool`. **No hay índice de transacciones:** una tx confirmada solo se encuentra dando el id del bloque |
+| `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
+| `gettxout` | txid, n, [con mempool, por defecto `true`] | salida sin gastar: `value`, `commitment`, `coinbase`, `height`, `confirmations`, `bestblock`; `null` si no existe, ya se gastó o (con mempool) la gasta una tx de la mempool. Solo salidas confirmadas |
 | `sendrawtransaction` | tx en hex | txid |
 | `estimatefee` | bloques objetivo | base + propina sugerida (quanta/vB) |
 | `getmempoolinfo` | – | tamaño, bytes |

@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- RPC restante (M0-7): `getblock` (verbosidad 0/1/2), `getrawtransaction` (mempool o, con el
+  id del bloque, confirmada; sin índice de transacciones), `getrawmempool` y `gettxout`. Errores
+  claros para bloques podados o de los que solo hay encabezado.
 - Poda (M0-4): con `prune_mb` > 0 el nodo borra bloques viejos y sus datos para deshacer hasta
   quedar bajo el objetivo (mínimo 11.520 MB), nunca los últimos 1.440 bloques. Se anuncia con
   `NODE_NETWORK_LIMITED` y no se le piden bloques viejos. Un nodo ya podado no arranca como

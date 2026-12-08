@@ -2,16 +2,19 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+use quantic_chainstate::index::status;
 use quantic_chainstate::{
     Chain,
     chain::{ChainTip, TipStatus},
     index::BlockIndexEntry,
 };
 use quantic_consensus::ChainParams;
+use quantic_consensus::validation::UtxoView;
+use quantic_crypto::ids;
 use quantic_mempool::Mempool;
 use quantic_node::auxblock::{AuxTemplates, AuxWork};
 use quantic_p2p::{connman::ConnMan, peer::unix_now};
-use quantic_primitives::{AuxPow, Decodable, Hash48, Transaction};
+use quantic_primitives::{AuxPow, Block, Decodable, Encodable, Hash48, OutPoint, Transaction};
 use quantic_rpc::{RpcBackend, RpcError};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -201,6 +204,67 @@ impl RpcBackend for Node {
                     .entry(&id)
                     .ok_or_else(|| RpcError::invalid("bloque desconocido"))?;
                 Ok(header_json(e, c.index().is_active(&id), c.height()))
+            }
+            "getblock" => self.get_block(params),
+            "getrawtransaction" => self.get_raw_transaction(params),
+            "getrawmempool" => {
+                let verbose = bool_param(params, 0)?;
+                let mp = self.mempool.lock();
+                if !verbose {
+                    return Ok(Value::Array(
+                        mp.entries()
+                            .map(|e| json!(ids::txid(&e.tx).to_string()))
+                            .collect(),
+                    ));
+                }
+                let mut m = serde_json::Map::new();
+                for e in mp.entries() {
+                    m.insert(
+                        ids::txid(&e.tx).to_string(),
+                        json!({
+                            "wtxid": e.wtxid.to_string(),
+                            "vsize": e.vsize,
+                            "fee": e.fee,
+                            "tip": e.tip,
+                            "height": e.height,
+                        }),
+                    );
+                }
+                Ok(Value::Object(m))
+            }
+            "gettxout" => {
+                let txid = hash_param(params, 0)?;
+                let vout = params
+                    .get(1)
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| {
+                        RpcError::invalid("falta el parámetro 2: índice de la salida")
+                    })?;
+                let include_mempool = params.get(2).and_then(Value::as_bool).unwrap_or(true);
+                let op = OutPoint { txid, vout };
+                let c = self.chain.lock();
+                let Some(coin) = c.state().coin(&op) else {
+                    return Ok(Value::Null);
+                };
+                if include_mempool
+                    && self
+                        .mempool
+                        .lock()
+                        .entries()
+                        .any(|e| e.tx.inputs.iter().any(|i| i.prevout == op))
+                {
+                    return Ok(Value::Null);
+                }
+                let tip = c.tip();
+                Ok(json!({
+                    "bestblock": tip.map(|t| t.id.to_string()),
+                    "confirmations": tip.map_or(0, |t| t.height.saturating_sub(coin.height) + 1),
+                    "value": coin.out.value.0,
+                    "commitment": coin.out.commitment.to_string(),
+                    "coinbase": coin.coinbase,
+                    "height": coin.height,
+                }))
             }
             "getchaintips" => Ok(Value::Array(
                 self.chain
@@ -443,6 +507,167 @@ fn hash_param(params: &[Value], i: usize) -> Result<Hash48, RpcError> {
     Hash48::from_slice(&b).ok_or_else(|| RpcError::invalid("el id tiene 48 bytes"))
 }
 
+impl Node {
+    /// `getblock id [verbosidad]`: 0 = hex, 1 = encabezado y txids, 2 = con las tx enteras.
+    fn get_block(&self, params: &[Value]) -> Result<Value, RpcError> {
+        let id = hash_param(params, 0)?;
+        let verbosity = params.get(1).and_then(Value::as_u64).unwrap_or(1);
+        if verbosity > 2 {
+            return Err(RpcError::invalid("verbosidad 0, 1 o 2"));
+        }
+        let c = self.chain.lock();
+        let e = c
+            .entry(&id)
+            .ok_or_else(|| RpcError::invalid("bloque desconocido"))?;
+        let b = Self::stored_block(&c, &id)?;
+        if verbosity == 0 {
+            return Ok(json!(hex::encode(b.to_bytes())));
+        }
+        let mut v = header_json(e, c.index().is_active(&id), c.height());
+        v["size"] = json!(e.size);
+        v["vsize"] = json!(e.vbytes);
+        v["ntx"] = json!(b.txs.len());
+        v["tx"] = if verbosity == 1 {
+            b.txs
+                .iter()
+                .map(|t| json!(ids::txid(t).to_string()))
+                .collect()
+        } else {
+            b.txs.iter().map(tx_json).collect()
+        };
+        if let Some(next) = c
+            .index()
+            .is_active(&id)
+            .then(|| c.hash_at(e.height + 1))
+            .flatten()
+        {
+            v["nextblockhash"] = json!(next.to_string());
+        }
+        Ok(v)
+    }
+
+    /// El bloque guardado, o por qué no está (podado, solo encabezado).
+    fn stored_block(c: &Chain, id: &Hash48) -> Result<Block, RpcError> {
+        if let Some(b) = c.block(id).map_err(|e| RpcError::invalid(e.to_string()))? {
+            return Ok(b);
+        }
+        let pruned = c.entry(id).is_some_and(|e| e.has(status::PRUNED));
+        Err(RpcError::invalid(if pruned {
+            "bloque podado: este nodo ya no lo tiene (ver docs/poda.md)"
+        } else {
+            "solo tenemos el encabezado de este bloque"
+        }))
+    }
+
+    /// `getrawtransaction txid [detallado] [id de bloque]`. Busca en la mempool y, si se da, en
+    /// ese bloque. No hay índice de transacciones: sin el id del bloque, una tx confirmada no
+    /// se encuentra.
+    fn get_raw_transaction(&self, params: &[Value]) -> Result<Value, RpcError> {
+        let txid = hash_param(params, 0)?;
+        let verbose = bool_param(params, 1)?;
+        let in_block = match params.get(2) {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(hash_param(params, 2)?),
+        };
+        let (tx, block) = match in_block {
+            None => {
+                let tx = self
+                    .mempool
+                    .lock()
+                    .get(&txid)
+                    .map(|e| e.tx.clone())
+                    .ok_or_else(|| {
+                        RpcError::invalid(
+                            "no está en la mempool; sin índice de transacciones, para una tx \
+                             confirmada hay que dar el id del bloque (tercer parámetro)",
+                        )
+                    })?;
+                (tx, None)
+            }
+            Some(bid) => {
+                let c = self.chain.lock();
+                c.entry(&bid)
+                    .ok_or_else(|| RpcError::invalid("bloque desconocido"))?;
+                let b = Self::stored_block(&c, &bid)?;
+                let tx = b
+                    .txs
+                    .into_iter()
+                    .find(|t| ids::txid(t) == txid)
+                    .ok_or_else(|| RpcError::invalid("la tx no está en ese bloque"))?;
+                let conf = c
+                    .entry(&bid)
+                    .filter(|_| c.index().is_active(&bid))
+                    .map_or(0, |e| c.height().saturating_sub(e.height) + 1);
+                (tx, Some((bid, conf)))
+            }
+        };
+        if !verbose {
+            return Ok(json!(hex::encode(tx.to_bytes())));
+        }
+        let mut v = tx_json(&tx);
+        v["hex"] = json!(hex::encode(tx.to_bytes()));
+        match block {
+            Some((bid, conf)) => {
+                v["blockhash"] = json!(bid.to_string());
+                v["confirmations"] = json!(conf);
+            }
+            None => v["in_mempool"] = json!(true),
+        }
+        Ok(v)
+    }
+}
+
+/// Transacción en JSON (valores en quanta; ids y testigos en hex).
+fn tx_json(tx: &Transaction) -> Value {
+    json!({
+        "txid": ids::txid(tx).to_string(),
+        "wtxid": ids::wtxid(tx).to_string(),
+        "version": tx.version,
+        "size": tx.to_bytes().len(),
+        "vsize": tx.vsize(),
+        "locktime": tx.lock_time,
+        "vin": tx.inputs.iter().map(|i| {
+            if i.prevout.is_null() {
+                json!({ "coinbase": true, "sequence": i.sequence })
+            } else {
+                json!({
+                    "txid": i.prevout.txid.to_string(),
+                    "vout": i.prevout.vout,
+                    "sequence": i.sequence,
+                    "witness": i.witness.0.iter().map(hex::encode).collect::<Vec<_>>(),
+                })
+            }
+        }).collect::<Vec<_>>(),
+        "vout": tx.outputs.iter().enumerate().map(|(n, o)| {
+            let mut v = json!({
+                "n": n,
+                "value": o.value.0,
+                "commitment": o.commitment.to_string(),
+            });
+            if let Some(r) = o.reveal {
+                v["reveal"] = json!(r.to_string());
+            }
+            v
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// Booleano opcional (`true`/`false`, o 0/1 como en Bitcoin Core). Falta = `false`.
+fn bool_param(params: &[Value], i: usize) -> Result<bool, RpcError> {
+    match params.get(i) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(v) => match v.as_u64() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err(RpcError::invalid(format!(
+                "el parámetro {} es true/false o 0/1",
+                i + 1
+            ))),
+        },
+    }
+}
+
 fn header_json(e: &BlockIndexEntry, active: bool, tip_height: u64) -> Value {
     json!({
         "hash": e.id.to_string(),
@@ -479,4 +704,191 @@ fn str_param<'a>(params: &'a [Value], i: usize, what: &str) -> Result<&'a str, R
         .get(i)
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid(format!("falta el parámetro {}: {what}", i + 1)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::atomic::AtomicU64;
+
+    use quantic_chainstate::chain::MIN_BLOCKS_TO_KEEP;
+    use quantic_p2p::{
+        banman::BanMan,
+        connman::ConnManConfig,
+        peer::{LocalNonces, NODE_NETWORK, PeerContext, Timeouts},
+    };
+    use quantic_primitives::{Amount, TxIn, TxOut, Witness};
+    use quantic_storage::MemoryStore;
+    use quantic_wallet::{
+        Wallet,
+        builder::{commitment, sign_input},
+        keys::AccountKeys,
+    };
+
+    use super::*;
+
+    const MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
+                            abandon abandon abandon abandon abandon abandon abandon abandon \
+                            abandon abandon abandon abandon abandon abandon abandon art";
+
+    fn keys() -> AccountKeys {
+        Wallet::from_mnemonic(MNEMONIC, "")
+            .unwrap()
+            .keys(0, 0, ChainParams::regtest().recovery_params)
+            .unwrap()
+    }
+
+    /// Nodo de regtest en memoria con `n` bloques pagados a `keys()`. Devuelve las coinbase.
+    fn node(n: u64, prune: bool) -> (Arc<Node>, Vec<Transaction>) {
+        let params = ChainParams::regtest();
+        let mut c = Chain::open(Arc::new(MemoryStore::default()), params.clone()).unwrap();
+        let to = commitment(&keys());
+        let now = unix_now();
+        let mut cbs = Vec::new();
+        for i in 0..n {
+            let b = c
+                .mine_regtest_block_with(to, Vec::new(), now - n + i)
+                .unwrap();
+            c.process_block(&b, now).unwrap();
+            cbs.push(b.txs[0].clone());
+        }
+        let ctx = PeerContext {
+            params: params.clone(),
+            height: Arc::new(AtomicU64::new(0)),
+            addr_from: "127.0.0.1:1".parse().unwrap(),
+            relay: true,
+            nonces: Arc::new(LocalNonces::default()),
+            banman: Arc::new(BanMan::in_memory()),
+            timeouts: Timeouts::default(),
+            services: NODE_NETWORK,
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        let cm = ConnMan::start(ctx, ConnManConfig::default(), tx);
+        let (announce, _local) = mpsc::channel(8);
+        let node = Node::new(
+            params,
+            Arc::new(Mutex::new(c)),
+            Arc::new(Mutex::new(Mempool::default())),
+            cm,
+            announce,
+            NodeOptions {
+                mining_to: None,
+                prune,
+            },
+        );
+        (node, cbs)
+    }
+
+    fn spend(node: &Node, prev: &Transaction) -> Transaction {
+        let base = node.chain.lock().next_block_base_fee().unwrap();
+        let out = prev.outputs[0].clone();
+        let mut tx = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: ids::txid(prev),
+                    vout: 0,
+                },
+                sequence: u32::MAX,
+                witness: Witness::default(),
+            }],
+            outputs: vec![TxOut::pay(
+                Amount(out.value.0 - 2_100 * (base + 3)),
+                commitment(&keys()),
+            )],
+            lock_time: 0,
+        };
+        sign_input(&mut tx, 0, &[out], &keys()).unwrap();
+        tx
+    }
+
+    fn call(n: &Node, m: &str, p: Value) -> Result<Value, RpcError> {
+        n.call(m, p.as_array().unwrap())
+    }
+
+    fn err(r: Result<Value, RpcError>) -> String {
+        format!("{:?}", r.unwrap_err())
+    }
+
+    #[tokio::test]
+    async fn getblock_en_tres_verbosidades() {
+        let (n, cbs) = node(5, false);
+        let id = n.chain.lock().hash_at(3).unwrap().to_string();
+        let raw = call(&n, "getblock", json!([id, 0])).unwrap();
+        let bytes = hex::decode(raw.as_str().unwrap()).unwrap();
+        let b = Block::decode(&mut quantic_primitives::encode::Reader::new(&bytes)).unwrap();
+        assert_eq!(ids::block_id(&b.header).to_string(), id);
+        let v = call(&n, "getblock", json!([id])).unwrap();
+        assert_eq!(v["height"], 3);
+        assert_eq!(v["confirmations"], 3);
+        assert_eq!(v["ntx"], 1);
+        assert_eq!(v["tx"][0], ids::txid(&cbs[2]).to_string());
+        assert_eq!(v["size"], bytes.len());
+        assert!(v["nextblockhash"].is_string());
+        let v = call(&n, "getblock", json!([id, 2])).unwrap();
+        assert_eq!(v["tx"][0]["vin"][0]["coinbase"], true);
+        assert_eq!(v["tx"][0]["vout"][0]["value"], cbs[2].outputs[0].value.0);
+        // La punta no tiene siguiente.
+        let tip = n.chain.lock().tip().unwrap().id.to_string();
+        assert!(call(&n, "getblock", json!([tip])).unwrap()["nextblockhash"].is_null());
+        assert!(err(call(&n, "getblock", json!([tip, 3]))).contains("verbosidad"));
+        let nadie = Hash48([7; 48]).to_string();
+        assert!(err(call(&n, "getblock", json!([nadie]))).contains("desconocido"));
+    }
+
+    #[tokio::test]
+    async fn getrawtransaction_mempool_bloque_y_sin_indice() {
+        let (n, cbs) = node(110, false);
+        // Confirmada: con el id del bloque sí; sin él, explica por qué no.
+        let txid = ids::txid(&cbs[0]).to_string();
+        let b1 = n.chain.lock().hash_at(1).unwrap().to_string();
+        let hex_tx = call(&n, "getrawtransaction", json!([txid, false, b1])).unwrap();
+        assert_eq!(hex_tx, json!(hex::encode(cbs[0].to_bytes())));
+        let v = call(&n, "getrawtransaction", json!([txid, 1, b1])).unwrap();
+        assert_eq!(v["blockhash"], b1);
+        assert_eq!(v["confirmations"], 110);
+        assert!(err(call(&n, "getrawtransaction", json!([txid]))).contains("tercer parámetro"));
+        let b2 = n.chain.lock().hash_at(2).unwrap().to_string();
+        assert!(err(call(&n, "getrawtransaction", json!([txid, 0, b2]))).contains("no está"));
+        // En la mempool.
+        let tx = spend(&n, &cbs[0]);
+        let id = ids::txid(&tx);
+        {
+            let c = n.chain.lock();
+            n.mempool
+                .lock()
+                .accept(tx.clone(), c.state(), &quantic_node::pool::accept_ctx(&c))
+                .unwrap();
+        }
+        let v = call(&n, "getrawtransaction", json!([id.to_string(), true])).unwrap();
+        assert_eq!(v["in_mempool"], true);
+        assert_eq!(v["vin"][0]["txid"], txid);
+        assert_eq!(v["hex"], json!(hex::encode(tx.to_bytes())));
+        // getrawmempool y gettxout ven el gasto.
+        assert_eq!(
+            call(&n, "getrawmempool", json!([])).unwrap(),
+            json!([id.to_string()])
+        );
+        let m = call(&n, "getrawmempool", json!([true])).unwrap();
+        assert!(m[id.to_string()]["fee"].as_u64().unwrap() > 0);
+        assert!(call(&n, "gettxout", json!([txid, 0])).unwrap().is_null());
+        let o = call(&n, "gettxout", json!([txid, 0, false])).unwrap();
+        assert_eq!(o["value"], cbs[0].outputs[0].value.0);
+        assert_eq!(o["coinbase"], true);
+        assert_eq!(o["confirmations"], 110);
+        assert!(call(&n, "gettxout", json!([txid, 1])).unwrap().is_null());
+    }
+
+    #[tokio::test]
+    async fn bloque_podado_lo_dice_y_pruneblockchain_solo_en_modo_poda() {
+        let (n, _) = node(MIN_BLOCKS_TO_KEEP + 10, true);
+        let viejo = n.chain.lock().hash_at(5).unwrap().to_string();
+        assert_eq!(call(&n, "pruneblockchain", json!([1_000_000])).unwrap(), 10);
+        assert!(err(call(&n, "getblock", json!([viejo]))).contains("podado"));
+        let info = call(&n, "getblockchaininfo", json!([])).unwrap();
+        assert_eq!(info["pruned"], true);
+        assert_eq!(info["pruneheight"], 10);
+        let (archivo, _) = node(3, false);
+        assert!(err(call(&archivo, "pruneblockchain", json!([1]))).contains("modo poda"));
+    }
 }
