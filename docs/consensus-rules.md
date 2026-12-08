@@ -23,3 +23,42 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C17 | Subsidio: reducción cada 1 051 200 bloques, cola permanente | `emission.rs` |
 | C18 | Génesis: solo regtest está definido; mainnet y testnet se fijan en la ceremonia (SUPUESTO S4). Su coinbase no entra al UTXO | `genesis.rs` |
 | C19 | Un bloque inválido y todos sus descendientes quedan inválidos para siempre (salvo cuerpo que no coincide con la raíz Merkle, que solo se descarta) | `quantic-chainstate/src/chain.rs` |
+| C20 | Bloqueo absoluto: toda tx no coinbase del bloque es final (ver "Bloqueos por tiempo"); si no, `NonFinal`. Vector: `spec/vectors/timelocks.json` | `timelock.rs`, `validation.rs` |
+| C21 | Bloqueo relativo (BIP-68, todas las versiones de tx): cada entrada cumple su `sequence`; si no, `SequenceLock`. Vector: `spec/vectors/timelocks.json` | `timelock.rs`, `validation.rs`, `quantic-chainstate/src/index.rs` |
+
+## Bloqueos por tiempo
+
+**MTP.** El MTP de un bloque de altura *h* es la mediana de las horas de su padre y los 10
+bloques anteriores (menos si la cadena es más corta); es la misma cota de C7. `MTP(k)` es la
+mediana de las horas del bloque *k* y sus 10 anteriores, de modo que el MTP del bloque *h* es
+`MTP(h − 1)`.
+
+**Absoluto (C20, IsFinalTx + BIP-113).** Una tx no coinbase es final en el bloque de altura *h*
+si se cumple cualquiera de:
+
+1. `lock_time == 0`;
+2. `lock_time < 500 000 000` y `lock_time < h`;
+3. `lock_time ≥ 500 000 000` y `lock_time < MTP` del bloque (**no** la hora del encabezado);
+4. todas sus entradas tienen `sequence == 0xFFFF_FFFF`.
+
+La coinbase está exenta: su `lock_time` es la altura (C9) y su `sequence` no se mira.
+
+**Relativo (C21, BIP-68 exacto, para todas las versiones de tx).** Para cada entrada que gasta
+una moneda creada a la altura *c*:
+
+- bit 31 de `sequence` a 1: sin bloqueo;
+- si no, valor `v = sequence & 0xFFFF`; los bits 16–21 y 23–30 se ignoran;
+- bit 22 a 0 (bloques): hace falta `h ≥ c + v`;
+- bit 22 a 1 (unidades de 512 s): hace falta `MTP del bloque ≥ MTP(c − 1) + v · 512`, con
+  `MTP(−1)` = `MTP(0)`.
+
+Una moneda creada en el mismo bloque tiene `c = h`: con bloques solo vale `v = 0`, y con tiempo
+`MTP(c − 1)` es el MTP del propio bloque, así que también solo vale `v = 0`.
+
+`MTP(c − 1)` se toma de la **rama que se valida** (ancestros del padre del bloque), no de la
+cadena activa: una reorganización vuelve a evaluar todo con su propia rama.
+
+**Mempool (política, igual regla).** Se evalúa contra el próximo bloque: altura = punta + 1 y
+MTP = `MTP(punta)`. Las monedas sin confirmar (padres en la mempool o en el mismo paquete) cuentan
+como creadas a la altura punta + 1. Tras una reorganización se sacan las tx que dejaron de
+cumplirlo, con sus descendientes. Rechazarlas no castiga al par: pueden volverse válidas.

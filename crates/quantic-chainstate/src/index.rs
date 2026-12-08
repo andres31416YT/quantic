@@ -363,6 +363,24 @@ impl BlockIndex {
     }
 }
 
+impl quantic_consensus::timelock::MtpLookup for BlockIndex {
+    /// Mediana de los tiempos del ancestro a `height` de `tip` y sus 10 anteriores: la misma
+    /// cuenta que hace la cadena para acotar el tiempo de un bloque hijo.
+    fn median_time_past(&self, tip: &Hash48, height: u64) -> Option<u64> {
+        let mut e = self.ancestor(tip, height)?;
+        let mut times = Vec::with_capacity(11);
+        loop {
+            times.push(e.header.time);
+            if times.len() == 11 || e.height == 0 {
+                break;
+            }
+            e = self.get(&e.header.prev_block)?;
+        }
+        times.sort_unstable();
+        times.get(times.len() / 2).copied()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

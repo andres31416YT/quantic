@@ -51,7 +51,8 @@ impl Witness {
 pub struct TxIn {
     /// Salida que se gasta.
     pub prevout: OutPoint,
-    /// Secuencia (bloqueos relativos, igual que BIP-68).
+    /// Secuencia: bloqueo relativo de BIP-68, aplicado en consenso a toda versión de tx (C21).
+    /// `0xFFFF_FFFF` en todas las entradas también anula el `lock_time` (C20).
     pub sequence: u32,
     /// Testigo (no entra en el txid).
     pub witness: Witness,

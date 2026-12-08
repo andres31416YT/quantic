@@ -34,11 +34,14 @@ impl UtxoView for View {
     }
 }
 
-fn ctx() -> AcceptCtx {
+fn ctx() -> AcceptCtx<'static> {
     AcceptCtx {
         base_fee: 1,
         next_height: 1_000,
         coinbase_maturity: 100,
+        tip: Hash48::ZERO,
+        median_time_past: 0,
+        mtp: None,
     }
 }
 

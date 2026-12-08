@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Bloqueos por tiempo en consenso (L2-1).** `lock_time` absoluto como IsFinalTx + BIP-113
+  (altura o MTP; la coinbase queda exenta; `BlockError::NonFinal`) y `sequence` relativo como
+  BIP-68 para todas las versiones de tx (bloques o unidades de 512 s; `BlockError::SequenceLock`).
+  `BlockContext` gana `mtp: Option<&dyn MtpLookup>`, que implementa el índice de bloques. La
+  mempool aplica la misma regla contra el próximo bloque y, tras una reorganización, saca lo que
+  dejó de cumplirla. Reglas C20 y C21, sección "Bloqueos por tiempo" en
+  `docs/consensus-rules.md` y vectores `spec/vectors/timelocks.json`.
 - Pruebas unitarias en los crates que no tenían: `quantic-script` (hojas, pruebas Merkle,
   sighash campo por campo, gasto híbrido válido y alterado, testigos mal formados, hoja de
   recuperación con y sin válvula, hoja desconocida en consenso y en política),

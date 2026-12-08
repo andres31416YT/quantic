@@ -27,6 +27,7 @@ fn ctx<'a>(p: &'a ChainParams, height: u64, base_fee: u64) -> BlockContext<'a> {
         size_limits: (p.min_block_bytes, p.min_block_bytes),
         emergency: false,
         commits: None,
+        mtp: None,
     }
 }
 

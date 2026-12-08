@@ -20,6 +20,7 @@ use crate::{
     fees::split_fee,
     params::ChainParams,
     pow::{meets_target, target_from_bits},
+    timelock::{self, LockPoint, MtpLookup},
 };
 
 /// Máximo adelanto del reloj de un bloque respecto del reloj local: 10 min (S11).
@@ -62,6 +63,10 @@ pub struct BlockContext<'a> {
     pub emergency: bool,
     /// Índice de commits (obligatorio si `emergency`).
     pub commits: Option<&'a dyn CommitIndex>,
+    /// MTP de los bloques anteriores de la rama, para los bloqueos relativos por tiempo. Sin
+    /// él, una entrada con bloqueo por tiempo sobre una moneda de un bloque anterior al padre
+    /// hace inválido el bloque.
+    pub mtp: Option<&'a dyn MtpLookup>,
 }
 
 /// Errores de bloque.
@@ -112,6 +117,12 @@ pub enum BlockError {
     /// Salida de commit mal formada (valor 0 sin `C`, o `C` en una salida con valor).
     #[error("salida de commit mal formada")]
     BadCommitOutput,
+    /// Transacción no final: su `lock_time` todavía no llegó.
+    #[error("transacción no final")]
+    NonFinal,
+    /// Una entrada no cumple su bloqueo relativo (`sequence`, BIP-68).
+    #[error("bloqueo relativo no cumplido")]
+    SequenceLock,
 }
 
 /// Valida encabezado y prueba de trabajo (directa o fusionada).
@@ -178,6 +189,13 @@ pub fn check_block(b: &Block, ctx: &BlockContext<'_>) -> Result<(), BlockError> 
     {
         return Err(BlockError::BadMerkle);
     }
+    // Bloqueo absoluto (la coinbase queda exenta: su `lock_time` es la altura).
+    if rest
+        .iter()
+        .any(|t| !timelock::is_final(t, ctx.height, ctx.median_time_past))
+    {
+        return Err(BlockError::NonFinal);
+    }
     let mut txids = HashSet::new();
     for t in &b.txs {
         check_tx_basic(t)?;
@@ -217,12 +235,23 @@ pub fn connect_block(
         recovery_active: ctx.emergency,
         discourage_unknown_leaf: false,
     };
+    let lock_at = LockPoint {
+        prev: b.header.prev_block,
+        height: ctx.height,
+        mtp: ctx.median_time_past,
+        lookup: ctx.mtp,
+    };
 
     for (ti, tx) in b.txs.iter().enumerate() {
         let txid = ids::txid(tx);
         if ti > 0 {
+            // `check_block` ya lo exige; se repite por si alguien llama solo a `connect_block`.
+            if !timelock::is_final(tx, ctx.height, ctx.median_time_past) {
+                return Err(BlockError::NonFinal);
+            }
             let mut in_sum = Amount::ZERO;
             let mut spent_outs = Vec::with_capacity(tx.inputs.len());
+            let mut coin_heights = Vec::with_capacity(tx.inputs.len());
             for inp in &tx.inputs {
                 if !spent_in_block.insert(inp.prevout) {
                     return Err(BlockError::MissingInput);
@@ -239,8 +268,12 @@ pub fn connect_block(
                 in_sum = in_sum
                     .checked_add(coin.out.value)
                     .ok_or(BlockError::BadAmounts)?;
+                coin_heights.push(coin.height);
                 spent_outs.push(coin.out.clone());
                 summary.spent.push((inp.prevout, coin));
+            }
+            if !timelock::sequence_locks_ok(tx, &coin_heights, &lock_at) {
+                return Err(BlockError::SequenceLock);
             }
             let out_sum = tx
                 .outputs

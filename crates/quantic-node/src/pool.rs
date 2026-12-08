@@ -9,18 +9,25 @@
 //! * Si la cadena perdió eventos por desborde (descarga inicial larga), la mempool se vacía:
 //!   es más seguro que quedar con transacciones que ya no valen.
 use quantic_chainstate::{Chain, ChainEvent};
+use quantic_consensus::timelock::MtpLookup;
 use quantic_mempool::{AcceptCtx, Mempool};
 use quantic_primitives::Transaction;
 use tracing::debug;
 
 /// Datos para validar una tx que entraría en el próximo bloque.
-pub fn accept_ctx(chain: &Chain) -> AcceptCtx {
+pub fn accept_ctx(chain: &Chain) -> AcceptCtx<'_> {
+    let tip = chain.tip();
     AcceptCtx {
         base_fee: chain
             .next_block_base_fee()
             .unwrap_or(quantic_consensus::fees::MIN_BASE_FEE),
-        next_height: chain.tip().map_or(0, |t| t.height + 1),
+        next_height: tip.map_or(0, |t| t.height + 1),
         coinbase_maturity: chain.params().coinbase_maturity,
+        tip: tip.map_or(quantic_primitives::Hash48::ZERO, |t| t.id),
+        median_time_past: tip
+            .and_then(|t| chain.index().median_time_past(&t.id, t.height))
+            .unwrap_or(0),
+        mtp: Some(chain.index()),
     }
 }
 

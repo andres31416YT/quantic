@@ -230,6 +230,7 @@ fn pagar_un_quanta_menos_que_la_base_se_rechaza() {
         size_limits: d_limits,
         emergency: false,
         commits: None,
+        mtp: None,
     };
     let bad = c.mine_regtest_block_with(to, vec![short], t + 1).unwrap();
     assert_eq!(

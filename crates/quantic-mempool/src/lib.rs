@@ -23,6 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use quantic_consensus::{
     UtxoView,
     fees::split_fee,
+    timelock::{self, LockPoint, MtpLookup},
     validation::{Coin, check_tx_basic},
 };
 use quantic_crypto::ids;
@@ -74,6 +75,13 @@ pub enum MempoolError {
     /// Gasta una coinbase que todavía no maduró.
     #[error("coinbase inmadura")]
     Immature,
+    /// No sería final en el próximo bloque (`lock_time`). Puede serlo más adelante: no se
+    /// castiga a quien la manda.
+    #[error("transacción no final")]
+    NonFinal,
+    /// Una entrada no cumpliría su bloqueo relativo en el próximo bloque. Tampoco se castiga.
+    #[error("bloqueo relativo no cumplido")]
+    SequenceLock,
     /// No paga la tarifa base (consenso).
     #[error("tarifa por debajo de la base")]
     LowFee,
@@ -102,15 +110,56 @@ impl MempoolError {
     }
 }
 
-/// Datos de la cadena con que se valida.
-#[derive(Clone, Copy, Debug)]
-pub struct AcceptCtx {
+/// Datos de la cadena con que se valida: los del **próximo** bloque sobre la punta.
+#[derive(Clone, Copy)]
+pub struct AcceptCtx<'a> {
     /// Tarifa base del próximo bloque.
     pub base_fee: u64,
     /// Altura del próximo bloque.
     pub next_height: u64,
     /// Madurez de la coinbase (parámetro de la red).
     pub coinbase_maturity: u64,
+    /// Punta de la cadena activa (padre del próximo bloque).
+    pub tip: Hash48,
+    /// MTP del próximo bloque (mediana de la punta y sus 10 anteriores).
+    pub median_time_past: u64,
+    /// MTP de bloques anteriores, para los bloqueos relativos por tiempo.
+    pub mtp: Option<&'a dyn MtpLookup>,
+}
+
+impl std::fmt::Debug for AcceptCtx<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcceptCtx")
+            .field("base_fee", &self.base_fee)
+            .field("next_height", &self.next_height)
+            .field("coinbase_maturity", &self.coinbase_maturity)
+            .field("tip", &self.tip)
+            .field("median_time_past", &self.median_time_past)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AcceptCtx<'_> {
+    fn lock_point(&self) -> LockPoint<'_> {
+        LockPoint {
+            prev: self.tip,
+            height: self.next_height,
+            mtp: self.median_time_past,
+            lookup: self.mtp,
+        }
+    }
+
+    /// ¿Entraría `tx` en el próximo bloque según sus bloqueos por tiempo? `coin_heights`: la
+    /// altura de cada moneda gastada (las de la mempool cuentan como del próximo bloque).
+    fn timelocks(&self, tx: &Transaction, coin_heights: &[u64]) -> Result<(), MempoolError> {
+        if !timelock::is_final(tx, self.next_height, self.median_time_past) {
+            return Err(MempoolError::NonFinal);
+        }
+        if !timelock::sequence_locks_ok(tx, coin_heights, &self.lock_point()) {
+            return Err(MempoolError::SequenceLock);
+        }
+        Ok(())
+    }
 }
 
 /// Entrada de la mempool.
@@ -348,6 +397,9 @@ impl Mempool {
             return Err(MempoolError::NonStandard("versión o coinbase"));
         }
         check_tx_basic(&tx).map_err(|_| MempoolError::Invalid("entradas o salidas"))?;
+        if !timelock::is_final(&tx, ctx.next_height, ctx.median_time_past) {
+            return Err(MempoolError::NonFinal);
+        }
         let vsize = tx.vsize() as u64;
         if vsize > MAX_STANDARD_VSIZE {
             return Err(MempoolError::NonStandard("demasiado grande"));
@@ -356,15 +408,19 @@ impl Mempool {
         let mut parents = HashSet::new();
         let mut conflicts = HashSet::new();
         let mut in_sum = Amount::ZERO;
+        let mut coin_heights = Vec::with_capacity(tx.inputs.len());
         for i in &tx.inputs {
             if let Some(c) = self.spends.get(&i.prevout) {
                 conflicts.insert(*c);
             }
+            // Una moneda sin confirmar entraría, como pronto, en el próximo bloque.
             let out = if let Some(p) = self.entries.get(&i.prevout.txid) {
                 parents.insert(i.prevout.txid);
+                coin_heights.push(ctx.next_height);
                 p.tx.outputs.get(i.prevout.vout as usize).cloned()
             } else if let Some((pid, ptx)) = pkg_parent.filter(|(p, _)| **p == i.prevout.txid) {
                 parents.insert(*pid);
+                coin_heights.push(ctx.next_height);
                 ptx.outputs.get(i.prevout.vout as usize).cloned()
             } else {
                 match view.coin(&i.prevout) {
@@ -378,6 +434,7 @@ impl Mempool {
                         {
                             return Err(MempoolError::Immature);
                         }
+                        coin_heights.push(height);
                         Some(out)
                     }
                     None => None,
@@ -389,6 +446,7 @@ impl Mempool {
                 .ok_or(MempoolError::Invalid("montos"))?;
             spent.push(out);
         }
+        ctx.timelocks(&tx, &coin_heights)?;
         let out_sum = tx
             .outputs
             .iter()
@@ -732,24 +790,32 @@ impl Mempool {
     }
 
     /// Después de una reorganización: saca lo que ya no vale contra el estado nuevo (entradas
-    /// que desaparecieron o coinbase que dejó de estar madura), con sus descendientes.
+    /// que desaparecieron, coinbase que dejó de estar madura, o bloqueos por tiempo que la
+    /// cadena nueva, más corta o con otros tiempos, todavía no cumple), con sus descendientes.
     pub fn revalidate(&mut self, view: &impl UtxoView, ctx: &AcceptCtx) {
         let bad: Vec<Hash48> = self
             .entries
             .iter()
             .filter(|(_, e)| {
-                e.tx.inputs.iter().any(|i| {
+                let mut heights = Vec::with_capacity(e.tx.inputs.len());
+                for i in &e.tx.inputs {
                     if self.entries.contains_key(&i.prevout.txid) {
-                        return false;
+                        heights.push(ctx.next_height);
+                        continue;
                     }
                     match view.coin(&i.prevout) {
-                        None => true,
+                        None => return true,
                         Some(c) => {
-                            c.coinbase
+                            if c.coinbase
                                 && ctx.next_height < c.height.saturating_add(ctx.coinbase_maturity)
+                            {
+                                return true;
+                            }
+                            heights.push(c.height);
                         }
                     }
-                })
+                }
+                ctx.timelocks(&e.tx, &heights).is_err()
             })
             .map(|(id, _)| *id)
             .collect();

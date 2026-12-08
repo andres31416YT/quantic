@@ -13,6 +13,7 @@ pub mod genesis;
 pub mod params;
 pub mod pow;
 pub mod reorg;
+pub mod timelock;
 pub mod validation;
 
 pub use params::{ChainParams, Network};
