@@ -212,6 +212,21 @@ bloque armado pasa por la misma validación completa que cualquier otro.
 
 En la prueba con tx híbridas reales, un bloque de 20 tx (150 KB) viaja en 460 bytes.
 
+## Checkpoints (M0-9)
+
+`checkpoint` = altura (u64) ‖ id (48 B) ‖ CompactSize con la cantidad de firmas (≤ 16) ‖ por
+firma: índice del custodio (1 B, estrictamente creciente) ‖ ML-DSA-87 (4.627 B) ‖
+SLH-DSA-SHA2-256s (29.792 B). Un checkpoint de 5 firmas ocupa ~172 KB.
+
+- Uno ya conocido o caducado se ignora.
+- Antes de verificar las firmas se comprueba que nombre al menos el umbral de custodios
+  existentes; si no, castigo. Firmas inválidas también castigan.
+- Uno nuevo y válido se guarda firmado y se manda a cada par que no lo tiene, también a los
+  que se conectan después.
+- En una red sin custodios (regtest) se ignoran.
+
+Guía de la ceremonia: [checkpoints.md](checkpoints.md).
+
 ## Retransmisión de transacciones
 
 `crates/quantic-node/src/relay.rs`; la mempool sigue a la cadena en `pool.rs`.

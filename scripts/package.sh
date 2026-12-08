@@ -6,7 +6,7 @@
 set -euo pipefail
 T="$1"
 mkdir -p dist
-tar -C "target/$T/release" -czf "dist/quantic-$T.tar.gz" quanticd quantic-cli
+tar -C "target/$T/release" -czf "dist/quantic-$T.tar.gz" quanticd quantic-cli quantic-ckp
 python3 - "dist/quantic-$T.tar.gz" > "dist/SHA3-384SUMS-$T" <<'PY'
 import hashlib, os, sys
 for path in sys.argv[1:]:

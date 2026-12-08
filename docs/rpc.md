@@ -21,7 +21,8 @@
 | `setban` | ip, `add` \| `remove`, [segundos] | – (al banear se cortan sus conexiones; 24 h por defecto) |
 | `listbanned` | – | ip y fin del baneo |
 | `clearbanned` | – | – |
-| `getcheckpointstatus` | – | último checkpoint, firmantes, caducidad |
+| `getcheckpointstatus` | – | custodios cargados, umbral, intervalo, validez y el último checkpoint (altura, id, quiénes firmaron, altura de caducidad, si está en la cadena activa) |
+| `submitcheckpoint` | checkpoint firmado en hex (`quantic-cli rpc submitcheckpoint @ckp.hex`) | `true` si es nuevo, `false` si ya estaba; error si no alcanzan las firmas. Ver [checkpoints.md](checkpoints.md) |
 | `getauxblock` | [dirección] (sin ella, `mining_address`); con 2 parámetros (id, auxpow) entrega, como en Namecoin | `hash`, `previousblockhash`, `height`, `bits`, `target` (hex big-endian), `coinbasevalue`, `commitment` (bytes a poner en la coinbase de Bitcoin), `transactions`. Ver [mineria-fusionada.md](mineria-fusionada.md) |
 | `createauxblock` | dirección | Igual que `getauxblock` |
 | `submitauxblock` | id, auxpow en hex | `true`, o error con el motivo (plantilla vencida u obsoleta, compromiso, rama Merkle, trabajo, validación del bloque) |

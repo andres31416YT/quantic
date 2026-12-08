@@ -264,12 +264,18 @@ impl Chain {
             true
         })?;
         for (k, v) in cps {
-            if let (Ok(h), Ok(id)) = (
-                <[u8; 8]>::try_from(k.as_slice()),
-                <[u8; 48]>::try_from(v.as_slice()),
-            ) {
-                c.checkpoints.insert(u64::from_be_bytes(h), Hash48(id));
-            }
+            let Ok(h) = <[u8; 8]>::try_from(k.as_slice()) else {
+                continue;
+            };
+            // Solo el id (formato viejo) o el checkpoint firmado entero.
+            let id = match <[u8; 48]>::try_from(v.as_slice()) {
+                Ok(id) => Hash48(id),
+                Err(_) => match Checkpoint::from_bytes(&v) {
+                    Ok(cp) => cp.block_id,
+                    Err(_) => continue,
+                },
+            };
+            c.checkpoints.insert(u64::from_be_bytes(h), id);
         }
         c.recompute_best_header();
         let tip_work = c.index.tip().map(|e| e.chainwork).unwrap_or_default();
@@ -852,21 +858,61 @@ impl Chain {
     }
 
     /// Agrega un checkpoint **verificado** (5 de 7 firmas dobles). Si la cadena activa lo
-    /// contradice, se deshace hasta antes del bloque que no coincide, que queda inválido.
+    /// contradice, se deshace hasta antes del bloque que no coincide, que queda inválido. Se
+    /// guarda firmado, para poder pasarlo a otros nodos.
     pub fn add_checkpoint(&mut self, cp: &Checkpoint, now: u64) -> Result<bool, ChainError> {
         if !checkpoint::verify(cp, &self.params) {
             return Ok(false);
         }
-        self.insert_checkpoint(cp.height, cp.block_id, now)?;
+        self.insert_checkpoint(cp.height, cp.block_id, cp.to_bytes(), now)?;
         Ok(true)
     }
 
-    fn insert_checkpoint(&mut self, height: u64, id: Hash48, now: u64) -> Result<(), ChainError> {
+    /// ¿Ya está este checkpoint?
+    pub fn has_checkpoint(&self, height: u64, id: &Hash48) -> bool {
+        self.checkpoints.get(&height) == Some(id)
+    }
+
+    /// ¿Contradice un checkpoint (`height`, `id`) a uno que ya está?
+    pub fn contradicts_checkpoint(&self, height: u64, id: &Hash48) -> bool {
+        self.checkpoints.get(&height).is_some_and(|c| c != id)
+    }
+
+    /// El checkpoint firmado vigente más alto, si se guardó firmado.
+    pub fn latest_checkpoint(&self) -> Option<Checkpoint> {
+        let (h, _) = self
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|(h, _)| self.checkpoint_at(**h).is_some())?;
+        let v = self
+            .store
+            .get(Column::Checkpoints, &h.to_be_bytes())
+            .ok()??;
+        Checkpoint::from_bytes(&v).ok()
+    }
+
+    /// Altura del checkpoint vigente más alto.
+    pub fn latest_checkpoint_height(&self) -> Option<u64> {
+        self.checkpoints
+            .keys()
+            .rev()
+            .find(|h| self.checkpoint_at(**h).is_some())
+            .copied()
+    }
+
+    fn insert_checkpoint(
+        &mut self,
+        height: u64,
+        id: Hash48,
+        raw: Vec<u8>,
+        now: u64,
+    ) -> Result<(), ChainError> {
         self.checkpoints.insert(height, id);
         self.store.write(vec![Op::Put(
             Column::Checkpoints,
             height.to_be_bytes().to_vec(),
-            id.0.to_vec(),
+            raw,
         )])?;
         // Toda rama conocida que lo contradice queda inválida.
         let bad: Vec<Hash48> = self
@@ -1280,7 +1326,7 @@ mod tests {
         // Rama B ya conocida a la altura 3 (sin activar todavía).
         let b3 = child(&c, &fork, T0 + 3 * 120 + 1, 2, 0);
         let b3id = c.accept_block(&b3, now).unwrap();
-        c.insert_checkpoint(3, a3, now).unwrap();
+        c.insert_checkpoint(3, a3, a3.0.to_vec(), now).unwrap();
         assert!(c.entry(&b3id).unwrap().failed());
         let b4 = child(&c, &b3id, T0 + 4 * 120 + 1, 2, 0);
         assert!(c.accept_block(&b4, now).is_err());
@@ -1303,7 +1349,8 @@ mod tests {
                 .unwrap();
         }
         let other3 = d.index().ancestor(&cur, 3).unwrap().id;
-        d.insert_checkpoint(3, other3, now).unwrap();
+        d.insert_checkpoint(3, other3, other3.0.to_vec(), now)
+            .unwrap();
         assert_eq!(d.tip().unwrap().id, cur, "pasa a la única rama compatible");
     }
 

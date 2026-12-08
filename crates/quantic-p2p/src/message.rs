@@ -4,6 +4,7 @@
 //! [`crate::MAX_HEADERS`], [`crate::MAX_LOCATOR`]) **antes** de reservar memoria.
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
+use quantic_consensus::checkpoint::Checkpoint;
 use quantic_primitives::{
     AuxPow, Block, BlockHeader, Decodable, DecodeError, Encodable, Hash48, Transaction,
     encode::{Reader, write_varint},
@@ -148,8 +149,8 @@ pub enum Message {
     Tx(Box<Transaction>),
     /// Bloque compacto (obligatorio): encabezado + ids cortos de 8 B + tx que el par no tendría.
     CmpctBlock(Box<CompactBlock>),
-    /// Checkpoint firmado (se reenvía tal cual).
-    Checkpoint(Vec<u8>),
+    /// Checkpoint firmado (5 de 7 custodios con doble firma). Se reenvía si es nuevo y válido.
+    Checkpoint(Box<Checkpoint>),
     /// Pedido de direcciones.
     GetAddr,
     /// Direcciones conocidas (máx. [`MAX_ADDR`]).
@@ -230,7 +231,7 @@ impl Message {
             Message::CmpctBlock(b) => b.encode(&mut o),
             Message::GetBlockTxn(g) => g.encode(&mut o),
             Message::BlockTxn(b) => b.encode(&mut o),
-            Message::Checkpoint(b) => o.extend_from_slice(b),
+            Message::Checkpoint(c) => c.encode(&mut o),
             Message::Addr(v) => {
                 write_varint(&mut o, v.len() as u64);
                 for e in v {
@@ -293,7 +294,7 @@ impl Message {
             8 => Message::Block(Box::new(Block::decode(&mut r)?)),
             9 => Message::Tx(Box::new(Transaction::decode(&mut r)?)),
             10 => Message::CmpctBlock(Box::new(CompactBlock::decode(&mut r)?)),
-            11 => return Ok(Message::Checkpoint(rest.to_vec())),
+            11 => Message::Checkpoint(Box::new(Checkpoint::decode(&mut r)?)),
             12 => Message::GetAddr,
             TAG_ADDR => {
                 let n = r.len_prefix(MAX_ADDR as u64)?;

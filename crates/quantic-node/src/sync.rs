@@ -16,6 +16,10 @@
 //!   con `getblocktxn`. Si no se pueden armar (choque de ids cortos), se pide el bloque completo
 //!   al mismo par. Se sirven compactos los bloques a ≤ 10 de la punta, y `getblocktxn` solo
 //!   para esos.
+//! * **Checkpoints (M0-9).** Uno nuevo se verifica (primero lo barato: que alcancen los
+//!   custodios; después las 2 firmas de cada uno), se guarda firmado y se reenvía a cada par
+//!   que no lo tenga, también a los que se conectan después. Firmas inválidas castigan; uno ya
+//!   conocido o caducado se ignora.
 //! * **Datos hostiles.** Encabezados o bloques inválidos castigan al par. Un bloque que no se
 //!   pidió solo se acepta si trae más trabajo que la punta.
 //!
@@ -32,7 +36,10 @@ use std::{
 
 use parking_lot::Mutex;
 use quantic_chainstate::{Chain, ChainError, chain::header_work, index::status};
-use quantic_consensus::BlockError;
+use quantic_consensus::{
+    BlockError,
+    checkpoint::{self, Checkpoint},
+};
 use quantic_crypto::ids;
 use quantic_mempool::Mempool;
 use quantic_p2p::{
@@ -140,6 +147,8 @@ struct Peer {
     unconnecting: u32,
     presync: Option<Presync>,
     headers_asked: Option<Instant>,
+    /// Altura del checkpoint más alto que sabemos que tiene.
+    checkpoint: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -308,6 +317,7 @@ impl Sync {
             Message::Headers(v) => self.on_headers(chain, addr, v, now_unix, now),
             Message::Block(b) => self.on_block(chain, addr, &b, now_unix),
             Message::GetBlockTxn(g) => self.serve_blocktxn(chain, addr, &g),
+            Message::Checkpoint(cp) => self.on_checkpoint(chain, addr, &cp, now_unix),
             Message::BlockTxn(bt) => self.on_blocktxn(chain, addr, bt, now_unix),
             Message::Inv(items) => {
                 let unknown = items
@@ -521,6 +531,74 @@ impl Sync {
             addr,
             Message::GetData(vec![(InvKind::Block, id)]),
         )]
+    }
+
+    fn on_checkpoint(
+        &mut self,
+        chain: &mut Chain,
+        addr: SocketAddr,
+        cp: &Checkpoint,
+        now_unix: u64,
+    ) -> Vec<Action> {
+        let params = chain.params();
+        if params.checkpoint_threshold == 0 {
+            return Vec::new(); // red sin checkpoints (regtest)
+        }
+        let known = chain.has_checkpoint(cp.height, &cp.block_id);
+        let expired = chain.height() >= cp.height.saturating_add(params.checkpoint_validity);
+        if known || expired {
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.checkpoint = p.checkpoint.max(Some(cp.height));
+            }
+            return Vec::new();
+        }
+        if !checkpoint::plausible(cp, params) {
+            return vec![Action::Punish(
+                addr,
+                "checkpoint sin custodios suficientes".into(),
+            )];
+        }
+        match chain.add_checkpoint(cp, now_unix) {
+            Ok(true) => {
+                info!(height = cp.height, id = %cp.block_id, "checkpoint nuevo");
+                if let Some(p) = self.peers.get_mut(&addr) {
+                    p.checkpoint = p.checkpoint.max(Some(cp.height));
+                }
+                Vec::new()
+            }
+            Ok(false) => vec![Action::Punish(
+                addr,
+                "checkpoint con firmas inválidas".into(),
+            )],
+            Err(e) => {
+                warn!("no se pudo guardar el checkpoint: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Manda el checkpoint vigente más alto a cada par que no lo tenga.
+    pub fn announce_checkpoint(&mut self, chain: &Chain) -> Vec<Action> {
+        let Some(h) = chain.latest_checkpoint_height() else {
+            return Vec::new();
+        };
+        if self.peers.values().all(|p| p.checkpoint >= Some(h)) {
+            return Vec::new();
+        }
+        let Some(cp) = chain.latest_checkpoint() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (addr, p) in &mut self.peers {
+            if p.checkpoint < Some(h) {
+                p.checkpoint = Some(h);
+                out.push(Action::Send(
+                    *addr,
+                    Message::Checkpoint(Box::new(cp.clone())),
+                ));
+            }
+        }
+        out
     }
 
     fn set_best_known(chain: &Chain, p: &mut Peer, id: Hash48) {
@@ -1122,6 +1200,7 @@ pub async fn run(
             pool::update_mempool(&mut c, &mut mempool.lock());
             let mut a = acts;
             a.extend(sync.announce(&c, unix_now()));
+            a.extend(sync.announce_checkpoint(&c));
             (a, c.tip().map(|t| t.height))
         };
         if height != last_height {

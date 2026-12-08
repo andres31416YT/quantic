@@ -19,7 +19,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Llama un método RPC con parámetros JSON.
+    /// Llama un método RPC con parámetros JSON. `@archivo` pasa el contenido del archivo como
+    /// texto (para datos grandes, como un checkpoint firmado de ~480 KB en hex).
     Rpc { method: String, params: Vec<String> },
     /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
     NewWallet,
@@ -39,8 +40,13 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Rpc { method, params } => {
             let params: Vec<Value> = params
                 .iter()
-                .map(|p| serde_json::from_str(p).unwrap_or(json!(p)))
-                .collect();
+                .map(|p| match p.strip_prefix('@') {
+                    Some(f) => std::fs::read_to_string(f)
+                        .map(|t| json!(t.trim()))
+                        .map_err(|e| anyhow::anyhow!("no se pudo leer {f}: {e}")),
+                    None => Ok(serde_json::from_str(p).unwrap_or(json!(p))),
+                })
+                .collect::<anyhow::Result<_>>()?;
             let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
             let http = reqwest::Client::new()
                 .post(&cli.rpc)

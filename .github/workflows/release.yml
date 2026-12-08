@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.0
-      - run: cargo build --release --locked -p quantic-node -p quantic-cli --features quantic-node/production --target ${{ matrix.target }}
+      - run: cargo build --release --locked -p quantic-node -p quantic-cli -p quantic-ckp --features quantic-node/production --target ${{ matrix.target }}
       - run: scripts/package.sh ${{ matrix.target }}
       - uses: actions/attest-build-provenance@v4
         with: { subject-path: "dist/*" }
