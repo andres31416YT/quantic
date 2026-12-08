@@ -73,6 +73,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- CPFP por la red: si el hijo llegaba antes que su padre de propina baja, quedaba huérfano y el
+  paquete no se probaba nunca. Ahora el hijo se vuelve a probar cuando llega el padre.
 - Mempool: aceptaba tx con entradas repetidas (contaba el valor dos veces) y tx que gastan una
   coinbase inmadura. Las dos podían llegar a la plantilla y hacer minar un bloque inválido. Ahora
   aplica `check_tx_basic` y la madurez de consenso, y tras una reorganización saca lo que dejó de
@@ -102,4 +104,6 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   en formato de `sha3sum -c`.
 
 ### Seguridad
+- `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650: validación omitida
+  en `RawValue` y desborde de pila con entrada maliciosa; el RPC parsea JSON de afuera).
 - `ruint` >= 1.20 por RUSTSEC-2026-0220.

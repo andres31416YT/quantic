@@ -444,7 +444,21 @@ impl TxRelay {
                 Err(MempoolError::LowTip) => {
                     self.rejects.insert(w, self.cfg.max_known);
                     if from.is_some() {
+                        // El hijo pudo llegar antes (quedó huérfano): se vuelve a probar y,
+                        // al no encontrar la entrada, toma a este padre como paquete.
+                        let txid = ids::txid(&tx);
+                        let waiting: Vec<Hash48> = self
+                            .orphans
+                            .iter()
+                            .filter(|(_, o)| o.tx.inputs.iter().any(|i| i.prevout.txid == txid))
+                            .map(|(k, _)| *k)
+                            .collect();
                         self.add_low_tip(tx, now);
+                        for k in waiting {
+                            if let Some(o) = self.orphans.remove(&k) {
+                                work.push((o.tx, Some(o.from)));
+                            }
+                        }
                     }
                 }
                 Err(e) => {
