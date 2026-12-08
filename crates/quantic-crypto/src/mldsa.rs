@@ -30,18 +30,33 @@ impl SecretKey {
     }
     /// Firma `msg` con contexto `ctx` (≤ 255 bytes), FIPS 204 Algoritmo 2, modo hedged.
     pub fn sign(&self, msg: &[u8], ctx: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.sign_with_rnd(msg, ctx, &rng::array::<32>()?)
+    }
+
+    /// Firma con `rnd` dado (todo ceros = la variante determinista de FIPS 204). Solo la usan
+    /// `sign` y los vectores de prueba: fuera de ellos `rnd` tiene que ser aleatorio.
+    pub(crate) fn sign_with_rnd(
+        &self,
+        msg: &[u8],
+        ctx: &[u8],
+        rnd: &[u8; 32],
+    ) -> Result<Vec<u8>, CryptoError> {
         let ctx_len = u8::try_from(ctx.len()).map_err(|_| CryptoError::InvalidSignature)?;
-        let rnd = rng::array::<32>()?;
         let sig = self
             .0
             .expanded_key()
-            .sign_internal(&[&[0, ctx_len], ctx, msg], &rnd.into());
+            .sign_internal(&[&[0, ctx_len], ctx, msg], &(*rnd).into());
         Ok(sig.encode().to_vec())
     }
 }
 
 /// Verifica con la implementación principal (RustCrypto).
-fn verify_primary(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
+pub(crate) fn verify_primary(
+    pk: &[u8],
+    msg: &[u8],
+    ctx: &[u8],
+    sig: &[u8],
+) -> Result<(), CryptoError> {
     let enc = EncodedVerifyingKey::<MlDsa87>::try_from(pk).map_err(|_| CryptoError::InvalidKey)?;
     let vk = VerifyingKey::<MlDsa87>::decode(&enc);
     // Codificación canónica: re-codificar debe dar los mismos bytes.
@@ -59,7 +74,12 @@ fn verify_primary(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), C
 /// Segunda implementación independiente: `libcrux-ml-dsa` (Cryspen, verificada formalmente
 /// con hax/F*; >= 0.0.9 corrige RUSTSEC-2026-0125). Ver ADR-0003.
 #[cfg(feature = "dual-verify")]
-fn verify_secondary(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
+pub(crate) fn verify_secondary(
+    pk: &[u8],
+    msg: &[u8],
+    ctx: &[u8],
+    sig: &[u8],
+) -> Result<(), CryptoError> {
     use libcrux_ml_dsa::ml_dsa_87::{MLDSA87Signature, MLDSA87VerificationKey, verify};
     let pk: [u8; PK_LEN] = pk.try_into().map_err(|_| CryptoError::InvalidKey)?;
     let sig: [u8; SIG_LEN] = sig.try_into().map_err(|_| CryptoError::InvalidSignature)?;
@@ -70,6 +90,20 @@ fn verify_secondary(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(),
         &MLDSA87Signature::new(sig),
     )
     .map_err(|_| CryptoError::InvalidSignature)
+}
+
+/// Veredicto de cada implementación por separado: `(RustCrypto, libcrux)`. Solo para las
+/// pruebas diferenciales y el fuzzing; para validar se usa [`verify`].
+#[cfg(feature = "dual-verify")]
+#[doc(hidden)]
+pub fn verify_each(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> (bool, bool) {
+    if pk.len() != PK_LEN || sig.len() != SIG_LEN {
+        return (false, false);
+    }
+    (
+        verify_primary(pk, msg, ctx, sig).is_ok(),
+        verify_secondary(pk, msg, ctx, sig).is_ok(),
+    )
 }
 
 /// Verifica una firma ML-DSA-87. Con `dual-verify`, ambas implementaciones deben aceptar.
