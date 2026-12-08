@@ -113,6 +113,18 @@ localizador del mejor encabezado conocido. Durante la descarga inicial (punta co
 que `min_chainwork` o de hace más de 24 h) los encabezados se piden a un solo par a la vez. Fuera
 de ella, a todos. Las tandas de 2.000 siguen hasta que el par manda menos.
 
+**Turno de encabezados en la descarga inicial.** El par de encabezados pasa su turno a otro par
+conectado (el de menor dirección entre los candidatos):
+
+- cuando contesta con todo lo que tiene (una tanda de menos de 2.000, o vacía);
+- cuando no contesta en 20 s (`headers_switch`). No se lo castiga: estar atrasado o lento no es
+  mala conducta. Si contesta después, lo que manda se procesa igual, y el corte por no contestar
+  en 120 s (`headers_timeout`) sigue valiendo;
+- cuando se desconecta.
+
+Un par que ya dio todo lo que tenía no vuelve a ser candidato hasta que anuncia un bloque que no
+conocemos. El `tick` elige uno nuevo si no hay par de encabezados.
+
 **Presincronización.** Si la cadena del par parte de un punto con menos trabajo que
 `min_chainwork`, sus encabezados no se guardan:
 
@@ -156,11 +168,17 @@ Reglas:
   esté en ella.
 - `getdata`: hasta 16 bloques por mensaje; el resto va en `notfound`.
 
-**Difusión.** Con una punta nueva y fuera de la descarga inicial:
+**Difusión.** Fuera de la descarga inicial, se lleva por cada par lo que sabe que tenemos: el
+bloque de más trabajo que nos dio y el último que le anunciamos o le servimos por `headers`
+(como `pindexBestKnownBlock` y `pindexBestHeaderSent` de Bitcoin Core). Si nuestra punta no está
+en esa cadena:
 
-- se manda `headers` (hasta 8) a quien pidió `sendheaders`;
-- a los demás, `inv`;
+- se manda `headers` con los bloques que le faltan (hasta 8) a quien pidió `sendheaders`;
+- si le faltan más de 8, o no pidió `sendheaders`, se manda `inv` con la punta;
 - a un par que ya la conoce no se le manda nada.
+
+No hay un punto de partida global: una punta que ya existía al arrancar el nodo, o al conectarse
+el par, se anuncia igual.
 
 ## Bloques compactos (M0-3)
 

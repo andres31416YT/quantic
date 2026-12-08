@@ -82,6 +82,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- Sincronización: un nodo en descarga inicial podía quedarse parado para siempre en una red sin
+  bloques nuevos. Pasaba cuando su primer par de encabezados estaba atrasado y el que tenía la
+  cadena se conectaba mientras lo esperaba. Ahora el turno pasa a otro par cuando el actual da
+  todo lo que tiene, no contesta en 20 s (sin castigo) o se desconecta. Los anuncios se deciden
+  por par y no a partir de la primera punta vista, que antes no se anunciaba nunca. Corrige
+  código de #25 y #29.
 - CPFP por la red: si el hijo llegaba antes que su padre de propina baja, quedaba huérfano y el
   paquete no se probaba nunca. Ahora el hijo se vuelve a probar cuando llega el padre.
 - Mempool: aceptaba tx con entradas repetidas (contaba el valor dos veces) y tx que gastan una
