@@ -26,3 +26,13 @@ parking_lot.workspace = true
 quantic-p2p.workspace = true
 tokio.workspace = true
 quantic-ckp.workspace = true
+criterion.workspace = true
+rayon.workspace = true
+
+[features]
+# Benchmarks con la verificación doble de ML-DSA (la de producción).
+dual-verify = ["quantic-crypto/dual-verify"]
+
+[[bench]]
+name = "bloque"
+harness = false

@@ -3196,6 +3196,7 @@ dependencies = [
 name = "quantic-testkit"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "hex",
  "parking_lot 0.13.0",
  "quantic-chainstate",
@@ -3209,6 +3210,7 @@ dependencies = [
  "quantic-script",
  "quantic-storage",
  "quantic-wallet",
+ "rayon",
  "ruint",
  "serde_json",
  "tokio",
