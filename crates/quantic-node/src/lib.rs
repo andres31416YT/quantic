@@ -1,7 +1,7 @@
 //! Partes del nodo que se prueban fuera del binario: presincronización y sincronización.
 #![forbid(unsafe_code)]
 
-pub mod aux;
+pub mod auxblock;
 pub mod compact;
 pub mod pool;
 pub mod presync;

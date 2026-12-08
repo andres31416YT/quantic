@@ -1,6 +1,6 @@
 //! Minería fusionada por RPC (M0-8): `getauxblock` arma el trabajo, un "pool" lo mina como
 //! haría con Bitcoin y `submitauxblock` lo entrega. Se usa la misma lógica que el RPC
-//! (`quantic_node::aux`) sobre una cadena regtest real con tx híbridas.
+//! (`quantic_node::auxblock`) sobre una cadena regtest real con tx híbridas.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use quantic_consensus::ChainParams;
 use quantic_crypto::ids;
 use quantic_mempool::Mempool;
 use quantic_node::{
-    aux::{AuxTemplates, MAX_TEMPLATES},
+    auxblock::{AuxTemplates, MAX_TEMPLATES},
     pool::{accept_ctx, update_mempool},
 };
 use quantic_p2p::peer::unix_now;

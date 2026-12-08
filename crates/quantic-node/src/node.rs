@@ -9,7 +9,7 @@ use quantic_chainstate::{
 };
 use quantic_consensus::ChainParams;
 use quantic_mempool::Mempool;
-use quantic_node::aux::{AuxTemplates, AuxWork};
+use quantic_node::auxblock::{AuxTemplates, AuxWork};
 use quantic_p2p::{connman::ConnMan, peer::unix_now};
 use quantic_primitives::{AuxPow, Decodable, Hash48, Transaction};
 use quantic_rpc::{RpcBackend, RpcError};
