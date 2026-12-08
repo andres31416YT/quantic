@@ -128,3 +128,112 @@ pub async fn serve(
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router(backend, token)).await
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    struct Eco;
+
+    impl RpcBackend for Eco {
+        fn call(&self, method: &str, params: &[Value]) -> Result<Value, RpcError> {
+            match method {
+                "eco" => Ok(json!(params)),
+                "falla" => Err(RpcError::invalid("motivo")),
+                m => Err(RpcError::not_found(m)),
+            }
+        }
+    }
+
+    /// Sirve en un puerto libre de localhost y devuelve la dirección.
+    async fn server() -> SocketAddr {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(l, router(Arc::new(Eco), "secreto".into()))
+                .await
+                .unwrap();
+        });
+        addr
+    }
+
+    /// POST crudo por HTTP/1.1. Devuelve (código, cuerpo).
+    async fn post(addr: SocketAddr, auth: Option<&str>, body: &str) -> (u16, String) {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let auth = auth.map_or(String::new(), |a| format!("Authorization: {a}\r\n"));
+        let req = format!(
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{auth}\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        let code = out[9..12].parse().unwrap();
+        let body = out.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        (code, body)
+    }
+
+    const ECO: &str = r#"{"jsonrpc":"2.0","id":7,"method":"eco","params":[1,"a",true]}"#;
+
+    #[tokio::test]
+    async fn token_correcto_responde_json_rpc() {
+        let a = server().await;
+        let (code, body) = post(a, Some("Bearer secreto"), ECO).await;
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            v,
+            json!({"jsonrpc": "2.0", "id": 7, "result": [1, "a", true]})
+        );
+    }
+
+    #[tokio::test]
+    async fn sin_token_o_con_otro_da_401() {
+        let a = server().await;
+        for auth in [
+            None,
+            Some("Bearer otro"),
+            Some("Bearer secret"),
+            Some("Bearer secretoo"),
+            Some("secreto"),
+            Some("Basic secreto"),
+            Some("Bearer "),
+        ] {
+            assert_eq!(post(a, auth, ECO).await.0, 401, "{auth:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn errores_del_metodo_van_en_el_cuerpo() {
+        let a = server().await;
+        let ok = Some("Bearer secreto");
+        let (code, body) = post(a, ok, r#"{"id":"x","method":"falla"}"#).await;
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["id"], "x");
+        assert_eq!(v["error"], json!({"code": -32602, "message": "motivo"}));
+        assert!(v.get("result").is_none());
+        let (_, body) = post(a, ok, r#"{"id":1,"method":"nada"}"#).await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], -32601);
+        // Sin `params`: lista vacía.
+        let (_, body) = post(a, ok, r#"{"id":1,"method":"eco"}"#).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["result"],
+            json!([])
+        );
+    }
+
+    #[tokio::test]
+    async fn json_mal_formado_se_rechaza_sin_llamar_al_nodo() {
+        let a = server().await;
+        let (code, _) = post(a, Some("Bearer secreto"), "{no es json").await;
+        assert!((400..500).contains(&code), "{code}");
+        let (code, _) = post(a, Some("Bearer secreto"), r#"{"id":1}"#).await;
+        assert!((400..500).contains(&code), "sin método: {code}");
+    }
+}

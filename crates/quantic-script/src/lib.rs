@@ -7,5 +7,8 @@ pub mod leaf;
 pub mod sighash;
 pub mod verify;
 
+#[cfg(test)]
+mod tests;
+
 pub use leaf::{Leaf, LeafVersion};
 pub use verify::{ScriptError, ScriptFlags, verify_input};

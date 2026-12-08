@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Pruebas unitarias en los crates que no tenían: `quantic-script` (hojas, pruebas Merkle,
+  sighash campo por campo, gasto híbrido válido y alterado, testigos mal formados, hoja de
+  recuperación con y sin válvula, hoja desconocida en consenso y en política),
+  `quantic-storage` (contrato de `KvStore` para memoria y RocksDB; RocksDB en el CI),
+  `quantic-rpc` (token, 401, errores JSON-RPC, JSON mal formado) y `quantic-cli` (parámetros y
+  `@archivo`).
 - Benchmark de un bloque lleno (M0-12): 8 MB, 1.067 entradas híbridas, `check_block` +
   `connect_block` con 1, 2, 4 y todos los hilos, con y sin `dual-verify`. Con verificación doble
   y 4 hilos tarda ~132 ms; la estimación era ~140 ms. Resultados en `docs/benchmarks.md`.

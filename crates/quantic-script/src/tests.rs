@@ -1,0 +1,328 @@
+//! Pruebas unitarias de hojas, sighash y verificación de entradas.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use quantic_crypto::{hybrid, mldsa, schnorr, slhdsa};
+use quantic_primitives::{Amount, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+
+use crate::{
+    leaf::{Leaf, MAX_DEPTH, branch, root_from_path, standard_commitment},
+    sighash::sighash,
+    verify::{RECOVERY_CTX, ScriptError, ScriptFlags, verify_input},
+};
+
+const SLH_SEED: [u8; 96] = [0x33; 96];
+
+fn hybrid_key() -> hybrid::SecretKey {
+    hybrid::SecretKey {
+        schnorr: schnorr::SecretKey::from_bytes(&[7; 32]).unwrap(),
+        mldsa: mldsa::SecretKey::from_seed(&[8; 32]),
+    }
+}
+
+fn leaves() -> (Leaf, Leaf) {
+    let a = Leaf::Hybrid(hybrid_key().public());
+    let b = Leaf::Recovery {
+        params: slhdsa::Params::Sha2_192s,
+        pk: slhdsa::public_from_seed(slhdsa::Params::Sha2_192s, &SLH_SEED),
+    };
+    (a, b)
+}
+
+fn proof_bytes(p: &[Hash48]) -> Vec<u8> {
+    p.iter().flat_map(|h| h.0).collect()
+}
+
+/// Tx de 1 entrada que gasta una salida comprometida con las hojas estándar.
+fn spend() -> (Transaction, Vec<TxOut>) {
+    let (a, b) = leaves();
+    let (root, _, _) = standard_commitment(&a, &b);
+    let prev = TxOut::pay(Amount(50_000), root);
+    let tx = Transaction {
+        version: 1,
+        inputs: vec![TxIn {
+            prevout: OutPoint {
+                txid: Hash48([1; 48]),
+                vout: 0,
+            },
+            sequence: u32::MAX,
+            witness: Witness::default(),
+        }],
+        outputs: vec![TxOut::pay(Amount(40_000), Hash48([2; 48]))],
+        lock_time: 0,
+    };
+    (tx, vec![prev])
+}
+
+/// Firma la entrada 0 con la hoja A.
+fn sign_hybrid(tx: &mut Transaction, spent: &[TxOut]) {
+    let (a, b) = leaves();
+    let (_, pa, _) = standard_commitment(&a, &b);
+    let msg = sighash(tx, 0, spent, &a.hash());
+    let sig = hybrid_key().sign(&msg.0).unwrap();
+    tx.inputs[0].witness = Witness(vec![
+        a.encode(),
+        proof_bytes(&pa),
+        [&sig.schnorr[..], &sig.mldsa].concat(),
+    ]);
+}
+
+// ------------------------------------------------------------------- hojas
+
+#[test]
+fn hojas_ida_y_vuelta() {
+    let (a, b) = leaves();
+    for l in [
+        a,
+        b,
+        Leaf::Recovery {
+            params: slhdsa::Params::Sha2_256s,
+            pk: vec![9; 64],
+        },
+        Leaf::Unknown {
+            version: 0x7f,
+            data: vec![1, 2, 3],
+        },
+        Leaf::Unknown {
+            version: 0x03,
+            data: vec![],
+        },
+    ] {
+        assert_eq!(Leaf::decode(&l.encode()), Some(l));
+    }
+}
+
+#[test]
+fn hojas_con_largos_incorrectos_no_decodifican() {
+    let (a, b) = leaves();
+    let mut ea = a.encode();
+    ea.push(0);
+    assert_eq!(Leaf::decode(&ea), None, "híbrida larga");
+    assert_eq!(Leaf::decode(&a.encode()[..100]), None, "híbrida corta");
+    let mut eb = b.encode();
+    eb.pop();
+    assert_eq!(Leaf::decode(&eb), None, "recuperación corta");
+    assert_eq!(
+        Leaf::decode(&[0x02, 0x09, 0, 0]),
+        None,
+        "parámetros SLH desconocidos"
+    );
+    assert_eq!(Leaf::decode(&[0x02]), None, "recuperación sin parámetros");
+    assert_eq!(Leaf::decode(&[]), None, "vacía");
+}
+
+#[test]
+fn rama_conmutativa_y_hojas_distintas_dan_hashes_distintos() {
+    let (a, b) = leaves();
+    let (ha, hb) = (a.hash(), b.hash());
+    assert_ne!(ha, hb);
+    assert_eq!(branch(&ha, &hb), branch(&hb, &ha));
+    // Un nodo interno no se confunde con una hoja (etiquetas distintas).
+    assert_ne!(
+        branch(&ha, &hb),
+        Leaf::Unknown {
+            version: 0,
+            data: [ha.0, hb.0].concat()
+        }
+        .hash()
+    );
+}
+
+#[test]
+fn prueba_de_mas_de_8_niveles_no_vale() {
+    let h = Hash48([5; 48]);
+    assert!(root_from_path(&h, &vec![h; MAX_DEPTH]).is_some());
+    assert!(root_from_path(&h, &vec![h; MAX_DEPTH + 1]).is_none());
+    assert_eq!(
+        root_from_path(&h, &[]),
+        Some(h),
+        "sin prueba, la raíz es la hoja"
+    );
+}
+
+#[test]
+fn compromiso_estandar_las_dos_pruebas_llegan_a_la_raiz() {
+    let (a, b) = leaves();
+    let (root, pa, pb) = standard_commitment(&a, &b);
+    assert_eq!(root_from_path(&a.hash(), &pa), Some(root));
+    assert_eq!(root_from_path(&b.hash(), &pb), Some(root));
+}
+
+// ------------------------------------------------------------------ sighash
+
+#[test]
+fn sighash_cubre_todo_menos_los_testigos() {
+    let (tx, spent) = spend();
+    let lh = Hash48([3; 48]);
+    let base = sighash(&tx, 0, &spent, &lh);
+    let mut cambios: Vec<(&str, Transaction, Vec<TxOut>, u32, Hash48)> = Vec::new();
+    let mut t = tx.clone();
+    t.version = 2;
+    cambios.push(("versión", t, spent.clone(), 0, lh));
+    let mut t = tx.clone();
+    t.inputs[0].prevout.vout = 1;
+    cambios.push(("prevout", t, spent.clone(), 0, lh));
+    let mut t = tx.clone();
+    t.inputs[0].sequence = 0;
+    cambios.push(("secuencia", t, spent.clone(), 0, lh));
+    let mut s = spent.clone();
+    s[0].value = Amount(50_001);
+    cambios.push(("monto gastado", tx.clone(), s, 0, lh));
+    let mut t = tx.clone();
+    t.outputs[0].value = Amount(39_999);
+    cambios.push(("salida", t, spent.clone(), 0, lh));
+    let mut t = tx.clone();
+    t.lock_time = 1;
+    cambios.push(("lock_time", t, spent.clone(), 0, lh));
+    cambios.push(("índice", tx.clone(), spent.clone(), 1, lh));
+    cambios.push(("hoja", tx.clone(), spent.clone(), 0, Hash48([4; 48])));
+    for (qué, t, s, i, l) in cambios {
+        assert_ne!(sighash(&t, i, &s, &l), base, "{qué} no cambió el sighash");
+    }
+    let mut t = tx.clone();
+    t.inputs[0].witness = Witness(vec![vec![1, 2, 3]]);
+    assert_eq!(sighash(&t, 0, &spent, &lh), base, "el testigo no entra");
+}
+
+// ------------------------------------------------------------- verificación
+
+#[test]
+fn gasto_hibrido_valido() {
+    let (mut tx, spent) = spend();
+    sign_hybrid(&mut tx, &spent);
+    assert_eq!(verify_input(&tx, 0, &spent, ScriptFlags::default()), Ok(()));
+}
+
+#[test]
+fn firma_alterada_o_de_otra_tx_no_vale() {
+    let (mut tx, spent) = spend();
+    sign_hybrid(&mut tx, &spent);
+    let f = ScriptFlags::default();
+    // Un bit de la parte Schnorr, otro de la ML-DSA: cualquiera de las dos basta para fallar.
+    for i in [10, schnorr::SIG_LEN + 500] {
+        let mut t = tx.clone();
+        t.inputs[0].witness.0[2][i] ^= 1;
+        assert_eq!(
+            verify_input(&t, 0, &spent, f),
+            Err(ScriptError::BadSignature),
+            "byte {i}"
+        );
+    }
+    // Misma firma, otra salida: el sighash cambia.
+    let mut t = tx.clone();
+    t.outputs[0].value = Amount(1);
+    assert_eq!(
+        verify_input(&t, 0, &spent, f),
+        Err(ScriptError::BadSignature)
+    );
+}
+
+#[test]
+fn testigos_mal_formados() {
+    let (mut tx, spent) = spend();
+    sign_hybrid(&mut tx, &spent);
+    let f = ScriptFlags::default();
+    let w = tx.inputs[0].witness.0.clone();
+    let casos: Vec<(&str, Vec<Vec<u8>>)> = vec![
+        ("2 elementos", w[..2].to_vec()),
+        ("4 elementos", [w.clone(), vec![vec![]]].concat()),
+        (
+            "prueba de largo no múltiplo de 48",
+            vec![w[0].clone(), vec![0; 47], w[2].clone()],
+        ),
+        (
+            "hoja ilegible",
+            vec![vec![0x01, 0x00], w[1].clone(), w[2].clone()],
+        ),
+        (
+            "firma corta",
+            vec![w[0].clone(), w[1].clone(), w[2][..100].to_vec()],
+        ),
+    ];
+    for (qué, wit) in casos {
+        let mut t = tx.clone();
+        t.inputs[0].witness = Witness(wit);
+        assert_eq!(
+            verify_input(&t, 0, &spent, f),
+            Err(ScriptError::BadWitness),
+            "{qué}"
+        );
+    }
+    assert_eq!(
+        verify_input(&tx, 1, &spent, f),
+        Err(ScriptError::BadWitness),
+        "índice fuera"
+    );
+    assert_eq!(
+        verify_input(&tx, 0, &[], f),
+        Err(ScriptError::BadWitness),
+        "sin salida gastada"
+    );
+}
+
+#[test]
+fn hoja_o_prueba_que_no_es_del_compromiso() {
+    let (mut tx, spent) = spend();
+    sign_hybrid(&mut tx, &spent);
+    let f = ScriptFlags::default();
+    let mut t = tx.clone();
+    t.inputs[0].witness.0[1] = vec![0xaa; 48];
+    assert_eq!(
+        verify_input(&t, 0, &spent, f),
+        Err(ScriptError::CommitmentMismatch)
+    );
+    // Otra llave híbrida válida, pero no comprometida.
+    let otra = hybrid::SecretKey {
+        schnorr: schnorr::SecretKey::from_bytes(&[9; 32]).unwrap(),
+        mldsa: mldsa::SecretKey::from_seed(&[9; 32]),
+    };
+    let mut t = tx.clone();
+    t.inputs[0].witness.0[0] = Leaf::Hybrid(otra.public()).encode();
+    assert_eq!(
+        verify_input(&t, 0, &spent, f),
+        Err(ScriptError::CommitmentMismatch)
+    );
+}
+
+#[test]
+fn hoja_de_recuperacion_solo_con_la_valvula() {
+    let (mut tx, spent) = spend();
+    let (a, b) = leaves();
+    let (_, _, pb) = standard_commitment(&a, &b);
+    let msg = sighash(&tx, 0, &spent, &b.hash());
+    let sig = slhdsa::sign(slhdsa::Params::Sha2_192s, &SLH_SEED, &msg.0, RECOVERY_CTX).unwrap();
+    tx.inputs[0].witness = Witness(vec![b.encode(), proof_bytes(&pb), sig]);
+    assert_eq!(
+        verify_input(&tx, 0, &spent, ScriptFlags::default()),
+        Err(ScriptError::RecoveryNotActive)
+    );
+    let activa = ScriptFlags {
+        recovery_active: true,
+        ..ScriptFlags::default()
+    };
+    assert_eq!(verify_input(&tx, 0, &spent, activa), Ok(()));
+    tx.inputs[0].witness.0[2][0] ^= 1;
+    assert_eq!(
+        verify_input(&tx, 0, &spent, activa),
+        Err(ScriptError::BadSignature)
+    );
+}
+
+#[test]
+fn hoja_desconocida_vale_en_consenso_y_no_en_politica() {
+    let (mut tx, mut spent) = spend();
+    let u = Leaf::Unknown {
+        version: 0x42,
+        data: vec![1, 2, 3],
+    };
+    spent[0].commitment = u.hash();
+    tx.inputs[0].witness = Witness(vec![u.encode(), vec![], vec![]]);
+    assert_eq!(verify_input(&tx, 0, &spent, ScriptFlags::default()), Ok(()));
+    let politica = ScriptFlags {
+        discourage_unknown_leaf: true,
+        ..ScriptFlags::default()
+    };
+    assert_eq!(
+        verify_input(&tx, 0, &spent, politica),
+        Err(ScriptError::NonStandardLeaf)
+    );
+}

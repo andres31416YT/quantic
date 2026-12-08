@@ -33,20 +33,27 @@ enum Cmd {
     },
 }
 
+/// Parámetros de `rpc`: cada uno se lee como JSON (números, `true`, listas…) y, si no es JSON
+/// válido, como texto. `@archivo` pasa el contenido del archivo como texto, sin espacios ni
+/// saltos de línea a los costados.
+fn parse_params(params: &[String]) -> anyhow::Result<Vec<Value>> {
+    params
+        .iter()
+        .map(|p| match p.strip_prefix('@') {
+            Some(f) => std::fs::read_to_string(f)
+                .map(|t| json!(t.trim()))
+                .map_err(|e| anyhow::anyhow!("no se pudo leer {f}: {e}")),
+            None => Ok(serde_json::from_str(p).unwrap_or(json!(p))),
+        })
+        .collect()
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Rpc { method, params } => {
-            let params: Vec<Value> = params
-                .iter()
-                .map(|p| match p.strip_prefix('@') {
-                    Some(f) => std::fs::read_to_string(f)
-                        .map(|t| json!(t.trim()))
-                        .map_err(|e| anyhow::anyhow!("no se pudo leer {f}: {e}")),
-                    None => Ok(serde_json::from_str(p).unwrap_or(json!(p))),
-                })
-                .collect::<anyhow::Result<_>>()?;
+            let params = parse_params(&params)?;
             let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
             let http = reqwest::Client::new()
                 .post(&cli.rpc)
@@ -78,4 +85,45 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn p(v: &[&str]) -> anyhow::Result<Vec<Value>> {
+        parse_params(&v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn json_si_se_puede_y_si_no_texto() {
+        assert_eq!(
+            p(&["5", "true", "\"x\"", "[1,2]", "abc", "qt1q…", "1e3"]).unwrap(),
+            vec![
+                json!(5),
+                json!(true),
+                json!("x"),
+                json!([1, 2]),
+                json!("abc"),
+                json!("qt1q…"),
+                json!(1000.0)
+            ]
+        );
+        // Un id de bloque en hex que empieza con dígitos no se vuelve número.
+        let id = "00ab".repeat(24);
+        assert_eq!(p(&[&id]).unwrap(), vec![json!(id)]);
+        assert!(p(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn arroba_lee_el_archivo_sin_espacios_a_los_costados() {
+        let f = std::env::temp_dir().join(format!("quantic-cli-{}.hex", std::process::id()));
+        std::fs::write(&f, "  abcdef\n\n").unwrap();
+        let arg = format!("@{}", f.display());
+        assert_eq!(p(&[&arg, "1"]).unwrap(), vec![json!("abcdef"), json!(1)]);
+        let _ = std::fs::remove_file(&f);
+        let e = p(&[&arg]).unwrap_err().to_string();
+        assert!(e.contains("no se pudo leer"), "{e}");
+    }
 }
