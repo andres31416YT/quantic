@@ -17,7 +17,7 @@ MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abando
 ok() { echo "  ✓ $*"; }
 die() {
   echo "  ✗ $*" >&2
-  for n in n1 n3; do
+  for n in n1 n2 n3 n4; do
     echo "--- $n: getchaintips / getsafemode / getpeerinfo ---" >&2
     rpc "$n" getchaintips >&2 || true
     rpc "$n" getsafemode >&2 || true
@@ -75,7 +75,16 @@ same_tip() {
   for n in "${@:2}"; do [ "$(best "$n")" = "$t" ] || return 1; done
 }
 at_height() { [ "$(height "$1")" = "$2" ]; }
-connected() { [ "$(rpc "$1" getconnectioncount)" -ge "$2" ]; }
+# linked <a> <b>: a tiene una conexión saliente con b (la de su `addnode`). Contar conexiones no
+# basta: un nodo cuyo `addnode` falló al arrancar puede tener 2 con el mismo vecino (entrante y
+# saliente) y el anillo quedar cortado hasta el reintento (cada 60 s).
+linked() {
+  local want
+  want=$(ip "$2")
+  rpc "$1" getpeerinfo | python3 -c 'import json,sys
+want=sys.argv[1]
+sys.exit(0 if any(not p["inbound"] and p["addr"].rsplit(":",1)[0]==want for p in json.load(sys.stdin)) else 1)' "$want"
+}
 
 partition() {
   local i1 i2 i3 i4
@@ -96,7 +105,10 @@ for n in n1 n2 n3 n4; do wait_until 60 "RPC de $n" rpc "$n" getconnectioncount; 
 ADDR=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt | tail -n 1)
 ADDR2=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt --index 1 | tail -n 1)
 [ "$ADDR" != "$ADDR2" ] || die "las dos direcciones de minado son iguales"
-for n in n1 n2 n3 n4; do wait_until 90 "anillo ($n con 2 conexiones)" connected "$n" 2; done
+for pair in "n1 n2" "n2 n3" "n3 n4" "n4 n1"; do
+  # shellcheck disable=SC2086
+  wait_until 90 "anillo: ${pair% *} → ${pair#* }" linked $pair
+done
 ok "anillo conectado"
 
 echo "== Sincronización y cifrado"
