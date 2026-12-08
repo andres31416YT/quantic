@@ -952,6 +952,26 @@ impl Chain {
         if !self.params.pow_no_retarget {
             return Err(ChainError::RegtestOnly);
         }
+        let mut b = self.block_template(to, txs, 0, now)?;
+        let target = target_from_bits(b.header.bits).ok_or(BlockError::BadBits)?;
+        while !meets_target(&sha256d(&b.header.to_bytes()), target) {
+            b.header.nonce = b.header.nonce.checked_add(1).ok_or(BlockError::BadPow)?;
+        }
+        Ok(b)
+    }
+
+    /// Plantilla del próximo bloque sobre la punta, en cualquier red: coinbase que paga
+    /// subsidio + `tips` a `to` (con la altura en `lock_time`), luego `txs`, raíces de Merkle
+    /// calculadas, `bits` y hora válidos, nonce 0 y **sin** prueba de trabajo. Para minería
+    /// fusionada (`getauxblock`). No valida las tx ni las propinas: eso lo hace
+    /// `process_block`.
+    pub fn block_template(
+        &self,
+        to: Hash48,
+        txs: Vec<Transaction>,
+        tips: u64,
+        now: u64,
+    ) -> Result<Block, ChainError> {
         let tip = self.tip().ok_or(ChainError::NoGenesis)?;
         let d = self.derive(tip);
         let coinbase = Transaction {
@@ -962,7 +982,7 @@ impl Chain {
                 witness: Witness::default(),
             }],
             outputs: vec![TxOut {
-                value: Amount(subsidy(d.height)),
+                value: Amount(subsidy(d.height).saturating_add(tips)),
                 commitment: to,
                 reveal: None,
             }],
@@ -983,10 +1003,6 @@ impl Chain {
         };
         b.header.merkle_root = ids::tx_merkle_root(&b);
         b.header.witness_root = ids::witness_merkle_root(&b);
-        let target = target_from_bits(b.header.bits).ok_or(BlockError::BadBits)?;
-        while !meets_target(&sha256d(&b.header.to_bytes()), target) {
-            b.header.nonce = b.header.nonce.checked_add(1).ok_or(BlockError::BadPow)?;
-        }
         Ok(b)
     }
 }

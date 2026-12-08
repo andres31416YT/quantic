@@ -211,6 +211,14 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     check_bootstrap(&params)?;
+    // Una dirección de minería mal escrita se detecta al arrancar, no al primer getauxblock.
+    let mining_to = match &cfg.mining_address {
+        Some(a) => Some(
+            quantic_wallet::address::decode(params.hrp, a)
+                .ok_or_else(|| anyhow::anyhow!("mining_address inválida para esta red: {a}"))?,
+        ),
+        None => None,
+    };
     let chain = Chain::open(open_store(&cfg)?, params.clone())?;
     match chain.tip() {
         Some(t) => info!(height = t.height, tip = %t.id, "cadena cargada"),
@@ -288,6 +296,7 @@ async fn main() -> anyhow::Result<()> {
         mempool.clone(),
         connman.clone(),
         announce_tx,
+        mining_to,
     );
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).

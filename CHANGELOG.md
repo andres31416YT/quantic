@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Minería fusionada por RPC (M0-8): `getauxblock [dirección]` / `createauxblock` arman el bloque
+  con la mempool y devuelven el compromiso exacto para la coinbase de Bitcoin; `submitauxblock`
+  (o `getauxblock id auxpow`) valida la AuxPoW y entrega el bloque. Opción `mining_address`
+  (comprobada al arrancar). Guía para pools en `docs/mineria-fusionada.md`. La red de 4 nodos en
+  Docker mina un bloque por fusión con un pool simulado.
 - Bloques compactos obligatorios (M0-3, protocolo 4): `cmpctblock` con ids cortos SipHash-2-4 de
   8 B y llave por bloque y nonce (`QTC-CMPCT-v1`), `getblocktxn` y `blocktxn`. Fuera de IBD, los
   bloques cercanos a la punta se piden compactos y se arman con la mempool; si chocan ids, se

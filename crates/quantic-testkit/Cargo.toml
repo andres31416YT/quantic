@@ -16,12 +16,12 @@ quantic-chainstate.workspace = true
 quantic-storage.workspace = true
 quantic-mempool.workspace = true
 quantic-wallet.workspace = true
+ruint.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
 serde_json.workspace = true
 quantic-node.workspace = true
 parking_lot.workspace = true
-ruint.workspace = true
 quantic-p2p.workspace = true
 tokio.workspace = true
