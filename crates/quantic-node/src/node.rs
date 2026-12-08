@@ -16,6 +16,15 @@ use quantic_rpc::{RpcBackend, RpcError};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+/// Opciones del nodo que vienen de la configuración.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NodeOptions {
+    /// Dirección que cobra los bloques de `getauxblock` sin dirección.
+    pub mining_to: Option<Hash48>,
+    /// Modo poda (`prune_mb` > 0): habilita `pruneblockchain`.
+    pub prune: bool,
+}
+
 /// Nodo.
 pub struct Node {
     /// Parámetros de la red.
@@ -32,6 +41,8 @@ pub struct Node {
     pub mining_to: Option<Hash48>,
     /// Plantillas de minería fusionada entregadas.
     aux: Mutex<AuxTemplates>,
+    /// Modo poda (`prune_mb` > 0): habilita `pruneblockchain`.
+    pub prune: bool,
 }
 
 impl Node {
@@ -42,7 +53,7 @@ impl Node {
         mempool: Arc<Mutex<Mempool>>,
         connman: Arc<ConnMan>,
         announce: mpsc::Sender<Hash48>,
-        mining_to: Option<Hash48>,
+        opts: NodeOptions,
     ) -> Arc<Self> {
         Arc::new(Self {
             params,
@@ -50,8 +61,9 @@ impl Node {
             mempool,
             connman,
             announce,
-            mining_to,
+            mining_to: opts.mining_to,
             aux: Mutex::new(AuxTemplates::default()),
+            prune: opts.prune,
         })
     }
 
@@ -76,7 +88,28 @@ impl RpcBackend for Node {
                     "headers": c.index().len(),
                     "safe_mode": c.safe_mode().is_some(),
                     "base_fee": Self::base_fee(&c),
+                    "pruned": self.prune,
+                    "pruneheight": c.prune_height().map_err(|e| RpcError::invalid(e.to_string()))?,
+                    "size_on_disk": c.stored_block_bytes(),
                 }))
+            }
+            "pruneblockchain" => {
+                if !self.prune {
+                    return Err(RpcError::invalid(
+                        "el nodo no está en modo poda (prune_mb = 0)",
+                    ));
+                }
+                let h = params
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| RpcError::invalid("falta la altura"))?;
+                let mut c = self.chain.lock();
+                c.prune_up_to(h)
+                    .map_err(|e| RpcError::invalid(e.to_string()))?;
+                Ok(json!(
+                    c.prune_height()
+                        .map_err(|e| RpcError::invalid(e.to_string()))?
+                ))
             }
             "getmempoolinfo" => {
                 let mp = self.mempool.lock();

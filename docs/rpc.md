@@ -4,7 +4,8 @@
 
 | Método | Parámetros | Devuelve |
 | --- | --- | --- |
-| `getblockchaininfo` | – | red, altura, punta, trabajo acumulado, encabezados, modo seguro, tarifa base |
+| `getblockchaininfo` | – | red, altura, punta, trabajo acumulado, encabezados, modo seguro, tarifa base, `pruned`, `pruneheight` (0 = nada podado), `size_on_disk` (bytes de bloques guardados) |
+| `pruneblockchain` | altura | poda a mano hasta esa altura, como mucho la punta menos 1.440; devuelve la altura podada. Solo con `prune_mb` > 0. Ver [poda.md](poda.md) |
 | `getbestblockhash` | – | id de la punta activa |
 | `getblockhash` | altura | id en la cadena activa |
 | `getblockheader` | id | encabezado, altura, confirmaciones (−1 fuera de la cadena activa), trabajo acumulado, estado |
@@ -15,7 +16,7 @@
 | `sendrawtransaction` | tx en hex | txid |
 | `estimatefee` | bloques objetivo | base + propina sugerida (quanta/vB) |
 | `getmempoolinfo` | – | tamaño, bytes |
-| `getpeerinfo` | – | por par: dirección, entrante/saliente, tipo (`inbound`, `outbound-full`, `block-relay`, `manual`, `feeler`), versión, altura inicial, puntaje de mal comportamiento, bytes enviados/recibidos, latencia |
+| `getpeerinfo` | – | por par: dirección, entrante/saliente, tipo (`inbound`, `outbound-full`, `block-relay`, `manual`, `feeler`), versión, altura inicial, servicios (`1` completo, `1024` podado), puntaje de mal comportamiento, bytes enviados/recibidos, latencia |
 | `getconnectioncount` | – | conexiones listas |
 | `addnode` | `ip:puerto`, `add` \| `remove` \| `onetry` | – (las manuales no cuentan en el límite de salientes) |
 | `setban` | ip, `add` \| `remove`, [segundos] | – (al banear se cortan sus conexiones; 24 h por defecto) |

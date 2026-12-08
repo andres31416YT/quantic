@@ -15,6 +15,7 @@ fuzz_target!(|data: &[u8]| {
         timestamp: 0,
         addr_from: SocketAddr::from(([127, 0, 0, 1], 0)),
         relay: true,
+        services: quantic_p2p::peer::NODE_NETWORK,
     };
     let Ok((mut fsm, _)) = PeerFsm::start(
         Duration::ZERO,

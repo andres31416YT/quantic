@@ -35,6 +35,7 @@ fn ctx_with(height: u64, banman: Arc<BanMan>) -> Arc<PeerContext> {
         nonces: Arc::new(LocalNonces::default()),
         banman,
         timeouts: Timeouts::default(),
+        services: quantic_p2p::peer::NODE_NETWORK,
     })
 }
 

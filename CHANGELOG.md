@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Poda (M0-4): con `prune_mb` > 0 el nodo borra bloques viejos y sus datos para deshacer hasta
+  quedar bajo el objetivo (mínimo 11.520 MB), nunca los últimos 1.440 bloques. Se anuncia con
+  `NODE_NETWORK_LIMITED` y no se le piden bloques viejos. Un nodo ya podado no arranca como
+  archivo. RPC `pruneblockchain`; `getblockchaininfo` da `pruned`, `pruneheight` y
+  `size_on_disk`; `getpeerinfo` da los servicios. Guía en `docs/poda.md`.
 - Checkpoints (M0-9): mensaje `checkpoint` tipado (≤ 16 firmas de largo fijo, custodios en
   orden), difusión a todos los pares y a los que se conectan después, guardado firmado en la
   base de datos, castigo por firmas inválidas o custodios insuficientes. RPC

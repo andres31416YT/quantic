@@ -75,6 +75,7 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
         timeouts: Timeouts::default(),
+        services: quantic_p2p::peer::NODE_NETWORK,
     };
     let (tx, rx) = mpsc::channel(4096);
     let cm = ConnMan::start(
@@ -317,6 +318,7 @@ async fn inundacion_de_100000_anuncios_queda_acotada() {
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
         timeouts: Timeouts::default(),
+        services: quantic_p2p::peer::NODE_NETWORK,
     });
     tokio::spawn(run_peer(s, link, ctx, ev_tx));
     let sender = loop {

@@ -217,6 +217,8 @@ pub struct PeerSnapshot {
     pub version: Option<u32>,
     /// Altura que anunció al conectar.
     pub start_height: Option<u64>,
+    /// Servicios que anunció (1 = completo; 1024 = podado, solo los últimos 1.440 bloques).
+    pub services: Option<u64>,
     /// Puntaje de mal comportamiento.
     pub misbehavior: u32,
     /// Bytes enviados.
@@ -998,6 +1000,7 @@ impl ConnMan {
                     ready: e.ready,
                     version: e.info.as_ref().map(|i| i.version),
                     start_height: e.info.as_ref().map(|i| i.start_height),
+                    services: e.info.as_ref().map(|i| i.services),
                     misbehavior: s.map_or(0, |s| s.total_score()),
                     bytes_sent: s.map_or(0, |s| s.bytes_sent.load(Ordering::Relaxed)),
                     bytes_recv: s.map_or(0, |s| s.bytes_recv.load(Ordering::Relaxed)),

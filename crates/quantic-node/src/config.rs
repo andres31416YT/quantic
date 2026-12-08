@@ -77,6 +77,19 @@ impl Config {
     }
 }
 
+/// Un nodo que ya podó no tiene los bloques viejos: no puede arrancar como archivo
+/// (`prune_mb = 0`), porque se anunciaría con `NODE_NETWORK` sin poder servirlos.
+pub fn check_prune_mode(prune_mb: u64, prune_height: u64) -> anyhow::Result<()> {
+    if prune_mb == 0 && prune_height > 0 {
+        anyhow::bail!(
+            "la cadena está podada hasta la altura {prune_height}: no se puede arrancar como nodo \
+             archivo (prune_mb = 0). Pon prune_mb ≥ 11520 o sincroniza desde cero con un \
+             directorio de datos vacío"
+        );
+    }
+    Ok(())
+}
+
 /// Expande un `~` inicial con la carpeta del usuario. El sistema no lo hace por
 /// nosotros: sin esto, `~/.quantic` crearía una carpeta llamada `~` en el directorio actual.
 fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
@@ -95,6 +108,15 @@ fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn podado_no_arranca_como_archivo() {
+        assert!(check_prune_mode(0, 0).is_ok(), "archivo sin podar");
+        assert!(check_prune_mode(11_520, 0).is_ok(), "podado nuevo");
+        assert!(check_prune_mode(11_520, 500).is_ok(), "sigue podado");
+        let e = check_prune_mode(0, 500).unwrap_err().to_string();
+        assert!(e.contains("500") && e.contains("prune_mb"), "{e}");
+    }
 
     #[test]
     fn rutas_sin_tilde_no_cambian() {

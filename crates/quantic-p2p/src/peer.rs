@@ -39,6 +39,9 @@ use crate::{
 
 /// Bit de servicio: nodo completo.
 pub const NODE_NETWORK: u64 = 1;
+/// Servicio: nodo podado que sirve al menos los últimos 1.440 bloques (2 días), como
+/// `NODE_NETWORK_LIMITED` de Bitcoin. Va **sin** [`NODE_NETWORK`].
+pub const NODE_NETWORK_LIMITED: u64 = 1 << 10;
 
 /// Plazos de una conexión.
 #[derive(Clone, Copy, Debug)]
@@ -197,6 +200,8 @@ pub struct OurVersion {
     pub addr_from: SocketAddr,
     /// ¿Queremos transacciones?
     pub relay: bool,
+    /// Servicios que ofrecemos ([`NODE_NETWORK`] o [`NODE_NETWORK_LIMITED`]).
+    pub services: u64,
 }
 
 impl PeerFsm {
@@ -210,7 +215,7 @@ impl PeerFsm {
         let our_nonce = nonces.issue()?;
         let version = Message::Version {
             version: PROTOCOL_VERSION,
-            services: NODE_NETWORK,
+            services: ours.services,
             height: ours.height,
             timestamp: ours.timestamp,
             addr_from: ours.addr_from,
@@ -425,6 +430,8 @@ pub struct PeerContext {
     pub banman: Arc<BanMan>,
     /// Plazos.
     pub timeouts: Timeouts,
+    /// Servicios que ofrecemos ([`NODE_NETWORK`]; [`NODE_NETWORK_LIMITED`] si podamos).
+    pub services: u64,
 }
 
 /// Segundos Unix actuales.
@@ -511,6 +518,7 @@ where
         timestamp: unix_now(),
         addr_from: ctx.addr_from,
         relay: ctx.relay,
+        services: ctx.services,
     };
     let (mut fsm, version) =
         match PeerFsm::start(origin.elapsed(), ctx.nonces.clone(), ctx.timeouts, ours) {
@@ -620,6 +628,7 @@ mod tests {
             timestamp: 1,
             addr_from: SocketAddr::from(([127, 0, 0, 1], 1)),
             relay: true,
+            services: NODE_NETWORK,
         }
     }
 
