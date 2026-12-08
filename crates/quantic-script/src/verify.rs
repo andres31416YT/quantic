@@ -1,10 +1,17 @@
 //! Verificación de una entrada.
 //!
-//! Testigo de la hoja A: `[hoja, prueba, σ_schnorr ‖ σ_mldsa]`.
-//! Testigo de la hoja B: `[hoja, prueba, σ_slh]`.
-//! `prueba` es la concatenación de hashes hermanos de 48 bytes.
+//! El primer elemento del testigo es siempre la hoja y el segundo, la prueba Merkle (la
+//! concatenación de hashes hermanos de 48 bytes). La hoja se decodifica **antes** de exigir una
+//! forma, porque la forma depende de la versión:
+//!
+//! - hoja A (0x01): exactamente `[hoja, prueba, σ_schnorr ‖ σ_mldsa]`;
+//! - hoja B (0x02): exactamente `[hoja, prueba, σ_slh]`;
+//! - versión desconocida: cualquier número de elementos (el tope de 16 lo pone la
+//!   decodificación del testigo); sin prueba, la prueba es vacía. Válida en consenso si la hoja
+//!   está en el compromiso: así una versión nueva entra por soft fork, con el testigo que defina
+//!   su QIP. La política la rechaza (`NonStandardLeaf`).
 use quantic_crypto::{hybrid, mldsa, schnorr, slhdsa};
-use quantic_primitives::{Hash48, Transaction, TxOut};
+use quantic_primitives::{Hash48, Transaction, TxOut, tx::MAX_WITNESS_ITEMS};
 use thiserror::Error;
 
 use crate::{
@@ -60,10 +67,23 @@ pub fn verify_input(
 ) -> Result<(), ScriptError> {
     let input = tx.inputs.get(index).ok_or(ScriptError::BadWitness)?;
     let prev = spent.get(index).ok_or(ScriptError::BadWitness)?;
-    let [leaf_b, path_b, sig_b] = input.witness.0.as_slice() else {
+    let items = input.witness.0.as_slice();
+    // La decodificación ya lo impide; se repite por si el testigo se armó en memoria.
+    if items.len() as u64 > MAX_WITNESS_ITEMS {
         return Err(ScriptError::BadWitness);
-    };
+    }
+    let (leaf_b, rest) = items.split_first().ok_or(ScriptError::BadWitness)?;
     let leaf = Leaf::decode(leaf_b).ok_or(ScriptError::BadWitness)?;
+    let (path_b, extra): (&[u8], &[Vec<u8>]) = match rest.split_first() {
+        Some((p, e)) => (p, e),
+        None => (&[], &[]),
+    };
+    // Las hojas conocidas exigen exactamente un elemento más: la firma.
+    let sig_b: &[u8] = match (&leaf, extra) {
+        (Leaf::Unknown { .. }, _) => &[],
+        (_, [sig]) => sig,
+        _ => return Err(ScriptError::BadWitness),
+    };
     let path = parse_path(path_b).ok_or(ScriptError::BadWitness)?;
     let lh = leaf.hash();
     if root_from_path(&lh, &path) != Some(prev.commitment) {

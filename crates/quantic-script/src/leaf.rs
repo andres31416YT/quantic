@@ -87,6 +87,18 @@ impl Leaf {
         }
     }
 
+    /// ¿Exige commit-reveal bajo la válvula de emergencia? Toda hoja que publica llaves
+    /// híbridas al gastarse (hoy la 0x01): una computadora cuántica que rompe la Schnorr al
+    /// verla en la mempool solo puede robar si la revelación no está atada a un commit anterior.
+    /// Cada hoja nueva con llaves híbridas tiene que devolver `true` aquí.
+    pub fn needs_commit_reveal(&self) -> bool {
+        match self {
+            Leaf::Hybrid(_) => true,
+            // SLH-DSA es post-cuántica; y una hoja desconocida no tiene llaves para el consenso.
+            Leaf::Recovery { .. } | Leaf::Unknown { .. } => false,
+        }
+    }
+
     /// Hash de la hoja.
     pub fn hash(&self) -> Hash48 {
         tagged(tags::LEAF, &[&self.encode()])

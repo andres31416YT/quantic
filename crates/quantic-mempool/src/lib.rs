@@ -28,7 +28,7 @@ use quantic_consensus::{
 };
 use quantic_crypto::ids;
 use quantic_primitives::{Amount, Block, Encodable, Hash48, OutPoint, Transaction, TxOut};
-use quantic_script::{ScriptFlags, verify_input};
+use quantic_script::{ScriptError, ScriptFlags, verify_input};
 use thiserror::Error;
 
 pub use estimator::FeeEstimator;
@@ -475,7 +475,11 @@ impl Mempool {
             discourage_unknown_leaf: true,
         };
         for idx in 0..c.tx.inputs.len() {
-            verify_input(&c.tx, idx, &c.spent, flags).map_err(|_| MempoolError::BadSignature)?;
+            verify_input(&c.tx, idx, &c.spent, flags).map_err(|e| match e {
+                // Válida en consenso (soft fork futuro): no se retransmite, pero no se castiga.
+                ScriptError::NonStandardLeaf => MempoolError::NonStandard("versión de hoja"),
+                _ => MempoolError::BadSignature,
+            })?;
         }
         Ok(())
     }

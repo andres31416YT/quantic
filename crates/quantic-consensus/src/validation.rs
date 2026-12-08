@@ -291,7 +291,7 @@ pub fn connect_block(
                 let mut tx_keys: Vec<Hash48> = Vec::new();
                 for inp in &tx.inputs {
                     let leaf = inp.witness.0.first().and_then(|l| Leaf::decode(l));
-                    if let Some(l @ Leaf::Hybrid(_)) = leaf {
+                    if let Some(l) = leaf.filter(Leaf::needs_commit_reveal) {
                         let leaf_hash = l.hash();
                         let key = commit_reveal::commit_key(&leaf_hash);
                         // Un commit cubre todas las entradas de esa hoja en su tx (mismo `C`).

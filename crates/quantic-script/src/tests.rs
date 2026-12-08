@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use quantic_crypto::{hybrid, mldsa, schnorr, slhdsa};
-use quantic_primitives::{Amount, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+use quantic_primitives::{
+    Amount, Decodable, Encodable, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness,
+};
 
 use crate::{
     leaf::{Leaf, MAX_DEPTH, branch, root_from_path, standard_commitment},
@@ -325,4 +327,149 @@ fn hoja_desconocida_vale_en_consenso_y_no_en_politica() {
         verify_input(&tx, 0, &spent, politica),
         Err(ScriptError::NonStandardLeaf)
     );
+}
+
+// ------------------------------------------------------ versiones de hoja (L2-2)
+
+/// Gasto de una salida comprometida solo con la hoja desconocida `u` (prueba vacía), con
+/// `extra` elementos de testigo detrás de la hoja (el primero, si hay, es la prueba).
+fn unknown_spend(u: &Leaf, items: usize) -> (Transaction, Vec<TxOut>) {
+    let (mut tx, mut spent) = spend();
+    spent[0].commitment = u.hash();
+    let mut w = vec![u.encode()];
+    if items > 1 {
+        w.push(Vec::new()); // prueba vacía: la hoja es la raíz
+    }
+    for i in 2..items {
+        w.push(vec![i as u8; i * 100]);
+    }
+    tx.inputs[0].witness = Witness(w);
+    (tx, spent)
+}
+
+const POLITICA: ScriptFlags = ScriptFlags {
+    recovery_active: false,
+    discourage_unknown_leaf: true,
+};
+
+#[test]
+fn hoja_desconocida_vale_con_1_3_5_y_16_elementos() {
+    let u = Leaf::Unknown {
+        version: 0x42,
+        data: vec![7; 10],
+    };
+    for n in [1, 2, 3, 5, 16] {
+        let (tx, spent) = unknown_spend(&u, n);
+        assert_eq!(
+            verify_input(&tx, 0, &spent, ScriptFlags::default()),
+            Ok(()),
+            "{n} elementos"
+        );
+        assert_eq!(
+            verify_input(&tx, 0, &spent, POLITICA),
+            Err(ScriptError::NonStandardLeaf),
+            "{n} elementos"
+        );
+        // Ida y vuelta por la red: el testigo de 16 elementos se codifica y decodifica igual.
+        let back = Transaction::from_bytes(&tx.to_bytes()).unwrap();
+        assert_eq!(back, tx);
+    }
+}
+
+#[test]
+fn diecisiete_elementos_no_decodifican_ni_verifican() {
+    let u = Leaf::Unknown {
+        version: 0x42,
+        data: vec![],
+    };
+    let (tx, spent) = unknown_spend(&u, 17);
+    assert!(
+        Transaction::from_bytes(&tx.to_bytes()).is_err(),
+        "decodificación"
+    );
+    assert_eq!(
+        verify_input(&tx, 0, &spent, ScriptFlags::default()),
+        Err(ScriptError::BadWitness),
+        "armado en memoria"
+    );
+}
+
+#[test]
+fn hoja_desconocida_con_prueba_y_elementos_de_mas_sigue_atada_al_compromiso() {
+    let (a, _) = leaves();
+    let u = Leaf::Unknown {
+        version: 0x7e,
+        data: vec![1, 2, 3],
+    };
+    let root = branch(&a.hash(), &u.hash());
+    let (mut tx, mut spent) = spend();
+    spent[0].commitment = root;
+    let w = |proof: Vec<u8>| Witness(vec![u.encode(), proof, vec![1; 40], vec![], vec![2]]);
+    tx.inputs[0].witness = w(a.hash().0.to_vec());
+    assert_eq!(verify_input(&tx, 0, &spent, ScriptFlags::default()), Ok(()));
+    tx.inputs[0].witness = w(vec![0xaa; 48]);
+    assert_eq!(
+        verify_input(&tx, 0, &spent, ScriptFlags::default()),
+        Err(ScriptError::CommitmentMismatch)
+    );
+    tx.inputs[0].witness = w(vec![0xaa; 47]);
+    assert_eq!(
+        verify_input(&tx, 0, &spent, ScriptFlags::default()),
+        Err(ScriptError::BadWitness),
+        "prueba de largo no múltiplo de 48"
+    );
+}
+
+#[test]
+fn hojas_conocidas_siguen_exigiendo_exactamente_3_elementos() {
+    let (mut tx, spent) = spend();
+    sign_hybrid(&mut tx, &spent);
+    let good = tx.inputs[0].witness.0.clone();
+    let f = ScriptFlags::default();
+    for wit in [
+        vec![good[0].clone()],
+        good[..2].to_vec(),
+        [good.clone(), vec![vec![]]].concat(),
+        [good.clone(), vec![vec![1; 10], vec![2]]].concat(),
+    ] {
+        let n = wit.len();
+        let mut t = tx.clone();
+        t.inputs[0].witness = Witness(wit);
+        assert_eq!(
+            verify_input(&t, 0, &spent, f),
+            Err(ScriptError::BadWitness),
+            "0x01 con {n}"
+        );
+    }
+    // La hoja B, igual (aunque la válvula esté activa).
+    let (_, b) = leaves();
+    let (a, _) = leaves();
+    let (_, _, pb) = standard_commitment(&a, &b);
+    let activa = ScriptFlags {
+        recovery_active: true,
+        ..ScriptFlags::default()
+    };
+    let mut t = tx.clone();
+    t.inputs[0].witness = Witness(vec![b.encode(), proof_bytes(&pb), vec![0; 10], vec![]]);
+    assert_eq!(
+        verify_input(&t, 0, &spent, activa),
+        Err(ScriptError::BadWitness),
+        "0x02 con 4"
+    );
+}
+
+#[test]
+fn commit_reveal_solo_para_hojas_con_llaves_hibridas() {
+    let (a, b) = leaves();
+    assert!(a.needs_commit_reveal());
+    assert!(!b.needs_commit_reveal());
+    for version in [0x00, 0x03, 0x42, 0xff] {
+        assert!(
+            !Leaf::Unknown {
+                version,
+                data: vec![]
+            }
+            .needs_commit_reveal()
+        );
+    }
 }

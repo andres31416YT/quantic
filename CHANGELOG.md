@@ -5,6 +5,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Versiones de hoja extensibles (L2-2).** `verify_input` decodifica la hoja antes de exigir una
+  forma. `0x01` y `0x02` siguen exigiendo exactamente 3 elementos. Una versión desconocida es
+  válida en consenso con cualquier número de elementos (≤ 16) si está en el compromiso, y la
+  política la rechaza (`NonStandardLeaf`): una hoja nueva con otro testigo entra por soft fork,
+  no por hard fork. `Leaf::needs_commit_reveal()` decide qué hojas exigen commit-reveal bajo la
+  válvula. Registro de versiones en `docs/qip/0001-registro-de-hojas.md` y vectores
+  `spec/vectors/leaf_versions.json`. El objetivo de fuzzing `verify_input` comprueba las
+  invariantes nuevas.
 - **Bloqueos por tiempo en consenso (L2-1).** `lock_time` absoluto como IsFinalTx + BIP-113
   (altura o MTP; la coinbase queda exenta; `BlockError::NonFinal`) y `sequence` relativo como
   BIP-68 para todas las versiones de tx (bloques o unidades de 512 s; `BlockError::SequenceLock`).
@@ -118,6 +126,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- La mempool trataba una hoja de versión desconocida (rechazo de política) como firma
+  inválida, y castigaba al par que la retransmitía. Ahora es `NonStandard`, sin castigo.
 - Sincronización: un nodo en descarga inicial podía quedarse parado para siempre en una red sin
   bloques nuevos. Pasaba cuando su primer par de encabezados estaba atrasado y el que tenía la
   cadena se conectaba mientras lo esperaba. Ahora el turno pasa a otro par cuando el actual da
