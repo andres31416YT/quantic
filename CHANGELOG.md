@@ -20,6 +20,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - `quanticd`: opciones `connect` y `addnode` (configuración y línea de comandos); al recibir
   Ctrl-C o SIGTERM guarda `peers.dat` y `anchors.dat`.
 - RPC: `getpeerinfo`, `getconnectioncount`, `addnode`, `setban`, `listbanned`, `clearbanned`.
+- Arranque sin pares: `ChainParams::dns_seeds` y `fixed_seeds` (vacías en mainnet y testnet hasta
+  que existan los servidores); semillas DNS a los 11 s, todas a la vez y aceptadas solo con DNSSEC
+  válido (máx. 256 por semilla); lista fija a los 60 s. Opciones `dnsseed` y `fixedseeds`. Un binario
+  de producción de mainnet no arranca sin ≥ 3 semillas DNS o ≥ 6 fijas.
+- `quantic-seeder`: sembrador DNS con rastreador P2P, disponibilidad en ventanas de 2 h a 1 mes y zona
+  firmada con DNSSEC (≤ 25 respuestas, ≤ 2 por grupo, TTL 60 s). Dockerfile y servicio de compose.
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,
   bloque adaptativo, tarifa base quemada, checkpoints 5 de 7, transporte X25519 + ML-KEM-1024.
 - `.dockerignore`: el contexto de Docker ya no incluye `target/`.

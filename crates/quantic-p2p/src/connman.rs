@@ -41,6 +41,7 @@ use crate::{
     MAX_ADDR, MAX_INBOUND, MIN_OUTBOUND,
     addrman::{AddrMan, AddrRateLimiter, ip_group, net_group, rand_u64},
     banman::{BanMan, canonical_ip},
+    bootstrap::{SeedResolver, accept_answers, seed_source},
     inbound::{self, InboundPolicy},
     limiter::{HandshakeLimiter, MAX_CONCURRENT_HANDSHAKES},
     message::{AddrEntry, Message},
@@ -103,6 +104,10 @@ pub struct Timing {
     pub connect_timeout: Duration,
     /// Cada cuánto se reintenta un `addnode`.
     pub manual_retry: Duration,
+    /// Sin salientes a este tiempo del arranque: se consultan las semillas DNS.
+    pub dns_delay: Duration,
+    /// Sin salientes a este tiempo del arranque: se usa la lista fija.
+    pub fixed_delay: Duration,
 }
 
 impl Default for Timing {
@@ -115,12 +120,14 @@ impl Default for Timing {
             stale_tip: Duration::from_secs(30 * 60),
             connect_timeout: Duration::from_secs(5),
             manual_retry: Duration::from_secs(60),
+            dns_delay: Duration::from_secs(11),
+            fixed_delay: Duration::from_secs(60),
         }
     }
 }
 
 /// Configuración.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ConnManConfig {
     /// Salientes de retransmisión completa (se fuerza ≥ [`MIN_OUTBOUND`]).
     pub outbound_full: usize,
@@ -142,6 +149,33 @@ pub struct ConnManConfig {
     pub advertise: Option<SocketAddr>,
     /// Plazos.
     pub timing: Timing,
+    /// Semillas DNS (por defecto, las de `ChainParams`).
+    pub dns_seeds: Vec<String>,
+    /// Lista fija de respaldo (por defecto, la de `ChainParams`).
+    pub fixed_seeds: Vec<SocketAddr>,
+    /// ¿Usar las semillas DNS?
+    pub dnsseed: bool,
+    /// ¿Usar la lista fija?
+    pub fixedseeds: bool,
+    /// Resolvedor DNS (con validación DNSSEC). Sin él no se consultan semillas DNS.
+    pub resolver: Option<Arc<dyn SeedResolver>>,
+    /// ¿Exigir DNSSEC en las respuestas? Siempre `true` en un nodo real.
+    pub require_dnssec: bool,
+    /// Puerto que se usa con las IP que dan las semillas DNS (0 = el de la red).
+    pub seed_port: u16,
+}
+
+impl std::fmt::Debug for ConnManConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnManConfig")
+            .field("outbound_full", &self.outbound_full)
+            .field("connect", &self.connect)
+            .field("addnode", &self.addnode)
+            .field("dns_seeds", &self.dns_seeds)
+            .field("fixed_seeds", &self.fixed_seeds)
+            .field("resolver", &self.resolver.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ConnManConfig {
@@ -157,6 +191,13 @@ impl Default for ConnManConfig {
             datadir: None,
             advertise: None,
             timing: Timing::default(),
+            dns_seeds: Vec::new(),
+            fixed_seeds: Vec::new(),
+            dnsseed: true,
+            fixedseeds: true,
+            resolver: None,
+            require_dnssec: true,
+            seed_port: 0,
         }
     }
 }
@@ -280,6 +321,9 @@ struct State {
     tip_changed_at: u64,
     extra_outbound: bool,
     group_key: u64,
+    started: Instant,
+    dns_done: bool,
+    fixed_done: bool,
 }
 
 /// Política para elegir la siguiente saliente (separada para probarla sin red).
@@ -388,6 +432,9 @@ impl ConnMan {
         to_node: mpsc::Sender<PeerEvent>,
     ) -> Arc<Self> {
         cfg.outbound_full = cfg.outbound_full.max(MIN_OUTBOUND);
+        if cfg.seed_port == 0 {
+            cfg.seed_port = ctx.params.default_port;
+        }
         let allow = ctx.params.allow_same_netgroup;
         if allow {
             // Regtest: todos los nodos de prueba comparten 127.0.0.1.
@@ -429,6 +476,9 @@ impl ConnMan {
                 tip_changed_at: now,
                 extra_outbound: false,
                 group_key: rand_u64(),
+                started: Instant::now(),
+                dns_done: false,
+                fixed_done: false,
             }),
             ctx_full: Arc::new(ctx),
             ctx_block: Arc::new(ctx_block),
@@ -661,8 +711,92 @@ impl ConnMan {
         st.peers.values().filter(|e| e.conn == conn).count()
     }
 
+    /// Consulta **todas** las semillas DNS, mezcla los resultados y los carga en la libreta
+    /// con la semilla como origen.
+    fn query_dns_seeds(self: &Arc<Self>) {
+        let Some(resolver) = self.cfg.resolver.clone() else {
+            return;
+        };
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut found: Vec<(String, std::net::IpAddr)> = Vec::new();
+            for host in &me.cfg.dns_seeds {
+                match resolver.resolve(host).await {
+                    Ok(answers) => {
+                        let ips = accept_answers(host, &answers, me.cfg.require_dnssec);
+                        info!(seed = %host, n = ips.len(), "semilla DNS");
+                        found.extend(ips.into_iter().map(|ip| (host.clone(), ip)));
+                    }
+                    Err(e) => warn!(seed = %host, "semilla DNS sin respuesta: {e}"),
+                }
+            }
+            for i in (1..found.len()).rev() {
+                found.swap(i, (rand_u64() % (i as u64 + 1)) as usize);
+            }
+            let now = unix_now();
+            let mut st = me.state.lock();
+            for (host, ip) in found {
+                st.addrman.add(
+                    &[AddrEntry {
+                        time: now,
+                        services: NODE_NETWORK,
+                        addr: SocketAddr::new(ip, me.cfg.seed_port),
+                    }],
+                    seed_source(&host),
+                    now,
+                );
+            }
+        });
+    }
+
+    /// Arranque sin pares: semillas DNS y lista fija (ver [`crate::bootstrap`]).
+    fn bootstrap(self: &Arc<Self>, st: &mut State, now: u64) {
+        let healthy = st
+            .peers
+            .values()
+            .any(|e| e.ready && matches!(e.conn, ConnType::OutboundFull | ConnType::BlockRelay));
+        if healthy {
+            // Con salientes sanas no se vuelven a usar las semillas.
+            st.dns_done = true;
+            st.fixed_done = true;
+            return;
+        }
+        let t = self.cfg.timing;
+        let elapsed = st.started.elapsed();
+        if !st.dns_done
+            && self.cfg.dnsseed
+            && !self.cfg.dns_seeds.is_empty()
+            && (st.addrman.len() < 1_000 || elapsed >= t.dns_delay)
+        {
+            st.dns_done = true;
+            self.query_dns_seeds();
+        }
+        if !st.fixed_done
+            && self.cfg.fixedseeds
+            && !self.cfg.fixed_seeds.is_empty()
+            && elapsed >= t.fixed_delay
+        {
+            st.fixed_done = true;
+            info!(
+                "sin salientes a los {:?}: se usa la lista fija",
+                t.fixed_delay
+            );
+            let list: Vec<AddrEntry> = self
+                .cfg
+                .fixed_seeds
+                .iter()
+                .map(|a| AddrEntry {
+                    time: now,
+                    services: NODE_NETWORK,
+                    addr: *a,
+                })
+                .collect();
+            st.addrman.add(&list, seed_source("fixed-seeds"), now);
+        }
+    }
+
     /// Revisión periódica: abre las conexiones que falten.
-    fn maintain(&self) {
+    fn maintain(self: &Arc<Self>) {
         let now = unix_now();
         let t = self.cfg.timing;
         let mut st = self.state.lock();
@@ -700,7 +834,9 @@ impl ConnMan {
             }
         }
 
-        // Semillas, si la libreta está vacía.
+        self.bootstrap(&mut st, now);
+
+        // Semillas de la configuración, si la libreta está vacía.
         if st.addrman.is_empty() && !self.cfg.seeds.is_empty() {
             let list: Vec<AddrEntry> = self
                 .cfg

@@ -54,8 +54,15 @@ pub fn net_group(a: &SocketAddr) -> Vec<u8> {
     ip_group(a.ip())
 }
 
-/// Grupo de red de una IP.
+/// Grupo de red de una IP. Un origen interno (semilla DNS) es su propio grupo.
 pub fn ip_group(ip: IpAddr) -> Vec<u8> {
+    if crate::bootstrap::is_internal(ip)
+        && let IpAddr::V6(v) = ip
+    {
+        let mut g = vec![7];
+        g.extend_from_slice(&v.octets()[6..]);
+        return g;
+    }
     match canonical_ip(ip) {
         IpAddr::V4(v) => {
             let o = v.octets();

@@ -1,4 +1,6 @@
 //! Parámetros por red. Los valores marcados SUPUESTO se fijan antes del génesis.
+use std::net::SocketAddr;
+
 use quantic_crypto::slhdsa;
 
 /// Red.
@@ -52,6 +54,10 @@ pub struct ChainParams {
     /// Permite varias salientes al mismo grupo /16 y direcciones locales. **Solo regtest**, para
     /// probar varios nodos en 127.0.0.1; en mainnet y testnet rige el máximo de 2 por grupo.
     pub allow_same_netgroup: bool,
+    /// Semillas DNS (dominios con DNSSEC). Se consultan todas al arrancar sin pares.
+    pub dns_seeds: &'static [&'static str],
+    /// Lista fija de respaldo, si las semillas DNS no responden en 60 s.
+    pub fixed_seeds: &'static [SocketAddr],
     /// Etiqueta que la coinbase de Bitcoin incluye antes del id de bloque (AuxPoW).
     pub auxpow_tag: &'static [u8],
     /// Custodios de checkpoints.
@@ -85,6 +91,10 @@ impl ChainParams {
             max_reorg_depth: 20,
             coinbase_maturity: 100,
             allow_same_netgroup: false,
+            // SUPUESTO: se llenan cuando existan los servidores. Un binario de mainnet con
+            // `--features production` no arranca con menos de 3 semillas DNS y 6 fijas.
+            dns_seeds: &[],
+            fixed_seeds: &[],
             auxpow_tag: b"QNTCBLK:",
             checkpoint_signers: Vec::new(), // SUPUESTO S4: se cargan en la ceremonia de génesis
             checkpoint_threshold: 5,
@@ -114,6 +124,8 @@ impl ChainParams {
             pow_limit_bits: 0x207f_ffff,
             checkpoint_threshold: 0,
             allow_same_netgroup: true,
+            dns_seeds: &[],
+            fixed_seeds: &[],
             ..Self::mainnet()
         }
     }

@@ -17,6 +17,11 @@ tracing.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+hickory-resolver = { workspace = true, optional = true }
+
+[features]
+# Resolvedor DNS con DNSSEC para las semillas (lo activan quanticd y el sembrador).
+dns = ["dep:hickory-resolver"]
 
 [lints]
 workspace = true
