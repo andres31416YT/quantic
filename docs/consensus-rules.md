@@ -83,6 +83,11 @@ Propiedad probada (`quantic-chainstate/tests/utxo_propiedad.rs`): después de cu
 secuencia de bloques conectados y desconectados, con reorgs de hasta 20, el UTXO es igual al
 recalculado desde cero con la cadena activa.
 
+## Uso en capas 2
+
+Cómo se combinan C10, C20–C24 en canales, HTLC, intercambios atómicos y federaciones:
+[l2.md](l2.md). Esa capa no agrega reglas de consenso.
+
 ## Hoja de política (C22)
 
 Una sola hoja tipada, **sin lenguaje**. Todas sus condiciones se combinan con **Y**; el **O** se
