@@ -48,6 +48,44 @@ fn vectores_de_tarifa_base() {
     }
 }
 
+/// C10 (L2-4): quema por bloque. Los casos `BadAmounts` los decide la regla de tarifa no
+/// negativa, que va antes que la suma; el resto, `split_block_fees`.
+#[test]
+fn vectores_de_quema_por_bloque() {
+    use quantic_consensus::fees::split_block_fees;
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/base_fee.json")).unwrap();
+    let casos = v["quema_por_bloque"]["casos"].as_array().unwrap();
+    assert!(casos.len() >= 30);
+    for c in casos {
+        let nombre = c["nombre"].as_str().unwrap();
+        let base = c["base"].as_u64().unwrap();
+        let txs: Vec<(u64, u64, u64)> = c["txs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t["entradas"].as_u64().unwrap(),
+                    t["salidas"].as_u64().unwrap(),
+                    t["vsize"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        let got = if txs.iter().any(|(e, s, _)| s > e) {
+            serde_json::json!("BadAmounts")
+        } else {
+            match split_block_fees(txs.iter().map(|(e, s, v)| (e - s, *v)), base) {
+                Some((quemado, propinas)) => {
+                    serde_json::json!({"quemado": quemado, "propinas": propinas})
+                }
+                None => serde_json::json!("FeeBelowBase"),
+            }
+        };
+        assert_eq!(got, c["esperado"], "{nombre}");
+    }
+}
+
 /// C13: clave, C y codificación de la salida de commit.
 #[test]
 fn vectores_de_commit_reveal() {

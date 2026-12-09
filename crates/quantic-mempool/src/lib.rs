@@ -3,15 +3,21 @@
 //!
 //! Política al lanzamiento (S12, issue #17):
 //! * versión de transacción 1, ≤ 100.000 vbytes y hojas conocidas (0x01, 0x02) solamente;
-//! * tarifa ≥ base vigente · vsize (consenso) y propina ≥ la mínima de retransmisión
+//! * tarifa ≥ base vigente · vsize para cada tx suelta (política; el consenso la cobra al bloque)
+//!   y propina ≥ la mínima de retransmisión
 //!   ([`MIN_RELAY_TIP`] o la mínima dinámica si la mempool se llenó);
 //! * cadenas de tx sin confirmar: ≤ [`MAX_ANCESTORS`] ancestros y ≤ [`MAX_DESCENDANTS`]
 //!   descendientes, cada grupo ≤ 101.000 vbytes contando la propia;
 //! * **reemplazo por tarifa completo** (full-RBF, sin señal): ver [`Mempool::accept`];
 //! * **CPFP**: las plantillas eligen por propina de paquete (la tx con sus ancestros), y un par
 //!   padre-hijo se puede aceptar junto aunque el padre solo no llegue a la propina mínima
-//!   ([`Mempool::accept_package`]). La tarifa base la tiene que pagar cada tx por sí misma: es
-//!   consenso;
+//!   ([`Mempool::accept_package`]);
+//! * **tarifa base**: el consenso la cobra al bloque entero (C10, L2-4), pero una tx suelta la
+//!   tiene que pagar por sí misma. Por debajo de la base solo entra un **padre** dentro de un
+//!   paquete 1+1 cuyo hijo pague la diferencia (patrón TRUC/v3 de Bitcoin): padre ≤
+//!   [`MAX_BELOW_BASE_PARENT_VSIZE`] vbytes y sin padres sin confirmar, un solo hijo, el hijo sin
+//!   otros padres sin confirmar y sin hijos propios. Padre e hijo van juntos a la plantilla o no
+//!   va ninguno. Sirve para confirmar tx pre-firmadas (canales) aunque la base haya subido;
 //! * tope de memoria de 300 MB: sale el paquete (tx + descendientes) de menor propina por vbyte
 //!   y la propina mínima sube por encima de lo expulsado; baja a la mitad cada 12 h de bloques.
 #![forbid(unsafe_code)]
@@ -52,6 +58,9 @@ pub const MAX_REPLACED: usize = 100;
 pub const MAX_STANDARD_VSIZE: u64 = 100_000;
 /// Bloques en que la propina mínima dinámica baja a la mitad (12 h con bloques de 2 min).
 pub const ROLLING_HALF_LIFE_BLOCKS: u32 = 360;
+/// vbytes máximos de un padre que paga menos que la base (paquete 1+1). Las tx de canal son
+/// chicas; el tope impide usar el paquete para meter tx grandes sin pagar.
+pub const MAX_BELOW_BASE_PARENT_VSIZE: u64 = 10_000;
 /// Las tasas internas van en milésimas de quanta por vbyte.
 const SCALE: u64 = 1_000;
 
@@ -83,7 +92,8 @@ pub enum MempoolError {
     /// Una entrada no cumpliría su bloqueo relativo en el próximo bloque. Tampoco se castiga.
     #[error("bloqueo relativo no cumplido")]
     SequenceLock,
-    /// No paga la tarifa base (consenso).
+    /// No paga la tarifa base. Para una tx suelta es política: en un bloque, otra tx puede
+    /// cubrirla (C10). Un padre así entra con un hijo que pague la diferencia.
     #[error("tarifa por debajo de la base")]
     LowFee,
     /// Paga la base pero la propina no llega a la mínima de retransmisión.
@@ -174,8 +184,13 @@ pub struct Entry {
     pub cost: usize,
     /// vbytes.
     pub vsize: u64,
-    /// Propina total (tarifa − base · vsize al aceptarla).
+    /// Propina total (tarifa − base · vsize al aceptarla). Un padre por debajo de la base
+    /// tiene 0; su hijo, la suya menos lo que le falta al padre.
     pub tip: u64,
+    /// Lo que le faltaba a este padre para pagar su base al aceptarlo (0 si la paga).
+    pub deficit: u64,
+    /// Padre por debajo de la base que esta tx paga, si lo hay.
+    pub sponsor_of: Option<Hash48>,
     /// Tarifa total (base + propina).
     pub fee: u64,
     /// wtxid (con testigos): identifica la tx en la retransmisión.
@@ -222,6 +237,8 @@ struct Checked {
     vsize: u64,
     fee: u64,
     tip: u64,
+    deficit: u64,
+    sponsor_of: Option<Hash48>,
     spent: Vec<TxOut>,
     parents: HashSet<Hash48>,
     conflicts: HashSet<Hash48>,
@@ -459,12 +476,51 @@ impl Mempool {
         let fee = in_sum
             .checked_sub(out_sum)
             .ok_or(MempoolError::Invalid("gasta más de lo que tiene"))?;
-        let (_, tip) = split_fee(fee.0, vsize, ctx.base_fee).ok_or(MempoolError::LowFee)?;
+        let (mut tip, deficit) = match split_fee(fee.0, vsize, ctx.base_fee) {
+            Some((_, t)) => (t, 0),
+            None => {
+                let base = vsize
+                    .checked_mul(ctx.base_fee)
+                    .ok_or(MempoolError::LowFee)?;
+                (0, base - fee.0)
+            }
+        };
+        // Padres en la mempool de un paquete por debajo de la base (TRUC 1+1).
+        let mut sponsor_of = None;
+        for pid in &parents {
+            let Some(pe) = self.entries.get(pid) else {
+                continue;
+            };
+            if pe.sponsor_of.is_some() {
+                return Err(MempoolError::Package(
+                    "el hijo de un padre por debajo de la base no puede tener hijos",
+                ));
+            }
+            if pe.deficit > 0 {
+                if parents.len() != 1 {
+                    return Err(MempoolError::Package(
+                        "con un padre por debajo de la base, ningún otro padre sin confirmar",
+                    ));
+                }
+                if pe.children.iter().any(|ch| !conflicts.contains(ch)) {
+                    return Err(MempoolError::Package(
+                        "el padre por debajo de la base ya tiene hijo",
+                    ));
+                }
+                if deficit > 0 {
+                    return Err(MempoolError::LowFee);
+                }
+                tip = tip.checked_sub(pe.deficit).ok_or(MempoolError::LowFee)?;
+                sponsor_of = Some(*pid);
+            }
+        }
         Ok(Checked {
             size: tx.to_bytes().len(),
             cost: usize::try_from(tx_cost(&tx)).unwrap_or(usize::MAX),
             fee: fee.0,
             tip,
+            deficit,
+            sponsor_of,
             vsize,
             spent,
             parents,
@@ -545,6 +601,10 @@ impl Mempool {
         ctx: &AcceptCtx,
     ) -> Result<Hash48, MempoolError> {
         let c = self.check(tx, view, ctx, None)?;
+        // Suelta, paga su base (un padre por debajo de ella solo entra con `accept_package`).
+        if c.deficit > 0 {
+            return Err(MempoolError::LowFee);
+        }
         if rate(c.tip, c.vsize) < self.min_rate_scaled() {
             return Err(MempoolError::LowTip);
         }
@@ -552,8 +612,10 @@ impl Mempool {
         let anc = self.ancestors_of_parents(&c.parents);
         self.check_limits(&anc, c.vsize, (0, 0))?;
         Self::verify_sigs(&c)?;
+        // Si reemplaza al hijo de un padre por debajo de la base y paga a ese mismo padre, el
+        // padre se queda.
         for id in &evict {
-            self.remove_one(id, true);
+            self.remove_keep(id, true, c.sponsor_of);
         }
         let id = c.id;
         self.insert(c, ctx.next_height.saturating_sub(1));
@@ -610,8 +672,11 @@ impl Mempool {
     }
 
     /// Acepta un padre y su hijo juntos (CPFP 1+1): el padre puede tener una propina por debajo
-    /// de la mínima si la del par alcanza. Cada uno paga su tarifa base (consenso). El padre no
-    /// puede reemplazar nada; el hijo debe gastar al padre.
+    /// de la mínima si la del par alcanza. El padre puede pagar incluso **menos que su base** si
+    /// el hijo paga la diferencia (L2-4, TRUC 1+1): padre ≤ [`MAX_BELOW_BASE_PARENT_VSIZE`]
+    /// vbytes y sin padres sin confirmar, y el hijo sin otros padres sin confirmar. El hijo
+    /// paga siempre su propia base. El padre no puede reemplazar nada; el hijo debe gastar al
+    /// padre.
     pub fn accept_package(
         &mut self,
         parent: Transaction,
@@ -631,9 +696,32 @@ impl Mempool {
         if !p.conflicts.is_empty() {
             return Err(MempoolError::Package("el padre choca con la mempool"));
         }
-        let c = self.check(child, view, ctx, Some((&pid, &p.tx)))?;
+        let mut c = self.check(child, view, ctx, Some((&pid, &p.tx)))?;
         if !c.conflicts.is_empty() {
             return Err(MempoolError::Package("el hijo choca con la mempool"));
+        }
+        if c.deficit > 0 {
+            return Err(MempoolError::LowFee);
+        }
+        if p.deficit > 0 {
+            if p.vsize > MAX_BELOW_BASE_PARENT_VSIZE {
+                return Err(MempoolError::Package(
+                    "padre por debajo de la base de más de 10 000 vbytes",
+                ));
+            }
+            if !p.parents.is_empty() {
+                return Err(MempoolError::Package(
+                    "padre por debajo de la base con padres sin confirmar",
+                ));
+            }
+            if c.parents.len() != 1 {
+                return Err(MempoolError::Package(
+                    "el hijo de un padre por debajo de la base tiene otros padres sin confirmar",
+                ));
+            }
+            // Σ tarifa ≥ base · Σ vsize: el hijo cubre lo que le falta al padre.
+            c.tip = c.tip.checked_sub(p.deficit).ok_or(MempoolError::LowFee)?;
+            c.sponsor_of = Some(pid);
         }
         let pkg_rate = rate(c.tip.saturating_add(p.tip), c.vsize.saturating_add(p.vsize));
         if pkg_rate < self.min_rate_scaled() {
@@ -695,6 +783,8 @@ impl Mempool {
             cost: c.cost,
             vsize: c.vsize,
             tip: c.tip,
+            deficit: c.deficit,
+            sponsor_of: c.sponsor_of,
             fee: c.fee,
             wtxid,
             height,
@@ -718,6 +808,13 @@ impl Mempool {
     /// Saca `id`. `with_descendants`: también sus descendientes (desalojo, reemplazo,
     /// conflicto); si no, es una tx minada y sus descendientes se quedan.
     fn remove_one(&mut self, id: &Hash48, with_descendants: bool) {
+        self.remove_keep(id, with_descendants, None);
+    }
+
+    /// Como [`Self::remove_one`]. Además, un padre por debajo de la base que se queda sin el
+    /// hijo que lo pagaba sale también, salvo `keep` (un reemplazo de ese hijo que lo paga); y
+    /// si el que sale es el padre (minado), su hijo recupera la propina que le cubría.
+    fn remove_keep(&mut self, id: &Hash48, with_descendants: bool, keep: Option<Hash48>) {
         let mut gone: HashSet<Hash48> = HashSet::from([*id]);
         if with_descendants {
             gone.extend(self.descendants(id));
@@ -727,10 +824,27 @@ impl Mempool {
             affected.extend(self.ancestors(g));
             affected.extend(self.descendants(g));
         }
+        let mut orphaned = Vec::new();
         for g in &gone {
             let Some(e) = self.entries.remove(g) else {
                 continue;
             };
+            if let Some(pid) = e.sponsor_of
+                && !gone.contains(&pid)
+                && Some(pid) != keep
+            {
+                orphaned.push(pid);
+            }
+            if e.deficit > 0 {
+                for ch in &e.children {
+                    if let Some(ce) = self.entries.get_mut(ch)
+                        && ce.sponsor_of == Some(*g)
+                    {
+                        ce.tip = ce.tip.saturating_add(e.deficit);
+                        ce.sponsor_of = None;
+                    }
+                }
+            }
             self.by_desc.remove(&(e.desc_score(), *g));
             for i in &e.tx.inputs {
                 if self.spends.get(&i.prevout) == Some(g) {
@@ -753,6 +867,9 @@ impl Mempool {
         }
         for a in affected.difference(&gone) {
             self.recompute(a);
+        }
+        for pid in orphaned {
+            self.remove_keep(&pid, true, None);
         }
     }
 
@@ -839,12 +956,28 @@ impl Mempool {
     /// propina alta arrastra a su padre: CPFP). Sin pasar de `max_bytes` **de costo** (C23: los
     /// bytes, con el mínimo por firma ML-DSA-87, igual que el consenso) y solo tx que pagan la
     /// base `base_fee` vigente (pudo subir después de aceptarlas): una que no la paga se queda
-    /// afuera con todos sus descendientes. Salen en orden: cada padre antes que sus hijos.
+    /// afuera con todos sus descendientes. Un padre por debajo de la base va solo con su hijo y
+    /// si entre los dos la pagan. Salen en orden: cada padre antes que sus hijos.
     pub fn select(&self, max_bytes: usize, base_fee: u64) -> Vec<Transaction> {
-        // Fuera: las que no pagan la base y sus descendientes.
+        // Fuera: las que no pagan la base y sus descendientes. Un padre por debajo de la base
+        // y su hijo se miran juntos: Σ tarifa ≥ base · Σ vsize.
         let mut excluded = HashSet::new();
         for (id, e) in &self.entries {
-            if e.fee < base_fee.saturating_mul(e.vsize) {
+            let pays = if e.deficit > 0 {
+                e.children
+                    .iter()
+                    .filter_map(|c| self.entries.get(c))
+                    .find(|c| c.sponsor_of == Some(*id))
+                    .is_some_and(|c| {
+                        e.fee.saturating_add(c.fee)
+                            >= base_fee.saturating_mul(e.vsize.saturating_add(c.vsize))
+                    })
+            } else if e.sponsor_of.is_some() {
+                true
+            } else {
+                e.fee >= base_fee.saturating_mul(e.vsize)
+            };
+            if !pays {
                 excluded.insert(*id);
                 excluded.extend(self.descendants(id));
             }
@@ -867,7 +1000,13 @@ impl Mempool {
         };
         let mut heap: BTreeSet<(u64, Hash48)> = BTreeSet::new();
         let mut score_of: HashMap<Hash48, u64> = HashMap::new();
-        for id in self.entries.keys().filter(|i| !excluded.contains(*i)) {
+        // Un padre por debajo de la base nunca va solo: entra como ancestro de su hijo.
+        for id in self
+            .entries
+            .iter()
+            .filter(|(i, e)| !excluded.contains(*i) && e.deficit == 0)
+            .map(|(i, _)| i)
+        {
             let (s, _) = pkg_score(id, &selected);
             heap.insert((s, *id));
             score_of.insert(*id, s);

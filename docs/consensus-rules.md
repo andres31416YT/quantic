@@ -13,7 +13,7 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C7 | Tiempo > mediana de 11 anteriores y ≤ reloj + 10 min | `validation.rs` |
 | C8 | Tamaño ≤ clamp(1,25 · mediana 720, 4 MB, 8 MB); penalización cuadrática sobre la mediana. El límite y la penalización miden el **costo** del bloque (C23); la mediana, los bytes | `blocksize.rs` |
 | C9 | Coinbase: primera y única; `lock_time` = altura; madurez 100 bloques | `validation.rs` |
-| C10 | Tarifa ≥ base · vsize; la base se quema. base' = base + Δ, Δ = base·(B − O)/O/8 con divisiones enteras truncadas hacia cero, B = **bytes** del bloque padre (no vbytes), O = límite duro vigente para el bloque hijo / 2 (bytes). Si B > O, Δ ≥ +1; si B < O, Δ ≤ −1; la base nunca baja de 1 quanta/vB. El bloque 1 usa la base mínima. Vector: `spec/vectors/base_fee.json` | `fees.rs`, `quantic-chainstate/src/chain.rs` |
+| C10 | Por bloque (L2-4): Σ tarifa ≥ base · Σ vsize sobre las tx no coinbase; se quema exactamente base · Σ vsize y el resto son propinas. Ninguna tx puede tener tarifa negativa. Ver [Quema por bloque](#quema-por-bloque-c10). base' = base + Δ, Δ = base·(B − O)/O/8 con divisiones enteras truncadas hacia cero, B = **bytes** del bloque padre (no vbytes), O = límite duro vigente para el bloque hijo / 2 (bytes). Si B > O, Δ ≥ +1; si B < O, Δ ≤ −1; la base nunca baja de 1 quanta/vB. El bloque 1 usa la base mínima. Vectores: `spec/vectors/base_fee.json` (`bloques` y `quema_por_bloque`) | `fees.rs`, `validation.rs`, `quantic-chainstate/src/chain.rs` |
 | C11 | Hoja 0x01: Schnorr y ML-DSA-87 válidas con el combinador no separable | `quantic-crypto/src/hybrid.rs`, `quantic-script/src/verify.rs` |
 | C12 | Hoja 0x02 (SLH-DSA): solo con la válvula de emergencia activa | `quantic-script/src/verify.rs` |
 | C13 | Commit = salida de valor 0 con `commitment` = clave `H("Quantic/commit-key" ‖ hash_hoja)` y, solo en esas salidas, 48 B más con `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`; no entra al UTXO. Con la válvula activa (`emergency_from_height`, hoy `None` en todas las redes), cada tx que gasta una hoja con llaves híbridas (`Leaf::needs_commit_reveal()`: la hoja A y la 0x03) exige que el commit pendiente **más antiguo** de su clave (altura, luego posición en el bloque) sea su `C` y tenga ≥ 21 bloques. Lo consume (uno por tx; una segunda tx de la misma hoja en el bloque se rechaza). Hasta 8 pendientes por clave; los siguientes se ignoran. Se deshace con el bloque. Vector: `spec/vectors/commit_reveal.json` | `commit_reveal.rs`, `validation.rs`, `quantic-chainstate/src/lib.rs` |
@@ -154,3 +154,28 @@ Ninguna hoja puede meter más firmas ML-DSA-87 por bloque que la 0x01.
 Medido (`crates/quantic-testkit/tests/peor_bloque.rs`): el peor bloque de 8 MB con hojas 0x01
 verifica 1 083 firmas. Sin esta regla, uno con entradas 0x03 12-de-12 y el hueco final lleno de
 0x01 verificaba 1 085; con la regla, como mucho 1 083.
+
+## Quema por bloque (C10)
+
+Desde L2-4 la tarifa base se cobra al **bloque**, no a cada tx. Sirve para confirmar tx firmadas
+de antemano (cierres de canal, compromisos) aunque la base haya subido desde que se firmaron:
+un hijo paga lo que le falta al padre.
+
+- Para cada tx no coinbase, `tarifa = Σ entradas − Σ salidas`. Si es negativa, el bloque es
+  inválido (`BadAmounts`), aunque el total alcance.
+- `quemado = base · Σ vsize` (exacto) y `propinas = Σ tarifa − quemado`. Si `Σ tarifa` no
+  alcanza, o si algún producto o suma desborda `u64`, el bloque es inválido (`FeeBelowBase`).
+- La coinbase puede cobrar como mucho `subsidio penalizado + propinas`.
+- **Mismo resultado de antes** cuando cada tx paga su base: `quemado` y `propinas` son las sumas
+  tx por tx (prueba de propiedad en `fees.rs` y `tests/quema_por_bloque.rs`).
+- **Por qué no baja ninguna defensa:** lo quemado por bloque sigue siendo `base · Σ vsize`, el
+  mismo número de antes. Llenar un bloque cuesta lo mismo, y el minero que mete una tx en cero la
+  paga de sus propinas. Es una regla más laxa que la anterior (un bloque viejo sigue siendo
+  válido; uno nuevo puede no serlo para un nodo viejo), así que es un hard fork; no hay red
+  lanzada.
+- **Mempool (política):** una tx suelta sigue pagando su base (`LowFee`). Por debajo de la base
+  solo entra un padre en un paquete 1+1 (patrón TRUC/v3): padre ≤ 10 000 vbytes y sin padres sin
+  confirmar; un solo hijo, que paga su base y lo que le falta al padre, deja propina ≥ la mínima
+  sobre los dos, no tiene otros padres sin confirmar ni hijos propios. La plantilla toma padre e
+  hijo juntos o ninguno. Si sale el hijo, sale el padre; un reemplazo del hijo que lo sigue
+  pagando lo conserva.
