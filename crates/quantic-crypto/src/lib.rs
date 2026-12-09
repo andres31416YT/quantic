@@ -14,6 +14,9 @@ pub mod rng;
 pub mod schnorr;
 pub mod slhdsa;
 
+#[cfg(test)]
+mod kat;
+
 use thiserror::Error;
 
 /// Error criptográfico genérico. No da detalles a propósito (evita oráculos).

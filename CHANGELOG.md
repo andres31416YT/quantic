@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Vectores oficiales (M0-10): ACVP del NIST y Wycheproof de C2SP para ML-DSA-87 (llaves,
+  verificación con contexto, 241 casos límite y firma determinista byte a byte), ML-KEM-1024
+  (llaves, encapsulación con chequeo de módulo, decapsulación con rechazo implícito) y
+  SLH-DSA-SHA2-256s/192s (llaves y verificación). Procedencia y sumas SHA3-384 en
+  `spec/vectors/kat/README.md`. Prueba diferencial entre RustCrypto y libcrux (más de 10.000
+  casos), corre en el CI con `dual-verify`. Fuzzing: objetivo `mldsa_differential`.
 - RPC restante (M0-7): `getblock` (verbosidad 0/1/2), `getrawtransaction` (mempool o, con el
   id del bloque, confirmada; sin índice de transacciones), `getrawmempool` y `gettxout`. Errores
   claros para bloques podados o de los que solo hay encabezado.

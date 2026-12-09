@@ -3065,6 +3065,7 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "quantic-primitives",
+ "serde_json",
  "sha2",
  "sha3",
  "slh-dsa",

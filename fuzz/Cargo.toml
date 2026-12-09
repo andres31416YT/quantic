@@ -15,6 +15,7 @@ quantic-script = { path = "../crates/quantic-script" }
 quantic-consensus = { path = "../crates/quantic-consensus" }
 quantic-mempool = { path = "../crates/quantic-mempool" }
 quantic-node = { path = "../crates/quantic-node" }
+quantic-crypto = { path = "../crates/quantic-crypto", features = ["dual-verify"] }
 ruint = "1"
 
 [[bin]]
@@ -78,5 +79,11 @@ bench = false
 [[bin]]
 name = "compact_block"
 path = "fuzz_targets/compact_block.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mldsa_differential"
+path = "fuzz_targets/mldsa_differential.rs"
 test = false
 doc = false

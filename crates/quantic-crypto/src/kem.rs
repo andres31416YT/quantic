@@ -38,6 +38,39 @@ fn combine(ss_k: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> SharedSecret {
     out
 }
 
+/// Llave de decapsulación desde la semilla `d ‖ z` de 64 bytes (FIPS 203, ML-KEM.KeyGen_internal).
+pub(crate) fn dk_from_seed(seed: &[u8; 64]) -> DecapsulationKey<MlKem1024> {
+    DecapsulationKey::<MlKem1024>::from_seed(Seed::from(*seed))
+}
+
+/// Encapsula con la aleatoriedad `m` dada. La llave se comprueba antes: `new_from_slice` aplica
+/// la comprobación de módulo de FIPS 203 §7.2. Fuera de las pruebas, `m` es aleatorio.
+pub(crate) fn encapsulate(
+    ek: &[u8],
+    m: &[u8; 32],
+) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), CryptoError> {
+    let ek =
+        EncapsulationKey::<MlKem1024>::new_from_slice(ek).map_err(|_| CryptoError::InvalidKey)?;
+    let m: B32 = (*m).into();
+    let (ct, ss) = ek.encapsulate_deterministic(&m);
+    let mut out = Zeroizing::new([0u8; 32]);
+    out.copy_from_slice(&ss);
+    Ok((ct.to_vec(), out))
+}
+
+/// Decapsula (con rechazo implícito: un texto cifrado alterado da un secreto pseudoaleatorio,
+/// no un error). Solo falla si el largo no es el de ML-KEM-1024.
+pub(crate) fn decapsulate(
+    dk: &DecapsulationKey<MlKem1024>,
+    ct: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    let ct = Ciphertext::<MlKem1024>::try_from(ct).map_err(|_| CryptoError::Decrypt)?;
+    let ss = dk.decapsulate(&ct);
+    let mut out = Zeroizing::new([0u8; 32]);
+    out.copy_from_slice(&ss);
+    Ok(out)
+}
+
 /// Estado del iniciador entre el mensaje 1 y el 2.
 pub struct Initiator {
     dk: DecapsulationKey<MlKem1024>,
@@ -49,7 +82,7 @@ impl Initiator {
     /// Genera llaves efímeras y el mensaje 1.
     pub fn start() -> Result<(Self, Vec<u8>), CryptoError> {
         let seed = Zeroizing::new(rng::array::<64>()?);
-        let dk = DecapsulationKey::<MlKem1024>::from_seed(Seed::from(*seed));
+        let dk = dk_from_seed(&seed);
         let x_sk = StaticSecret::from(rng::array::<32>()?);
         let x_pk = XPublic::from(&x_sk);
         let mut msg = dk.encapsulation_key().to_bytes().to_vec();
@@ -63,14 +96,18 @@ impl Initiator {
             return Err(CryptoError::Decrypt);
         }
         let (ct, xr) = msg2.split_at(MLKEM_CT_LEN);
-        let ct = Ciphertext::<MlKem1024>::try_from(ct).map_err(|_| CryptoError::Decrypt)?;
-        let ss_k = self.dk.decapsulate(&ct);
+        let ss_k = decapsulate(&self.dk, ct)?;
         let xr: [u8; 32] = xr.try_into().map_err(|_| CryptoError::Decrypt)?;
         let ss_x = self.x_sk.diffie_hellman(&XPublic::from(xr));
         if !ss_x.was_contributory() {
             return Err(CryptoError::InvalidKey);
         }
-        Ok(combine(&ss_k, ss_x.as_bytes(), &xr, self.x_pk.as_bytes()))
+        Ok(combine(
+            &ss_k[..],
+            ss_x.as_bytes(),
+            &xr,
+            self.x_pk.as_bytes(),
+        ))
     }
 }
 
@@ -80,11 +117,7 @@ pub fn respond(msg1: &[u8]) -> Result<(Vec<u8>, SharedSecret), CryptoError> {
         return Err(CryptoError::InvalidKey);
     }
     let (ek, xi) = msg1.split_at(MLKEM_EK_LEN);
-    // `new_from_slice` aplica la comprobación de módulo de FIPS 203 §7.2.
-    let ek =
-        EncapsulationKey::<MlKem1024>::new_from_slice(ek).map_err(|_| CryptoError::InvalidKey)?;
-    let m: B32 = rng::array::<32>()?.into();
-    let (ct, ss_k) = ek.encapsulate_deterministic(&m);
+    let (ct, ss_k) = encapsulate(ek, &rng::array::<32>()?)?;
     let xi: [u8; 32] = xi.try_into().map_err(|_| CryptoError::InvalidKey)?;
     let x_sk = StaticSecret::from(rng::array::<32>()?);
     let x_pk = XPublic::from(&x_sk);
@@ -92,7 +125,7 @@ pub fn respond(msg1: &[u8]) -> Result<(Vec<u8>, SharedSecret), CryptoError> {
     if !ss_x.was_contributory() {
         return Err(CryptoError::InvalidKey);
     }
-    let ss = combine(&ss_k, ss_x.as_bytes(), x_pk.as_bytes(), &xi);
+    let ss = combine(&ss_k[..], ss_x.as_bytes(), x_pk.as_bytes(), &xi);
     let mut msg2 = ct.to_vec();
     msg2.extend_from_slice(x_pk.as_bytes());
     Ok((msg2, ss))
