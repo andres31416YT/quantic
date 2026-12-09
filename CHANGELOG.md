@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   que existan los servidores); semillas DNS a los 11 s, todas a la vez y aceptadas solo con DNSSEC
   válido (máx. 256 por semilla); lista fija a los 60 s. Opciones `dnsseed` y `fixedseeds`. Un binario
   de producción de mainnet no arranca sin ≥ 3 semillas DNS o ≥ 6 fijas.
+- Cadena (M0-1): índice de bloques con trabajo acumulado, estado (`FAILED`/`FAILED_CHILD`),
+  punteros de salto, localizador y persistencia; `activate_best_chain` con `reorg::choose` (máx. 20
+  bloques, si no modo seguro persistido; doble trabajo para ramas ocultas) y checkpoints.
+  Génesis de regtest; mainnet y testnet sin génesis hasta la ceremonia (SUPUESTO S4).
+- RPC: `getbestblockhash`, `getblockhash`, `getblockheader`, `getchaintips` y `generatetoaddress`
+  (solo regtest).
 - `quantic-seeder`: sembrador DNS con rastreador P2P, disponibilidad en ventanas de 2 h a 1 mes y zona
   firmada con DNSSEC (≤ 25 respuestas, ≤ 2 por grupo, TTL 60 s). Dockerfile y servicio de compose.
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,

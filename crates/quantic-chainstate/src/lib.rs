@@ -4,6 +4,11 @@
 //! [`ChainState::undo_block`], cada uno en **un** lote atómico de almacenamiento.
 #![forbid(unsafe_code)]
 
+pub mod chain;
+pub mod index;
+
+pub use chain::{Chain, ChainError};
+
 use std::sync::Arc;
 
 use quantic_consensus::{
@@ -74,6 +79,16 @@ impl ChainState {
         let id = Hash48::decode(&mut r)?;
         let h = u64::from_le_bytes(r.array()?);
         Ok(Some((id, h)))
+    }
+
+    /// Fija el génesis como punta (no toca el UTXO: su coinbase no se puede gastar).
+    pub fn set_genesis(&self, id: &Hash48) -> Result<(), ChainStateError> {
+        self.store.write(vec![Op::Put(
+            Column::Meta,
+            b"tip".to_vec(),
+            [id.0.as_slice(), &0u64.to_le_bytes()].concat(),
+        )])?;
+        Ok(())
     }
 
     /// Altura de la punta (0 sin bloques).

@@ -41,6 +41,9 @@ pub struct ChainParams {
     pub asert_half_life: u64,
     /// Objetivo máximo (dificultad mínima) en formato compacto.
     pub pow_limit_bits: u32,
+    /// Sin ajuste de dificultad: todo bloque usa `pow_limit_bits`. **Solo regtest**, para minar
+    /// a demanda sin que ASERT endurezca la red local.
+    pub pow_no_retarget: bool,
     /// Límite inferior del bloque adaptativo, bytes.
     pub min_block_bytes: u64,
     /// Límite superior del bloque adaptativo, bytes.
@@ -85,6 +88,7 @@ impl ChainParams {
             target_spacing: 120,
             asert_half_life: 2 * 24 * 3600,
             pow_limit_bits: 0x1d00_ffff,
+            pow_no_retarget: false,
             min_block_bytes: 4_000_000,
             max_block_bytes: 8_000_000,
             block_median_window: 720,
@@ -122,6 +126,7 @@ impl ChainParams {
             default_port: 29733,
             hrp: "rqt",
             pow_limit_bits: 0x207f_ffff,
+            pow_no_retarget: true,
             checkpoint_threshold: 0,
             allow_same_netgroup: true,
             dns_seeds: &[],

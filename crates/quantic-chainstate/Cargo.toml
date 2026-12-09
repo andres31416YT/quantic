@@ -13,6 +13,11 @@ quantic-consensus.workspace = true
 quantic-storage.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true
+ruint.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

@@ -533,7 +533,7 @@ Propuesta de hoja de ruta; sin fechas hasta estimar la fase 0. Cada fase empieza
 
 Los identificadores M0-n son los que citan los comentarios del código.
 
-- [ ] **M0-1** Índice de bloques con trabajo acumulado y punta activa (`quantic-chainstate/src/index.rs`), conectado a `reorg::choose` y al modo seguro.
+- [x] **M0-1** Índice de bloques con trabajo acumulado y punta activa (`quantic-chainstate/src/index.rs`), conectado a `reorg::choose` y al modo seguro.
 - [ ] **M0-2** Sincronización por encabezados con localizador y descarga paralela de bloques.
 - [ ] **M0-3** Bloques compactos obligatorios (ids cortos SipHash de 8 B, `getblocktxn`).
 - [ ] **M0-4** Poda (mínimo 2 días de bloques, 11.520 MB) y modo archivo.

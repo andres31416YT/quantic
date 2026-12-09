@@ -1,15 +1,16 @@
 //! Estado compartido del nodo y backend RPC.
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
-use quantic_chainstate::ChainState;
+use quantic_chainstate::{
+    Chain,
+    chain::{ChainTip, TipStatus},
+    index::BlockIndexEntry,
+};
 use quantic_consensus::ChainParams;
 use quantic_mempool::Mempool;
 use quantic_p2p::{connman::ConnMan, peer::unix_now};
-use quantic_primitives::{Decodable, Transaction};
+use quantic_primitives::{Decodable, Hash48, Transaction};
 use quantic_rpc::{RpcBackend, RpcError};
 use serde_json::{Value, json};
 
@@ -17,14 +18,12 @@ use serde_json::{Value, json};
 pub struct Node {
     /// Parámetros de la red.
     pub params: ChainParams,
-    /// Estado de la cadena.
-    pub chain: ChainState,
+    /// Cadena: índice, UTXO y elección de la mejor punta.
+    pub chain: Mutex<Chain>,
     /// Mempool.
     pub mempool: Mutex<Mempool>,
     /// Tarifa base vigente.
     pub base_fee: Mutex<u64>,
-    /// Modo seguro: una rama con más trabajo diverge > 20 bloques. No se confirman pagos.
-    pub safe_mode: AtomicBool,
     /// Gestor de conexiones P2P.
     pub connman: Arc<ConnMan>,
 }
@@ -33,16 +32,15 @@ impl Node {
     /// Nuevo nodo.
     pub fn new(
         params: ChainParams,
-        chain: ChainState,
+        chain: Chain,
         mempool_bytes: usize,
         connman: Arc<ConnMan>,
     ) -> Arc<Self> {
         Arc::new(Self {
             params,
-            chain,
+            chain: Mutex::new(chain),
             mempool: Mutex::new(Mempool::new(mempool_bytes)),
             base_fee: Mutex::new(quantic_consensus::fees::MIN_BASE_FEE),
-            safe_mode: AtomicBool::new(false),
             connman,
         })
     }
@@ -51,13 +49,64 @@ impl Node {
 impl RpcBackend for Node {
     fn call(&self, method: &str, params: &[Value]) -> Result<Value, RpcError> {
         match method {
-            "getblockchaininfo" => Ok(json!({
-                "network": format!("{:?}", self.params.network),
-                "safe_mode": self.safe_mode.load(Ordering::SeqCst),
-                "base_fee": *self.base_fee.lock(),
-            })),
+            "getblockchaininfo" => {
+                let c = self.chain.lock();
+                Ok(json!({
+                    "network": format!("{:?}", self.params.network),
+                    "blocks": c.tip().map(|t| t.height),
+                    "bestblockhash": c.tip().map(|t| t.id.to_string()),
+                    "chainwork": c.tip().map(|t| format!("{:x}", t.chainwork)),
+                    "headers": c.index().len(),
+                    "safe_mode": c.safe_mode().is_some(),
+                    "base_fee": *self.base_fee.lock(),
+                }))
+            }
             "getmempoolinfo" => Ok(json!({ "size": self.mempool.lock().len() })),
-            "getsafemode" => Ok(json!(self.safe_mode.load(Ordering::SeqCst))),
+            "getsafemode" => {
+                let c = self.chain.lock();
+                Ok(match c.safe_mode() {
+                    None => json!(false),
+                    Some(s) => json!({
+                        "fork_height": s.fork_height,
+                        "depth": s.depth,
+                        "candidate": s.candidate.to_string(),
+                    }),
+                })
+            }
+            "getbestblockhash" => self
+                .chain
+                .lock()
+                .tip()
+                .map(|t| json!(t.id.to_string()))
+                .ok_or_else(|| RpcError::invalid("la red no tiene génesis todavía")),
+            "getblockhash" => {
+                let h = params
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| RpcError::invalid("falta la altura"))?;
+                self.chain
+                    .lock()
+                    .hash_at(h)
+                    .map(|id| json!(id.to_string()))
+                    .ok_or_else(|| RpcError::invalid("altura fuera de la cadena activa"))
+            }
+            "getblockheader" => {
+                let id = hash_param(params, 0)?;
+                let c = self.chain.lock();
+                let e = c
+                    .entry(&id)
+                    .ok_or_else(|| RpcError::invalid("bloque desconocido"))?;
+                Ok(header_json(e, c.index().is_active(&id), c.height()))
+            }
+            "getchaintips" => Ok(Value::Array(
+                self.chain
+                    .lock()
+                    .chain_tips()
+                    .iter()
+                    .map(tip_json)
+                    .collect(),
+            )),
+            "generatetoaddress" => self.generate(params),
             "sendrawtransaction" => {
                 let hex_tx = params
                     .first()
@@ -67,10 +116,11 @@ impl RpcBackend for Node {
                 let tx = Transaction::from_bytes(&bytes)
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
                 let fee = *self.base_fee.lock();
+                let chain = self.chain.lock();
                 let id = self
                     .mempool
                     .lock()
-                    .accept(tx, &self.chain, fee)
+                    .accept(tx, chain.state(), fee)
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
                 Ok(json!(id.to_string()))
             }
@@ -124,6 +174,82 @@ impl RpcBackend for Node {
             m => Err(RpcError::not_found(m)),
         }
     }
+}
+
+/// Tope de bloques por llamada a `generatetoaddress`.
+const MAX_GENERATE: u64 = 1_000;
+
+impl Node {
+    /// `generatetoaddress n dirección` (solo regtest).
+    fn generate(&self, params: &[Value]) -> Result<Value, RpcError> {
+        if !self.params.pow_no_retarget {
+            return Err(RpcError::invalid(
+                "generatetoaddress solo existe en regtest",
+            ));
+        }
+        let n = params
+            .first()
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::invalid("falta la cantidad de bloques"))?;
+        if n > MAX_GENERATE {
+            return Err(RpcError::invalid(format!(
+                "como mucho {MAX_GENERATE} por llamada"
+            )));
+        }
+        let addr = str_param(params, 1, "dirección")?;
+        let to = quantic_wallet::address::decode(self.params.hrp, addr)
+            .ok_or_else(|| RpcError::invalid("dirección inválida para esta red"))?;
+        let mut out = Vec::new();
+        let mut c = self.chain.lock();
+        for _ in 0..n {
+            let now = unix_now();
+            let b = c
+                .mine_regtest_block(to, now)
+                .map_err(|e| RpcError::invalid(e.to_string()))?;
+            c.process_block(&b, now)
+                .map_err(|e| RpcError::invalid(e.to_string()))?;
+            out.push(json!(quantic_crypto::ids::block_id(&b.header).to_string()));
+        }
+        self.connman.set_tip(c.height());
+        Ok(Value::Array(out))
+    }
+}
+
+fn hash_param(params: &[Value], i: usize) -> Result<Hash48, RpcError> {
+    let s = str_param(params, i, "id de bloque en hex")?;
+    let b = hex::decode(s).map_err(|_| RpcError::invalid("hex inválido"))?;
+    Hash48::from_slice(&b).ok_or_else(|| RpcError::invalid("el id tiene 48 bytes"))
+}
+
+fn header_json(e: &BlockIndexEntry, active: bool, tip_height: u64) -> Value {
+    json!({
+        "hash": e.id.to_string(),
+        "height": e.height,
+        "confirmations": if active { (tip_height - e.height + 1) as i64 } else { -1 },
+        "version": e.header.version,
+        "previousblockhash": e.header.prev_block.to_string(),
+        "merkleroot": e.header.merkle_root.to_string(),
+        "witnessroot": e.header.witness_root.to_string(),
+        "time": e.header.time,
+        "bits": format!("{:08x}", e.header.bits),
+        "nonce": e.header.nonce,
+        "chainwork": format!("{:x}", e.chainwork),
+        "status": e.status,
+    })
+}
+
+fn tip_json(t: &ChainTip) -> Value {
+    json!({
+        "height": t.height,
+        "hash": t.id.to_string(),
+        "branchlen": t.branch_len,
+        "status": match t.status {
+            TipStatus::Active => "active",
+            TipStatus::ValidFork => "valid-fork",
+            TipStatus::HeadersOnly => "headers-only",
+            TipStatus::Invalid => "invalid",
+        },
+    })
 }
 
 fn str_param<'a>(params: &'a [Value], i: usize, what: &str) -> Result<&'a str, RpcError> {

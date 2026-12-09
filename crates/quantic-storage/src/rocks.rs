@@ -2,7 +2,9 @@
 //! LZ4 en UTXO (lecturas calientes), WAL sincronizado al confirmar cada bloque.
 use std::path::Path;
 
-use rocksdb::{ColumnFamilyDescriptor, DB, DBCompressionType, Options, WriteBatch, WriteOptions};
+use rocksdb::{
+    ColumnFamilyDescriptor, DB, DBCompressionType, IteratorMode, Options, WriteBatch, WriteOptions,
+};
 
 use crate::{Column, KvStore, Op, StorageError};
 
@@ -36,6 +38,23 @@ impl RocksStore {
 }
 
 impl KvStore for RocksStore {
+    fn for_each(
+        &self,
+        col: Column,
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError> {
+        let cf = self
+            .db
+            .cf_handle(col.name())
+            .ok_or_else(|| StorageError::Backend("cf".into()))?;
+        for item in self.db.iterator_cf(&cf, IteratorMode::Start) {
+            let (k, v) = item.map_err(err)?;
+            if !f(&k, &v) {
+                break;
+            }
+        }
+        Ok(())
+    }
     fn get(&self, col: Column, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
         let cf = self
             .db
