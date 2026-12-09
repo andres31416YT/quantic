@@ -1,0 +1,95 @@
+# Testnet pública (borrador)
+
+**Estado: borrador.** Describe la fase 1 de la hoja de ruta (`especificacion-repositorio.md`).
+No crea el génesis de testnet ni cambia `params.rs`. Hoy `genesis()` devuelve `None` para
+testnet y el nodo corre sin cadena. El génesis se crea en su propia ceremonia
+([`ceremonia-genesis.md`](ceremonia-genesis.md)) y solo con autorización explícita.
+
+**Puerta de entrada:** la de la fase 0, es decir auditoría externa de `crypto`, `script`,
+`consensus` y `chainstate` sin hallazgos críticos abiertos ([`audit-scope.md`](audit-scope.md)).
+
+## 1. Parámetros
+
+Testnet hereda **todo** de mainnet (`ChainParams::testnet()` usa `..Self::mainnet()`), salvo:
+
+| Parámetro | Mainnet | Testnet |
+|---|---|---|
+| Bytes mágicos | `QTI\x01` | `QTI\x02` |
+| Puerto P2P | 9733 | 19733 |
+| Prefijo de direcciones | `qt` | `tqt` |
+
+Las reglas de consenso, ASERT (120 s, vida media 12 h), el límite adaptativo (4–8 MB), la tarifa
+base, el costo por firma, la reorganización máxima (20), los checkpoints (5 de 7, cada 30
+bloques, caducan a 262.800) y la emisión son los de mainnet. Esa es la intención: lo que se mide
+en testnet tiene que valer para mainnet.
+
+Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
+
+- **Génesis:** hora y mensaje, con la ceremonia de testnet.
+- **Custodios de prueba:** 7 llaves con `quantic-ckp`. Sin ellas, el umbral 5 hace imposible
+  cualquier checkpoint y esa defensa no se prueba. Los criterios de S4 se relajan (pueden ser
+  miembros del proyecto), pero se sigue el procedimiento completo para ensayarlo.
+- **Semillas:** al menos 3 semillas DNS con DNSSEC y 6 direcciones fijas (`seeder.md`). El
+  mínimo solo lo exige el binario de mainnet, pero testnet lo cumple igual.
+- **Minería fusionada:** con la testnet de Bitcoin (`getauxblock` / `submitauxblock`,
+  `mineria-fusionada.md`). Hay que decidir con cuál (hoy, testnet4).
+
+## 2. Qué se prueba en la fase 1
+
+- Minería fusionada real con pools piloto, y el ajuste de ASERT cuando el hashrate entra y sale.
+- El límite adaptativo y la tarifa base con carga real y con spam deliberado.
+- La ceremonia de checkpoints de prueba, la emisión cada 30 bloques y la rotación de custodios
+  por hard fork (ensayo).
+- Carteras de terceros, un explorador de bloques y un grifo (*faucet*) con tope por dirección y
+  por IP.
+- Canales L2 sobre hojas 0x03 (`l2.md`) entre implementaciones distintas.
+- Reorganizaciones provocadas: hasta 20 bloques, y el modo seguro por encima de eso.
+- Poda, presincronización de encabezados y nodos en Linux, macOS y Windows.
+
+## 3. Qué se monitorea
+
+Al menos 5 nodos de monitoreo en 3 regiones y 2 sistemas operativos, más los de quien quiera
+sumarse. Cada uno consulta su RPC cada minuto y guarda la serie; los avisos van a un canal
+público.
+
+| Señal | Cómo se mide | Aviso |
+|---|---|---|
+| **Bifurcaciones** | `getchaintips`: ramas `valid-fork` e `invalid`. Comparar `getbestblockhash` y `getblockhash <h>` entre nodos a la misma altura | Dos nodos con puntas distintas a la misma altura por más de 2 bloques. Cualquier rama `invalid` que otro nodo tenga como `active` es una **división de consenso** |
+| **Reorganizaciones** | Profundidad de cada cambio de punta (registro del nodo y `getchaintips`); `getsafemode` | Cualquiera ≥ 3 bloques. Modo seguro activo (> 20 bloques, o rama oculta sin 2× trabajo) |
+| **Tiempo entre bloques** | `time` de `getblockheader` en la cadena activa: media, mediana y p99 por ventanas de 1 h, 24 h y 7 días; `bits` | Media de 24 h fuera de 90–150 s. Un hueco de más de 30 min |
+| **Tamaño de la mempool** | `getmempoolinfo` (transacciones y bytes), `getblockchaininfo` (tarifa base), `estimatefee` | Mempool por encima de la mitad de su tope durante más de 1 h. Diferencia de más de 20 % entre nodos (problema de retransmisión) |
+| **Pares por nodo** | `getconnectioncount` y `getpeerinfo` (entrantes, salientes, tipo, versión) | Un nodo con menos de 10 salientes; más de 2 salientes en el mismo /16; versiones de protocolo mezcladas |
+| Checkpoints | `getcheckpointstatus`: último checkpoint, firmantes, si está en la cadena activa | Más de 2 h sin checkpoint nuevo. Uno que no esté en la cadena activa |
+| Minería fusionada | Proporción de bloques con AuxPoW, y por pool (identificado en la coinbase del bloque padre de Bitcoin) | Un pool con más del 40 % en 24 h |
+
+Hoy no hay una herramienta de monitoreo en el repositorio: estas consultas usan la RPC
+existente (`rpc.md`). Escribirla es una tarea de la fase 1.
+
+## 4. Política de reinicio
+
+Reiniciar testnet significa un génesis nuevo, con una ceremonia y una autorización nuevas. Solo
+se hace si una división de consenso deja la red sin arreglo posible, o si un hard fork planeado
+no se puede ensayar de otra forma. Se avisa con al menos 2 semanas, salvo emergencia. Las
+monedas de testnet no tienen valor y no se migran.
+
+## 5. Criterios de salida de la fase 1
+
+La fase 1 termina, y se puede preparar la ceremonia de mainnet, cuando se cumplen **todos**:
+
+1. **3 meses seguidos sin división de consenso.** Una división es que dos nodos con versiones
+   publicadas y reglas que deberían coincidir acepten bloques distintos como válidos (una rama
+   `invalid` en uno es `active` en otro), o que un bloque válido según `consensus-rules.md` sea
+   rechazado. Si ocurre, el reloj vuelve a cero cuando se publica el arreglo. Las
+   reorganizaciones normales y el modo seguro no la reinician, salvo que vengan de una división.
+2. **Segunda auditoría externa** sin hallazgos críticos abiertos. Cubre lo que cambió desde la
+   primera, y además lo que la primera dejó fuera: P2P y transporte, RPC, cartera, mempool,
+   sembrador y `quantic-ckp`.
+3. Pools que suman al menos el **10 % del hashrate de BTC** comprometidos a la minería
+   fusionada en mainnet (lo pide la hoja de ruta).
+
+Además, antes de pasar a mainnet:
+
+- Ningún aviso de bifurcación ni de reorganización ≥ 3 sin explicar en los últimos 30 días.
+- La media de 30 días del tiempo entre bloques está entre 110 y 130 s.
+- Cada checkpoint de prueba de los últimos 30 días salió a tiempo, firmado por al menos 5
+  custodios.
