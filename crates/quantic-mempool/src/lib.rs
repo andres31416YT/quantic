@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use quantic_consensus::{UtxoView, fees::split_fee};
 use quantic_crypto::ids;
-use quantic_primitives::{Amount, Encodable, Hash48, OutPoint, Transaction, TxOut};
+use quantic_primitives::{Amount, Block, Encodable, Hash48, OutPoint, Transaction, TxOut};
 use quantic_script::{ScriptFlags, verify_input};
 use thiserror::Error;
 
@@ -48,6 +48,13 @@ pub enum MempoolError {
     Full,
 }
 
+impl MempoolError {
+    /// ¿Inválida por consenso (y no solo por política)? Un par que la retransmite se castiga.
+    pub fn is_consensus_invalid(&self) -> bool {
+        matches!(self, MempoolError::BadSignature)
+    }
+}
+
 /// Entrada de la mempool.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -59,6 +66,10 @@ pub struct Entry {
     pub vsize: u64,
     /// Propina total (tarifa − base · vsize al aceptarla).
     pub tip: u64,
+    /// Tarifa total (base + propina).
+    pub fee: u64,
+    /// wtxid (con testigos): identifica la tx en la retransmisión.
+    pub wtxid: Hash48,
 }
 
 impl Entry {
@@ -72,6 +83,7 @@ pub struct Mempool {
     entries: HashMap<Hash48, Entry>,
     by_rate: BTreeSet<(u64, Hash48)>,
     spends: HashMap<OutPoint, Hash48>,
+    by_wtxid: HashMap<Hash48, Hash48>,
     bytes: usize,
     max_bytes: usize,
 }
@@ -89,6 +101,7 @@ impl Mempool {
             entries: HashMap::new(),
             by_rate: BTreeSet::new(),
             spends: HashMap::new(),
+            by_wtxid: HashMap::new(),
             bytes: 0,
             max_bytes,
         }
@@ -102,6 +115,43 @@ impl Mempool {
     /// ¿Vacía?
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Vacía la mempool (mantiene el tope).
+    pub fn clear(&mut self) {
+        *self = Self::new(self.max_bytes);
+    }
+
+    /// Bytes ocupados.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Entrada por txid.
+    pub fn get(&self, txid: &Hash48) -> Option<&Entry> {
+        self.entries.get(txid)
+    }
+
+    /// Entrada por wtxid.
+    pub fn get_by_wtxid(&self, wtxid: &Hash48) -> Option<&Entry> {
+        self.by_wtxid.get(wtxid).and_then(|id| self.entries.get(id))
+    }
+
+    /// ¿Está esa wtxid?
+    pub fn contains_wtxid(&self, wtxid: &Hash48) -> bool {
+        self.by_wtxid.contains_key(wtxid)
+    }
+
+    /// Bloque conectado: salen las tx minadas y las que gastan algo que el bloque gastó.
+    pub fn remove_for_block(&mut self, b: &Block) {
+        for tx in &b.txs {
+            self.remove(&ids::txid(tx));
+            for i in &tx.inputs {
+                if let Some(other) = self.spends.get(&i.prevout).copied() {
+                    self.remove(&other);
+                }
+            }
+        }
     }
 
     /// Valida y acepta una transacción.
@@ -138,6 +188,7 @@ impl Mempool {
         let fee = in_sum.checked_sub(out_sum).ok_or(MempoolError::LowFee)?;
         let vsize = tx.vsize() as u64;
         let (_, tip) = split_fee(fee.0, vsize, base_fee).ok_or(MempoolError::LowFee)?;
+        let fee = fee.0;
         if tip < MIN_RELAY_TIP.saturating_mul(vsize) {
             return Err(MempoolError::LowFee);
         }
@@ -152,6 +203,8 @@ impl Mempool {
             size: tx.to_bytes().len(),
             vsize,
             tip,
+            fee,
+            wtxid: ids::wtxid(&tx),
             tx,
         };
         self.make_room(entry.size, entry.tip_rate())?;
@@ -159,6 +212,7 @@ impl Mempool {
             self.spends.insert(i.prevout, id);
         }
         self.bytes += entry.size;
+        self.by_wtxid.insert(entry.wtxid, id);
         self.by_rate.insert((entry.tip_rate(), id));
         self.entries.insert(id, entry);
         Ok(id)
@@ -184,20 +238,22 @@ impl Mempool {
             for i in &e.tx.inputs {
                 self.spends.remove(&i.prevout);
             }
+            self.by_wtxid.remove(&e.wtxid);
             self.bytes -= e.size;
         }
     }
 
     /// Elige transacciones para una plantilla de bloque: mayor propina por vbyte primero,
-    /// sin pasar de `max_bytes`. (Las dependencias padre-hijo se resuelven en la fase 1.)
-    pub fn select(&self, max_bytes: usize) -> Vec<Transaction> {
+    /// sin pasar de `max_bytes` y solo las que pagan la tarifa base `base_fee` vigente (pudo
+    /// subir después de aceptarlas).
+    pub fn select(&self, max_bytes: usize, base_fee: u64) -> Vec<Transaction> {
         let mut out = Vec::new();
         let mut used = 0usize;
         for (_, id) in self.by_rate.iter().rev() {
             let Some(e) = self.entries.get(id) else {
                 continue;
             };
-            if used + e.size > max_bytes {
+            if used + e.size > max_bytes || e.fee < base_fee.saturating_mul(e.vsize) {
                 continue;
             }
             used += e.size;

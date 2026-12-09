@@ -368,8 +368,19 @@ pub struct PeerStats {
     pub bytes_recv: AtomicU64,
     /// Latencia del último ping en ms (`u64::MAX` = todavía no hay).
     pub ping_ms: AtomicU64,
-    /// Puntaje de mal comportamiento.
+    /// Puntaje de mal comportamiento del protocolo de pares (lo reescribe la conexión).
     pub score: AtomicU32,
+    /// Puntaje que suma el nodo (transacciones inválidas, etc.); no lo toca la conexión.
+    pub node_score: AtomicU32,
+}
+
+impl PeerStats {
+    /// Puntaje total.
+    pub fn total_score(&self) -> u32 {
+        self.score
+            .load(Ordering::Relaxed)
+            .saturating_add(self.node_score.load(Ordering::Relaxed))
+    }
 }
 
 /// Evento hacia el nodo.
@@ -383,6 +394,9 @@ pub enum PeerEvent {
         outbound: bool,
         /// Lo que anunció.
         info: PeerInfo,
+        /// ¿Se le retransmiten transacciones? Solo si los dos lados anunciaron `relay` y la
+        /// conexión no es solo de bloques.
+        tx_relay: bool,
         /// Canal para enviarle mensajes.
         sender: mpsc::Sender<Message>,
         /// Contadores.
@@ -548,6 +562,7 @@ where
                     let ev = PeerEvent::Ready {
                         addr,
                         outbound,
+                        tx_relay: ctx.relay && info.relay,
                         info,
                         sender: out_tx.clone(),
                         stats: stats.clone(),
