@@ -16,7 +16,7 @@ use quantic_mempool::{Mempool, MempoolError};
 use quantic_node::{
     pool::{accept_ctx, update_mempool},
     relay::{RelayConfig, TxRelay},
-    sync::{self, SyncConfig},
+    sync::{self, CompactStats, SyncConfig},
 };
 use quantic_p2p::{
     banman::BanMan,
@@ -40,6 +40,7 @@ struct Node {
     chain: Arc<Mutex<Chain>>,
     mempool: Arc<Mutex<Mempool>>,
     announce: mpsc::Sender<Hash48>,
+    compact: Arc<CompactStats>,
     _cm: Arc<ConnMan>,
     addr: SocketAddr,
 }
@@ -87,11 +88,13 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
     );
     cm.listen(l);
     let (announce, local) = mpsc::channel(64);
+    let compact = Arc::new(CompactStats::default());
     tokio::spawn(sync::run(
         sync::Shared {
             chain: chain.clone(),
             mempool: mempool.clone(),
             connman: cm.clone(),
+            compact: compact.clone(),
         },
         rx,
         local,
@@ -102,6 +105,7 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
         chain,
         mempool,
         announce,
+        compact,
         _cm: cm,
         addr,
     }
@@ -490,4 +494,97 @@ fn cpfp_por_retransmision_en_los_dos_ordenes_de_llegada() {
         );
         assert_eq!(r.orphans(), 0);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bloque_compacto_entre_nodos_con_la_mempool_y_con_getblocktxn() {
+    let b = node(vec![], true, fast_relay()).await;
+    let a = node(vec![b.addr], true, fast_relay()).await;
+    let alice = test_keys(0);
+    let cbs = mine(&a.chain, 110, commitment(&alice));
+    assert!(
+        wait_for(Duration::from_secs(60), || height(&b.chain) == 110).await,
+        "sincronizan los bloques"
+    );
+    let stats = |n: &Node| {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            n.compact.from_mempool.load(Relaxed),
+            n.compact.with_getblocktxn.load(Relaxed),
+            n.compact.fallback.load(Relaxed),
+        )
+    };
+    let before = stats(&b);
+
+    // Bloque 1: B ya tiene la tx (llegó por retransmisión) y lo arma sin pedir nada.
+    let base = a.chain.lock().next_block_base_fee().unwrap();
+    let tx1 = spend(&alice, &cbs[0], base);
+    let w1 = ids::wtxid(&tx1);
+    {
+        let chain = a.chain.lock();
+        a.mempool
+            .lock()
+            .accept(tx1, chain.state(), &accept_ctx(&chain))
+            .unwrap();
+    }
+    a.announce.send(w1).await.unwrap();
+    assert!(
+        wait_for(Duration::from_secs(15), || b
+            .mempool
+            .lock()
+            .contains_wtxid(&w1))
+        .await
+    );
+    let mine_pool = |n: &Node| {
+        let mut ch = n.chain.lock();
+        let base = ch.next_block_base_fee().unwrap();
+        let txs = n.mempool.lock().select(1_000_000, base);
+        let now = unix_now();
+        let blk = ch
+            .mine_regtest_block_with(Hash48([9; 48]), txs, now)
+            .unwrap();
+        ch.process_block(&blk, now).unwrap();
+        (ids::block_id(&blk.header), blk.txs.len())
+    };
+    let (id1, n1) = mine_pool(&a);
+    assert_eq!(n1, 2);
+    assert!(
+        wait_for(Duration::from_secs(30), || b
+            .chain
+            .lock()
+            .tip()
+            .map(|t| t.id)
+            == Some(id1))
+        .await,
+        "B no recibió el bloque 1"
+    );
+    let s1 = stats(&b);
+    assert_eq!(s1.0, before.0 + 1, "armado solo con la mempool: {s1:?}");
+    assert_eq!(s1.2, before.2, "sin pedir el bloque completo");
+
+    // Bloque 2: una tx que A nunca anunció; B la pide con getblocktxn.
+    let base = a.chain.lock().next_block_base_fee().unwrap();
+    let tx2 = spend(&alice, &cbs[1], base);
+    {
+        let chain = a.chain.lock();
+        a.mempool
+            .lock()
+            .accept(tx2, chain.state(), &accept_ctx(&chain))
+            .unwrap();
+    }
+    let (id2, n2) = mine_pool(&a);
+    assert_eq!(n2, 2);
+    assert!(
+        wait_for(Duration::from_secs(30), || b
+            .chain
+            .lock()
+            .tip()
+            .map(|t| t.id)
+            == Some(id2))
+        .await,
+        "B no recibió el bloque 2"
+    );
+    let s2 = stats(&b);
+    assert_eq!(s2.1, s1.1 + 1, "completado con getblocktxn: {s2:?}");
+    assert_eq!(s2.2, before.2, "sin pedir el bloque completo");
 }

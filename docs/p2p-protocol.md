@@ -4,9 +4,10 @@
 - Apretón de manos híbrido X25519 + ML-KEM-1024 (`quantic-p2p/src/transport`). Sin modo en claro.
 - Tramas: AEAD(longitud) ‖ AEAD(carga), ChaCha20-Poly1305, nonce = contador, rotación cada 2^20 tramas.
 - Mensajes: `version`, `verack`, `ping`, `pong`, `inv`, `getdata`, `notfound`, `getheaders`,
-  `headers`, `sendheaders`, `block`, `tx`, `cmpctblock` (obligatorio), `checkpoint`, `getaddr`,
-  `addr`. Versión del protocolo 3 (mínima aceptada: 3). La 3 lleva la AuxPoW de cada encabezado
-  en `headers`: sin ella un bloque de minería fusionada no se valida solo por su encabezado.
+  `headers`, `sendheaders`, `block`, `tx`, `cmpctblock`, `getblocktxn`, `blocktxn`, `checkpoint`,
+  `getaddr`, `addr`. Versión del protocolo 4 (mínima aceptada: 4). La 3 lleva la AuxPoW de cada
+  encabezado en `headers`: sin ella un bloque de minería fusionada no se valida solo por su
+  encabezado. La 4 hace obligatorios los bloques compactos (ver más abajo).
 - Mínimo 10 salientes completas más 2 solo-bloques, máximo 2 por /16; 117 entrantes, 4 por IP.
 - Sincronización: primero encabezados (con validación de PoW/AuxPoW), luego bloques en paralelo
   desde varios pares; checkpoints firmados acotan la rama válida.
@@ -37,6 +38,7 @@ Se comprueban al decodificar, **antes** de reservar memoria.
 | `inv`, `getdata`, `notfound` | 50.000 entradas |
 | `headers` | 2.000 encabezados (con su AuxPoW, si la tienen; la trama sigue topada en 9 MiB) |
 | Localizador de `getheaders` | 101 hashes |
+| `cmpctblock`, `getblocktxn`, `blocktxn` | 157.286 tx (9 MiB / 60 B); índices estrictamente crecientes y dentro del bloque |
 | Cualquier trama | 9 MiB |
 
 ## Mal comportamiento y baneos
@@ -159,6 +161,38 @@ Reglas:
 - se manda `headers` (hasta 8) a quien pidió `sendheaders`;
 - a los demás, `inv`;
 - a un par que ya la conoce no se le manda nada.
+
+## Bloques compactos (M0-3)
+
+`crates/quantic-p2p/src/compact.rs` (formato) y `crates/quantic-node/src/compact.rs` (armado).
+Al estilo de BIP152, con ids cortos de 8 B en vez de 6.
+
+| Mensaje | Contenido |
+| --- | --- |
+| `getdata` tipo 3 | Pide un bloque como `cmpctblock` |
+| `cmpctblock` | Encabezado, AuxPoW, `nonce` (u64), ids cortos (u64 c/u) y tx incluidas como (índice, tx); la coinbase va siempre incluida |
+| `getblocktxn` | Id del bloque e índices de las tx que faltan (CompactSize, absolutos, estrictamente crecientes) |
+| `blocktxn` | Id del bloque y las tx pedidas, en el mismo orden |
+
+**Ids cortos.** `k = SHA3-384(len ‖ "QTC-CMPCT-v1" ‖ encabezado ‖ nonce)`; `k0` y `k1` son los
+bytes 0–7 y 8–15 de `k` en little-endian. Id corto = SipHash-2-4(`k0`, `k1`, wtxid). El `nonce`
+lo elige al azar quien envía: un choque fabricado vale para un solo par y una sola vez.
+
+**Quién pide qué.**
+- Fuera de IBD, los bloques hasta 2 por encima de la punta se piden con `getdata` tipo 3; el
+  resto (y todo durante la IBD), como `block`.
+- Se sirve `cmpctblock` solo para bloques a ≤ 10 de la punta; más viejos, el bloque completo.
+  `getblocktxn` se responde solo para esos mismos bloques; un índice fuera del bloque corta la
+  conexión.
+- Un `cmpctblock` o `blocktxn` que no se pidió a ese par se ignora.
+
+**Armado.** Cada id corto se busca en la mempool. Si el bloque repite un id, o las raíces de
+Merkle del bloque armado no coinciden, fue un choque y no una falta del par: se pide el bloque
+completo al mismo par, sin castigo. Si dos tx de la mempool comparten un id, ese lugar se pide
+con `getblocktxn`. Un `blocktxn` con otra cantidad de tx que la pedida corta la conexión. El
+bloque armado pasa por la misma validación completa que cualquier otro.
+
+En la prueba con tx híbridas reales, un bloque de 20 tx (150 KB) viaja en 460 bytes.
 
 ## Retransmisión de transacciones
 

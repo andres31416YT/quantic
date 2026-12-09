@@ -14,6 +14,7 @@ quantic-p2p = { path = "../crates/quantic-p2p" }
 quantic-script = { path = "../crates/quantic-script" }
 quantic-consensus = { path = "../crates/quantic-consensus" }
 quantic-mempool = { path = "../crates/quantic-mempool" }
+quantic-node = { path = "../crates/quantic-node" }
 ruint = "1"
 
 [[bin]]
@@ -73,3 +74,9 @@ path = "fuzz_targets/decode_fee_estimates.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "compact_block"
+path = "fuzz_targets/compact_block.rs"
+test = false
+doc = false

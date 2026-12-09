@@ -9,14 +9,19 @@ use quantic_primitives::{
     encode::{Reader, write_varint},
 };
 
-use crate::{MAX_ADDR, MAX_HEADERS, MAX_INV, MAX_LOCATOR};
+use crate::{
+    MAX_ADDR, MAX_HEADERS, MAX_INV, MAX_LOCATOR,
+    compact::{BlockTxn, CompactBlock, GetBlockTxn},
+};
 
 /// Versión del protocolo. La 2 agrega `timestamp`, `addr_from` y `relay` a `version`, y los
 /// mensajes `getaddr`, `addr`, `notfound` y `sendheaders`. La 3 lleva la AuxPoW en `headers`
-/// (sin ella un bloque de minería fusionada no se puede validar solo por su encabezado).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// (sin ella un bloque de minería fusionada no se puede validar solo por su encabezado). La 4
+/// hace obligatorios los bloques compactos: `cmpctblock` tipado, `getblocktxn`, `blocktxn` y
+/// `getdata` de tipo [`InvKind::CmpctBlock`].
+pub const PROTOCOL_VERSION: u32 = 4;
 /// Versión mínima aceptada de un par; con menos, se desconecta sin penalizar.
-pub const MIN_PEER_PROTO_VERSION: u32 = 3;
+pub const MIN_PEER_PROTO_VERSION: u32 = 4;
 
 /// Encabezado con su prueba de trabajo fusionada, si la tiene.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +104,8 @@ pub enum InvKind {
     Tx = 1,
     /// Bloque.
     Block = 2,
+    /// Bloque compacto (solo en `getdata`; la respuesta es `cmpctblock`).
+    CmpctBlock = 3,
 }
 
 /// Mensajes.
@@ -140,7 +147,7 @@ pub enum Message {
     /// Transacción.
     Tx(Box<Transaction>),
     /// Bloque compacto (obligatorio): encabezado + ids cortos de 8 B + tx que el par no tendría.
-    CmpctBlock(Vec<u8>),
+    CmpctBlock(Box<CompactBlock>),
     /// Checkpoint firmado (se reenvía tal cual).
     Checkpoint(Vec<u8>),
     /// Pedido de direcciones.
@@ -151,6 +158,10 @@ pub enum Message {
     NotFound(Vec<(InvKind, Hash48)>),
     /// Pide que los bloques nuevos se anuncien con `headers` en vez de `inv`.
     SendHeaders,
+    /// Pide las tx que faltan para armar un bloque compacto.
+    GetBlockTxn(GetBlockTxn),
+    /// Las tx pedidas con `getblocktxn`.
+    BlockTxn(BlockTxn),
 }
 
 impl Message {
@@ -172,6 +183,8 @@ impl Message {
             Message::Addr(_) => TAG_ADDR,
             Message::NotFound(_) => 14,
             Message::SendHeaders => 15,
+            Message::GetBlockTxn(_) => 16,
+            Message::BlockTxn(_) => 17,
         }
     }
 
@@ -214,7 +227,10 @@ impl Message {
             }
             Message::Block(b) => b.encode(&mut o),
             Message::Tx(t) => t.encode(&mut o),
-            Message::CmpctBlock(b) | Message::Checkpoint(b) => o.extend_from_slice(b),
+            Message::CmpctBlock(b) => b.encode(&mut o),
+            Message::GetBlockTxn(g) => g.encode(&mut o),
+            Message::BlockTxn(b) => b.encode(&mut o),
+            Message::Checkpoint(b) => o.extend_from_slice(b),
             Message::Addr(v) => {
                 write_varint(&mut o, v.len() as u64);
                 for e in v {
@@ -238,6 +254,7 @@ impl Message {
                     let k = match u8::decode(r)? {
                         1 => InvKind::Tx,
                         2 => InvKind::Block,
+                        3 => InvKind::CmpctBlock,
                         _ => return Err(DecodeError::Invalid("inv")),
                     };
                     Ok((k, Hash48::decode(r)?))
@@ -275,7 +292,7 @@ impl Message {
             }
             8 => Message::Block(Box::new(Block::decode(&mut r)?)),
             9 => Message::Tx(Box::new(Transaction::decode(&mut r)?)),
-            10 => return Ok(Message::CmpctBlock(rest.to_vec())),
+            10 => Message::CmpctBlock(Box::new(CompactBlock::decode(&mut r)?)),
             11 => return Ok(Message::Checkpoint(rest.to_vec())),
             12 => Message::GetAddr,
             TAG_ADDR => {
@@ -293,6 +310,8 @@ impl Message {
             }
             14 => Message::NotFound(inv(&mut r)?),
             15 => Message::SendHeaders,
+            16 => Message::GetBlockTxn(GetBlockTxn::decode(&mut r)?),
+            17 => Message::BlockTxn(BlockTxn::decode(&mut r)?),
             _ => return Err(DecodeError::Invalid("tipo de mensaje")),
         };
         if !r.is_empty() {

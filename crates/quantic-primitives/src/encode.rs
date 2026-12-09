@@ -71,6 +71,10 @@ impl<'a> Reader<'a> {
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
+    /// Bytes que quedan por leer.
+    pub fn remaining(&self) -> usize {
+        self.buf.len()
+    }
     /// Lee `n` bytes.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         if self.buf.len() < n {

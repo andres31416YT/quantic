@@ -5,6 +5,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Bloques compactos obligatorios (M0-3, protocolo 4): `cmpctblock` con ids cortos SipHash-2-4 de
+  8 B y llave por bloque y nonce (`QTC-CMPCT-v1`), `getblocktxn` y `blocktxn`. Fuera de IBD, los
+  bloques cercanos a la punta se piden compactos y se arman con la mempool; si chocan ids, se
+  pide el bloque completo sin castigar al par. Fuzzing: objetivo `compact_block`.
 - Mempool (M0-6, issue #17): cadenas sin confirmar (≤ 25 ancestros y 25 descendientes, ≤ 101.000
   vbytes), reemplazo por tarifa completo (full-RBF: ≤ 100 desalojadas, sin entradas sin confirmar
   nuevas, propina total ≥ lo desalojado + 1/vB y propina por vbyte mayor), CPFP con aceptación de
