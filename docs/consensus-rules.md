@@ -23,3 +23,21 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C17 | Subsidio: reducción cada 1 051 200 bloques, cola permanente | `emission.rs` |
 | C18 | Génesis: solo regtest está definido; mainnet y testnet se fijan en la ceremonia (SUPUESTO S4). Su coinbase no entra al UTXO | `genesis.rs` |
 | C19 | Un bloque inválido y todos sus descendientes quedan inválidos para siempre (salvo cuerpo que no coincide con la raíz Merkle, que solo se descarta) | `quantic-chainstate/src/chain.rs` |
+
+## Aplicación de un bloque al UTXO
+
+Lo que `connect_block` valida se aplica en un solo lote (`ChainState::apply_block`):
+
+- Las monedas que gasta el bloque salen del UTXO.
+- Entran las salidas nuevas con valor, **menos las que el mismo bloque gasta**. Una salida
+  creada y gastada dentro del bloque nunca queda viva: si quedara, se podría gastar otra vez
+  en un bloque posterior (error corregido; estaba desde d714048).
+- Las salidas de valor 0 (commits, C13) no entran nunca.
+- Los datos de deshacer guardan solo las monedas que existían antes del bloque.
+  `undo_block` borra todas las salidas del bloque y devuelve esas monedas, nunca una creada
+  por el propio bloque.
+
+Propiedad probada (`quantic-chainstate/tests/utxo_propiedad.rs`): después de cualquier
+secuencia de bloques conectados y desconectados, con reorgs de hasta 20, el UTXO es igual al
+recalculado desde cero con la cadena activa.
+
