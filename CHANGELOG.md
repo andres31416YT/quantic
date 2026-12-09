@@ -137,3 +137,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   desbordar la pila; afecta al RPC), RUSTSEC-2026-0649 y RUSTSEC-2026-0659. `serde` 1.0.229
   (retirada de crates.io) → 1.0.230.
 - CI: `cargo deny` diario sobre `main` (`deny-diario.yml`); si falla abre un issue `seguridad`.
+- Sincronización: el detector de atascos cortaba a la **única fuente útil** si había otro par
+  conectado, aunque ese par no tuviera el bloque que faltaba. La descarga se frenaba hasta la
+  reconexión (60 s para `addnode`, 10 min o más para salientes). Ahora solo se corta al lento
+  si otro par con cupo tiene ese bloque en su cadena conocida. Prueba de regresión
+  `no_se_corta_a_la_unica_fuente_util_aunque_la_ventana_este_llena`.
