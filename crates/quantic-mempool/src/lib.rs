@@ -2,7 +2,8 @@
 //! más estrictas (estándar): un nodo nunca retransmite algo que no minaría.
 //!
 //! Política al lanzamiento (S12, issue #17):
-//! * versión de transacción 1, ≤ 100.000 vbytes y hojas conocidas (0x01, 0x02) solamente;
+//! * versión de transacción 1 sin extensiones, ≤ 100.000 vbytes y hojas conocidas (0x01,
+//!   0x02) solamente;
 //! * tarifa ≥ base vigente · vsize para cada tx suelta (política; el consenso la cobra al bloque)
 //!   y propina ≥ la mínima de retransmisión
 //!   ([`MIN_RELAY_TIP`] o la mínima dinámica si la mempool se llenó);
@@ -414,8 +415,10 @@ impl Mempool {
         if self.entries.contains_key(&id) {
             return Err(MempoolError::Duplicate);
         }
-        if tx.version != 1 || tx.is_coinbase() {
-            return Err(MempoolError::NonStandard("versión o coinbase"));
+        // Versión ≥ 2 o extensiones (L2-5): válidas en consenso, pero ni se retransmiten ni van
+        // a plantillas hasta que un QIP las active.
+        if tx.version != 1 || !tx.extensions.is_empty() || tx.is_coinbase() {
+            return Err(MempoolError::NonStandard("versión, extensiones o coinbase"));
         }
         check_tx_basic(&tx).map_err(|_| MempoolError::Invalid("entradas o salidas"))?;
         if !timelock::is_final(&tx, ctx.next_height, ctx.median_time_past) {

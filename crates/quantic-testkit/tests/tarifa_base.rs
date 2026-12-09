@@ -46,6 +46,7 @@ fn spend(keys: &AccountKeys, coins: &[Coin], outputs: Vec<TxOut>) -> Transaction
             .collect(),
         outputs,
         lock_time: 0,
+        extensions: Vec::new(),
     };
     let spent: Vec<TxOut> = coins.iter().map(|c| c.out.clone()).collect();
     for i in 0..coins.len() {

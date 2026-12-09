@@ -12,4 +12,4 @@ pub use amount::Amount;
 pub use block::{AuxPow, Block, BlockHeader};
 pub use encode::{Decodable, DecodeError, Encodable};
 pub use hash::{Hash32, Hash48};
-pub use tx::{OutPoint, Transaction, TxIn, TxOut, Witness};
+pub use tx::{Extension, OutPoint, Transaction, TxIn, TxOut, Witness};

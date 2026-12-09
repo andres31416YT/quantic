@@ -123,6 +123,7 @@ mod tests {
                 .collect(),
             outputs: vec![TxOut::pay(quantic_primitives::Amount(1), Hash48([9; 48]))],
             lock_time,
+            extensions: Vec::new(),
         }
     }
 

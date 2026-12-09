@@ -29,6 +29,7 @@ fn pay(k: &AccountKeys, op: OutPoint, out: &TxOut, fee: u64) -> Transaction {
         }],
         outputs: vec![TxOut::pay(Amount(out.value.0 - fee), address(k))],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut tx, 0, std::slice::from_ref(out), k).unwrap();
     tx

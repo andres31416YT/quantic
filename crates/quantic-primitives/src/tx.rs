@@ -13,6 +13,12 @@ use crate::{
 pub const MAX_WITNESS_ITEMS: u64 = 16;
 /// Tope de bytes por elemento de testigo (cabe una firma SLH-DSA-SHA2-256s de 29 792 B).
 pub const MAX_WITNESS_ITEM_BYTES: u64 = 32 * 1024;
+/// Primera versión de transacción que serializa extensiones (L2-5).
+pub const EXTENSIONS_MIN_VERSION: u32 = 2;
+/// Tope de extensiones por transacción.
+pub const MAX_EXTENSIONS: u64 = 8;
+/// Tope de bytes de datos sumando todas las extensiones de una transacción.
+pub const MAX_EXTENSION_BYTES: usize = 4096;
 
 /// Referencia a una salida previa.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -106,6 +112,17 @@ impl TxOut {
     }
 }
 
+/// Extensión de una transacción (L2-5). Las clases las asignan QIPs; el consenso de hoy no
+/// interpreta ninguna, pero todas van en el txid y pesan completas (sin el descuento del
+/// testigo) en vsize y en el tamaño del bloque.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extension {
+    /// Clase (≠ 0). Ver `docs/qip/0002-extensiones.md`.
+    pub kind: u16,
+    /// Datos.
+    pub data: Vec<u8>,
+}
+
 /// Transacción.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
@@ -117,6 +134,8 @@ pub struct Transaction {
     pub outputs: Vec<TxOut>,
     /// Bloqueo absoluto por altura o tiempo.
     pub lock_time: u32,
+    /// Extensiones (solo con `version ≥ 2`; con `version` 1 tiene que estar vacío).
+    pub extensions: Vec<Extension>,
 }
 
 impl Transaction {
@@ -124,7 +143,8 @@ impl Transaction {
     pub fn is_coinbase(&self) -> bool {
         self.inputs.len() == 1 && self.inputs.first().is_some_and(|i| i.prevout.is_null())
     }
-    /// Serialización sin testigos (base del txid).
+    /// Serialización sin testigos (base del txid). Con `version ≥ 2`, las extensiones van
+    /// después de `lock_time`; con `version` 1 la codificación es la de siempre.
     pub fn encode_without_witness(&self, out: &mut Vec<u8>) {
         self.version.encode(out);
         write_varint(out, self.inputs.len() as u64);
@@ -134,6 +154,34 @@ impl Transaction {
         }
         self.outputs.encode(out);
         self.lock_time.encode(out);
+        if self.version >= EXTENSIONS_MIN_VERSION {
+            write_varint(out, self.extensions.len() as u64);
+            for e in &self.extensions {
+                e.kind.encode(out);
+                write_bytes(out, &e.data);
+            }
+        }
+    }
+    /// ¿Extensiones válidas? Con `version` 1, ninguna (la codificación las perdería). Con
+    /// `version ≥ 2`: como mucho [`MAX_EXTENSIONS`], `kind` ≠ 0 y estrictamente creciente, y
+    /// ≤ [`MAX_EXTENSION_BYTES`] de datos en total.
+    pub fn extensions_well_formed(&self) -> bool {
+        if self.version < EXTENSIONS_MIN_VERSION {
+            return self.extensions.is_empty();
+        }
+        if self.extensions.len() as u64 > MAX_EXTENSIONS {
+            return false;
+        }
+        let mut prev = 0u16;
+        let mut total = 0usize;
+        for e in &self.extensions {
+            if e.kind <= prev {
+                return false;
+            }
+            prev = e.kind;
+            total = total.saturating_add(e.data.len());
+        }
+        total <= MAX_EXTENSION_BYTES
     }
     /// Bytes sin testigos.
     pub fn base_bytes(&self) -> Vec<u8> {
@@ -207,7 +255,8 @@ impl Decodable for TxOut {
     }
 }
 
-/// Formato completo: versión | entradas (sin testigo) | salidas | lock_time | testigos.
+/// Formato completo: versión | entradas (sin testigo) | salidas | lock_time | [extensiones si
+/// versión ≥ 2] | testigos.
 /// El testigo va al final, en el mismo orden que las entradas, para que el txid
 /// sea un prefijo y no dependa de las firmas.
 impl Encodable for Transaction {
@@ -232,14 +281,159 @@ impl Decodable for Transaction {
         }
         let outputs = Vec::<TxOut>::decode(r)?;
         let lock_time = u32::decode(r)?;
+        let mut extensions = Vec::new();
+        if version >= EXTENSIONS_MIN_VERSION {
+            let n = r.len_prefix(MAX_EXTENSIONS)?;
+            for _ in 0..n {
+                extensions.push(Extension {
+                    kind: u16::decode(r)?,
+                    data: r.bytes(MAX_EXTENSION_BYTES as u64)?,
+                });
+            }
+        }
         for i in &mut inputs {
             i.witness = Witness::decode(r)?;
         }
-        Ok(Self {
+        let tx = Self {
             version,
             inputs,
             outputs,
             lock_time,
-        })
+            extensions,
+        };
+        if !tx.extensions_well_formed() {
+            return Err(DecodeError::Invalid("extensiones"));
+        }
+        Ok(tx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tx(version: u32, extensions: Vec<Extension>) -> Transaction {
+        Transaction {
+            version,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: Hash48([1; 48]),
+                    vout: 3,
+                },
+                sequence: 7,
+                witness: Witness(vec![vec![9; 100]]),
+            }],
+            outputs: vec![TxOut::pay(Amount(5), Hash48([2; 48]))],
+            lock_time: 11,
+            extensions,
+        }
+    }
+
+    fn ext(kind: u16, len: usize) -> Extension {
+        Extension {
+            kind,
+            data: vec![0xAB; len],
+        }
+    }
+
+    #[test]
+    fn version_1_codifica_como_siempre() {
+        let t = tx(1, vec![]);
+        let mut legacy = Vec::new();
+        1u32.encode(&mut legacy);
+        write_varint(&mut legacy, 1);
+        t.inputs[0].prevout.encode(&mut legacy);
+        7u32.encode(&mut legacy);
+        t.outputs.encode(&mut legacy);
+        11u32.encode(&mut legacy);
+        assert_eq!(t.base_bytes(), legacy);
+        assert_eq!(Transaction::from_bytes(&t.to_bytes()).unwrap(), t);
+    }
+
+    #[test]
+    fn version_2_sin_extensiones_lleva_el_contador() {
+        let t = tx(2, vec![]);
+        let mut v1 = t.clone();
+        v1.version = 1;
+        assert_eq!(t.base_bytes().len(), v1.base_bytes().len() + 1);
+        assert_eq!(Transaction::from_bytes(&t.to_bytes()).unwrap(), t);
+    }
+
+    #[test]
+    fn ida_y_vuelta_con_extensiones() {
+        let t = tx(2, vec![ext(1, 0), ext(7, 10), ext(0xFFFF, 4086)]);
+        assert!(t.extensions_well_formed());
+        let b = t.to_bytes();
+        assert_eq!(Transaction::from_bytes(&b).unwrap(), t);
+        // Versiones futuras también las llevan.
+        let t = tx(77, vec![ext(3, 5)]);
+        assert_eq!(Transaction::from_bytes(&t.to_bytes()).unwrap(), t);
+    }
+
+    #[test]
+    fn las_extensiones_pesan_completas() {
+        let sin = tx(2, vec![]);
+        let con = tx(2, vec![ext(5, 1000)]);
+        // 2 (kind) + 3 (varint de 1000) + 1000, sin descuento de testigo.
+        assert_eq!(con.vsize() - sin.vsize(), 1005);
+        assert_eq!(con.base_bytes().len() - sin.base_bytes().len(), 1005);
+    }
+
+    #[test]
+    fn topes_de_extensiones() {
+        let bien: Vec<Extension> = (1..=8).map(|k| ext(k, 512)).collect();
+        assert!(tx(2, bien.clone()).extensions_well_formed());
+        assert!(Transaction::from_bytes(&tx(2, bien.clone()).to_bytes()).is_ok());
+        let malos: Vec<(&str, Transaction)> = vec![
+            ("9 extensiones", tx(2, (1..=9).map(|k| ext(k, 0)).collect())),
+            ("kind 0", tx(2, vec![ext(0, 1)])),
+            ("kind repetido", tx(2, vec![ext(4, 1), ext(4, 1)])),
+            ("kind decreciente", tx(2, vec![ext(5, 1), ext(4, 1)])),
+            ("4097 bytes", tx(2, vec![ext(1, 4000), ext(2, 97)])),
+            ("4097 en una", tx(2, vec![ext(1, 4097)])),
+            ("versión 1 con extensión", tx(1, vec![ext(1, 1)])),
+        ];
+        for (qué, t) in malos {
+            assert!(!t.extensions_well_formed(), "{qué}");
+            if t.version >= EXTENSIONS_MIN_VERSION {
+                assert!(Transaction::from_bytes(&t.to_bytes()).is_err(), "{qué}");
+            }
+        }
+        // Una versión 1 con extensiones en memoria se codifica sin ellas: otro txid.
+        let t = tx(1, vec![ext(1, 1)]);
+        assert_eq!(t.base_bytes(), tx(1, vec![]).base_bytes());
+    }
+
+    #[test]
+    fn decodificar_no_reserva_de_mas() {
+        // Contador de extensiones enorme: falla sin reservar.
+        let mut b = tx(2, vec![]).base_bytes();
+        b.pop();
+        write_varint(&mut b, u64::MAX);
+        assert!(Transaction::from_bytes(&b).is_err());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn ida_y_vuelta_aleatoria(
+            version in 0u32..5,
+            kinds in proptest::collection::btree_set(1u16.., 0..9),
+            lens in proptest::collection::vec(0usize..600, 9),
+        ) {
+            let exts: Vec<Extension> = if version >= 2 {
+                kinds.iter().zip(&lens).map(|(k, l)| ext(*k, *l)).collect()
+            } else {
+                Vec::new()
+            };
+            let t = tx(version, exts);
+            let b = t.to_bytes();
+            match Transaction::from_bytes(&b) {
+                Ok(d) => {
+                    proptest::prop_assert!(t.extensions_well_formed());
+                    proptest::prop_assert_eq!(d, t);
+                }
+                Err(_) => proptest::prop_assert!(!t.extensions_well_formed()),
+            }
+        }
     }
 }

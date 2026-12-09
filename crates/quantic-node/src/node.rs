@@ -797,6 +797,7 @@ mod tests {
                 commitment(&keys()),
             )],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         sign_input(&mut tx, 0, &[out], &keys()).unwrap();
         tx

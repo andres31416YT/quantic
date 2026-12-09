@@ -193,6 +193,7 @@ fn spend(
             .collect(),
         outputs,
         lock_time,
+        extensions: Vec::new(),
     };
     let spent: Vec<TxOut> = ins.iter().map(|(c, _)| c.out.clone()).collect();
     for i in 0..ins.len() {

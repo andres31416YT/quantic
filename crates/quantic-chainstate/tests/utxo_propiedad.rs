@@ -94,6 +94,7 @@ fn random_block(rng: &mut Rng, utxo: &Utxo, prev: Hash48, height: u64) -> (Block
         }],
         outputs: vec![pay(rng), pay(rng)],
         lock_time: height as u32,
+        extensions: Vec::new(),
     }];
     let mut spendable: Vec<(OutPoint, Coin)> = Vec::new();
     for (o, c) in utxo {
@@ -130,6 +131,7 @@ fn random_block(rng: &mut Rng, utxo: &Utxo, prev: Hash48, height: u64) -> (Block
             inputs,
             outputs,
             lock_time: 0,
+            extensions: Vec::new(),
         };
         let id = ids::txid(&tx);
         for (vout, o) in tx.outputs.iter().enumerate() {

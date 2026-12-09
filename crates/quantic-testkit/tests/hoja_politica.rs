@@ -124,6 +124,7 @@ impl World {
                 .map(|_| TxOut::pay(Amount(each), commitment))
                 .collect(),
             lock_time: 0,
+            extensions: Vec::new(),
         };
         sign_input(&mut t, 0, std::slice::from_ref(&cb.out), &self.alice).unwrap();
         self.block(vec![t.clone()]).expect("fondeo");
@@ -155,6 +156,7 @@ fn unsigned(coins: &[Coin], lock_time: u32, sequence: u32) -> (Transaction, Vec<
             .collect(),
         outputs: vec![TxOut::pay(Amount(total - FEE), address(&test_keys(1)))],
         lock_time,
+        extensions: Vec::new(),
     };
     (tx, coins.iter().map(|c| c.out.clone()).collect())
 }

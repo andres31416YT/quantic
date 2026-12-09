@@ -51,6 +51,7 @@ fn spend() -> (Transaction, Vec<TxOut>) {
         }],
         outputs: vec![TxOut::pay(Amount(40_000), Hash48([2; 48]))],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     (tx, vec![prev])
 }
@@ -183,6 +184,83 @@ fn sighash_cubre_todo_menos_los_testigos() {
     let mut t = tx.clone();
     t.inputs[0].witness = Witness(vec![vec![1, 2, 3]]);
     assert_eq!(sighash(&t, 0, &spent, &lh), base, "el testigo no entra");
+}
+
+#[test]
+fn sighash_v2_cubre_las_extensiones() {
+    use quantic_primitives::Extension;
+    let (mut tx, spent) = spend();
+    tx.version = 2;
+    let lh = Hash48([3; 48]);
+    let sin = sighash(&tx, 0, &spent, &lh);
+    let mut con = tx.clone();
+    con.extensions.push(Extension {
+        kind: 1,
+        data: vec![],
+    });
+    let base = sighash(&con, 0, &spent, &lh);
+    assert_ne!(base, sin, "agregar una extensión vacía");
+    let mut t = con.clone();
+    t.extensions[0].data.push(0);
+    assert_ne!(sighash(&t, 0, &spent, &lh), base, "datos");
+    let mut t = con.clone();
+    t.extensions[0].kind = 2;
+    assert_ne!(sighash(&t, 0, &spent, &lh), base, "clase");
+    let mut t = con.clone();
+    t.extensions.push(Extension {
+        kind: 9,
+        data: vec![7; 3],
+    });
+    assert_ne!(sighash(&t, 0, &spent, &lh), base, "otra extensión");
+    // Con versión 1 el mensaje no cambió: mismo cálculo que antes de L2-5.
+    let (v1, spent) = spend();
+    assert_eq!(v1.version, 1);
+    assert_eq!(
+        sighash(&v1, 0, &spent, &lh),
+        quantic_crypto::hash::tagged(
+            quantic_crypto::hash::tags::SIGHASH,
+            &[
+                &1u32.to_le_bytes(),
+                &quantic_crypto::hash::tagged(
+                    "Quantic/sh-prevouts",
+                    &[&{
+                        let mut b = Vec::new();
+                        for i in &v1.inputs {
+                            i.prevout.encode(&mut b);
+                        }
+                        b
+                    }]
+                )
+                .0,
+                &quantic_crypto::hash::tagged(
+                    "Quantic/sh-sequences",
+                    &[&{
+                        let mut b = Vec::new();
+                        for i in &v1.inputs {
+                            i.sequence.encode(&mut b);
+                        }
+                        b
+                    }]
+                )
+                .0,
+                &quantic_crypto::hash::tagged(
+                    "Quantic/sh-spent",
+                    &[&{
+                        let mut b = Vec::new();
+                        for o in &spent {
+                            o.encode(&mut b);
+                        }
+                        b
+                    }]
+                )
+                .0,
+                &quantic_crypto::hash::tagged("Quantic/sh-outputs", &[&v1.outputs.to_bytes()]).0,
+                &v1.lock_time.to_le_bytes(),
+                &0u32.to_le_bytes(),
+                &lh.0,
+            ],
+        )
+    );
 }
 
 // ------------------------------------------------------------- verificación

@@ -158,6 +158,7 @@ fn spend(keys: &AccountKeys, prev: &Transaction, base: u64) -> Transaction {
         }],
         outputs: vec![TxOut::pay(Amount(out.value.0 - fee), commitment(keys))],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut tx, 0, &[out], keys).unwrap();
     tx
@@ -377,6 +378,7 @@ fn spend_at(keys: &AccountKeys, prev: &Transaction, rate: u64) -> Transaction {
             }],
             outputs: vec![TxOut::pay(Amount(out.value.0 - fee), commitment(keys))],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         sign_input(&mut tx, 0, std::slice::from_ref(&out), keys).unwrap();
         tx

@@ -73,6 +73,7 @@ fn fund(cb: &(OutPoint, TxOut), commitment: Hash48) -> Transaction {
         }],
         outputs: vec![TxOut::pay(Amount(cb.1.value.0 - FEE), commitment)],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut t, 0, std::slice::from_ref(&cb.1), &test_keys(0)).unwrap();
     t
@@ -94,6 +95,7 @@ fn spend_with(prev: &Transaction, witness: Vec<Vec<u8>>) -> Transaction {
             address(&test_keys(1)),
         )],
         lock_time: 0,
+        extensions: Vec::new(),
     }
 }
 

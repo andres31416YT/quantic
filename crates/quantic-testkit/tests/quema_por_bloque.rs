@@ -120,6 +120,7 @@ fn si_todas_pagan_la_base_el_resultado_es_identico() {
                     .map(|_| TxOut::pay(Amount(1), Hash48([4; 48])))
                     .collect(),
                 lock_time: 0,
+                extensions: Vec::new(),
             };
             // Tarifa = base · vsize + propina aleatoria.
             let fee = base * tx.vsize() as u64 + rng.below(100_000);
@@ -240,6 +241,7 @@ fn pay(keys: &AccountKeys, coin: &Coin, fee: u64) -> Transaction {
         }],
         outputs: vec![TxOut::pay(Amount(coin.out.value.0 - fee), address(keys))],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut t, 0, std::slice::from_ref(&coin.out), keys).unwrap();
     t

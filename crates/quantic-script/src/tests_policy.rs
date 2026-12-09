@@ -48,6 +48,7 @@ fn tx_for(commitment: Hash48, lock_time: u32, sequence: u32) -> (Transaction, Ve
         }],
         outputs: vec![TxOut::pay(Amount(40_000), Hash48([2; 48]))],
         lock_time,
+        extensions: Vec::new(),
     };
     (tx, vec![TxOut::pay(Amount(50_000), commitment)])
 }

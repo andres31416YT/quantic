@@ -54,6 +54,7 @@ fn setup(n: usize) -> (Chain, Mempool, Block) {
                 commitment(&alice),
             )],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         sign_input(&mut tx, 0, &[out], &alice).unwrap();
         mp.accept(tx, c.state(), &accept_ctx(&c)).unwrap();

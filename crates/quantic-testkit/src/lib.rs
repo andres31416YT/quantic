@@ -37,6 +37,7 @@ pub fn coinbase(height: u64, value: u64, to: Hash48) -> Transaction {
             reveal: None,
         }],
         lock_time: height as u32,
+        extensions: Vec::new(),
     }
 }
 

@@ -73,6 +73,10 @@ pub mod tags {
     /// Hash de una llave híbrida dentro de la hoja de política (0x03): la hoja guarda el hash,
     /// no la llave, y las llaves de quien no firma nunca se publican.
     pub const POLICY_KEY: &str = "QTC-POLICY-KEY-v1";
+    /// Mensaje firmado por una entrada de una tx de versión ≥ 2 (L2-5): cubre también las
+    /// extensiones. Separado de [`SIGHASH`]: una firma de versión 1 nunca vale en una versión
+    /// ≥ 2, ni al revés.
+    pub const SIGHASH_EXT: &str = "QTC-SH-EXT-v1";
 }
 
 /// Raíz Merkle con separación de dominio y sin la ambigüedad de duplicar el último
