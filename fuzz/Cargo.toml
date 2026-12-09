@@ -46,3 +46,15 @@ name = "auxpow"
 path = "fuzz_targets/auxpow.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_addr"
+path = "fuzz_targets/decode_addr.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "peer_fsm"
+path = "fuzz_targets/peer_fsm.rs"
+test = false
+doc = false

@@ -2849,11 +2849,13 @@ dependencies = [
  "quantic-consensus",
  "quantic-crypto",
  "quantic-mempool",
+ "quantic-p2p",
  "quantic-primitives",
  "quantic-script",
  "quantic-storage",
  "quantic-wallet",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -1,15 +1,20 @@
 //! quanticd — nodo completo de Quantic.
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
 };
 
 use clap::Parser;
 use quantic_chainstate::ChainState;
 use quantic_consensus::ChainParams;
+use quantic_p2p::{
+    banman::BanMan,
+    limiter::HandshakeLimiter,
+    peer::{LocalNonces, PeerContext, PeerEvent, Timeouts, unix_now},
+};
 use quantic_storage::{KvStore, MemoryStore};
 use tokio::{net::TcpListener, sync::mpsc};
-use tracing::{error, info};
+use tracing::{debug, error, info};
 
 mod config;
 mod node;
@@ -82,11 +87,9 @@ async fn main() -> anyhow::Result<()> {
             "mainnet exige compilar con --features production (RocksDB + verificación doble)"
         );
     }
-    let node = node::Node::new(
-        params.clone(),
-        ChainState::new(open_store(&cfg)?),
-        cfg.mempool_mb * 1024 * 1024,
-    );
+    let chain = ChainState::new(open_store(&cfg)?);
+    let height = Arc::new(AtomicU64::new(chain.tip_height()));
+    let node = node::Node::new(params.clone(), chain, cfg.mempool_mb * 1024 * 1024);
     info!(network = cfg.network, p2p = %cfg.listen, rpc = %cfg.rpc_listen, "iniciando quanticd");
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).
@@ -101,29 +104,35 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // P2P: aceptar entrantes; el gestor de salientes (≥ 10) vive en quantic-p2p (tarea M0-5).
+    // P2P: aceptar entrantes; el gestor de salientes (≥ 10) es la tarea M0-5.
+    let banman = Arc::new(BanMan::load(&cfg.datadir.join("banlist.dat"), unix_now()));
+    let ctx = Arc::new(PeerContext {
+        params: params.clone(),
+        height,
+        addr_from: cfg.listen,
+        relay: true,
+        nonces: Arc::new(LocalNonces::default()),
+        banman,
+        timeouts: Timeouts::default(),
+    });
     let (tx, mut rx) = mpsc::channel(1024);
     let listener = TcpListener::bind(cfg.listen).await?;
-    let p = params.clone();
-    tokio::spawn(async move {
-        loop {
-            let Ok((stream, addr)) = listener.accept().await else {
-                continue;
-            };
-            info!(%addr, "conexión entrante");
-            tokio::spawn(quantic_p2p::peer::run_peer(
-                stream,
-                false,
-                p.clone(),
-                0,
-                tx.clone(),
-            ));
-        }
-    });
+    tokio::spawn(quantic_p2p::inbound::serve(
+        listener,
+        ctx,
+        HandshakeLimiter::default(),
+        tx,
+    ));
 
     // Bucle principal: aquí se enrutan bloques y transacciones a validación.
     while let Some(ev) = rx.recv().await {
-        tracing::debug!(?ev, "evento de red");
+        match ev {
+            PeerEvent::Ready { addr, info, .. } => {
+                info!(%addr, version = info.version, height = info.start_height, "par listo");
+            }
+            PeerEvent::Disconnected(addr, why) => debug!(%addr, %why, "par desconectado"),
+            PeerEvent::Message(addr, m) => debug!(%addr, ?m, "mensaje"),
+        }
     }
     Ok(())
 }

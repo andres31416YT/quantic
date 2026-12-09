@@ -3,7 +3,16 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado: SemVer.
 
 ## [Sin publicar]
+
 ### Añadido
+- P2P: máquina de estados del par (`Conectado → VersiónRecibida → Listo`) con plazos de 60 s para
+  el apretón de manos, `ping` cada 2 min y corte sin `pong` en 20 min, y detección de autoconexión.
+  `version` lleva la altura real, el reloj, `addr_from` y `relay` (protocolo 2).
+- P2P: mensajes `getaddr`, `addr`, `notfound` y `sendheaders`; topes por mensaje comprobados antes
+  de reservar memoria (`addr` 1.000, `inv`/`getdata` 50.000, `headers` 2.000, localizador 101).
+- P2P: puntaje de mal comportamiento y baneos de 24 h guardados en `banlist.dat`; las IP baneadas
+  se cortan antes del apretón ML-KEM. Tope de 8 apretones simultáneos y 6 por IP por minuto.
+- Fuzzing: objetivos `decode_addr` y `peer_fsm`.
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,
   bloque adaptativo, tarifa base quemada, checkpoints 5 de 7, transporte X25519 + ML-KEM-1024.
 - `.dockerignore`: el contexto de Docker ya no incluye `target/`.
