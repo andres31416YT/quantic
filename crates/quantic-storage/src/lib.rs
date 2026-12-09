@@ -133,3 +133,90 @@ impl KvStore for MemoryStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+pub(crate) mod tests {
+    use super::*;
+
+    fn all(s: &dyn KvStore, col: Column) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut v = Vec::new();
+        s.for_each(col, &mut |k, val| {
+            v.push((k.to_vec(), val.to_vec()));
+            true
+        })
+        .unwrap();
+        v
+    }
+
+    /// Lo que cualquier [`KvStore`] tiene que cumplir. La corren `MemoryStore` y `RocksStore`.
+    pub(crate) fn conformance(s: &dyn KvStore) {
+        // Vacío.
+        assert_eq!(s.get(Column::Utxo, b"a").unwrap(), None);
+        assert!(all(s, Column::Utxo).is_empty());
+        // Las columnas no se mezclan.
+        s.write(vec![
+            Op::Put(Column::Utxo, b"k".to_vec(), b"utxo".to_vec()),
+            Op::Put(Column::Meta, b"k".to_vec(), b"meta".to_vec()),
+        ])
+        .unwrap();
+        assert_eq!(s.get(Column::Utxo, b"k").unwrap().unwrap(), b"utxo");
+        assert_eq!(s.get(Column::Meta, b"k").unwrap().unwrap(), b"meta");
+        assert_eq!(s.get(Column::Blocks, b"k").unwrap(), None);
+        // Dentro de un lote cuenta el orden: lo último gana.
+        s.write(vec![
+            Op::Put(Column::Utxo, b"x".to_vec(), b"1".to_vec()),
+            Op::Delete(Column::Utxo, b"x".to_vec()),
+            Op::Delete(Column::Utxo, b"y".to_vec()),
+            Op::Put(Column::Utxo, b"y".to_vec(), b"2".to_vec()),
+            Op::Put(Column::Utxo, b"k".to_vec(), b"nuevo".to_vec()),
+        ])
+        .unwrap();
+        assert_eq!(s.get(Column::Utxo, b"x").unwrap(), None);
+        assert_eq!(s.get(Column::Utxo, b"y").unwrap().unwrap(), b"2");
+        assert_eq!(s.get(Column::Utxo, b"k").unwrap().unwrap(), b"nuevo");
+        // Borrar lo que no existe no es error.
+        s.write(vec![Op::Delete(Column::Undo, b"nada".to_vec())])
+            .unwrap();
+        // Recorrido en orden de clave (bytes), solo de esa columna, y se puede cortar.
+        s.write(vec![
+            Op::Put(Column::Headers, vec![0x02], vec![2]),
+            Op::Put(Column::Headers, vec![0x01, 0xff], vec![1]),
+            Op::Put(Column::Headers, vec![0x10], vec![3]),
+            Op::Put(Column::Headers, vec![], vec![0]),
+        ])
+        .unwrap();
+        let keys: Vec<Vec<u8>> = all(s, Column::Headers)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(keys, vec![vec![], vec![0x01, 0xff], vec![0x02], vec![0x10]]);
+        let mut n = 0;
+        s.for_each(Column::Headers, &mut |_, _| {
+            n += 1;
+            n < 2
+        })
+        .unwrap();
+        assert_eq!(n, 2, "se corta cuando f devuelve false");
+        // Valores grandes (un bloque de 8 MB).
+        let big = vec![0xab; 8_000_000];
+        s.write(vec![Op::Put(Column::Blocks, b"b".to_vec(), big.clone())])
+            .unwrap();
+        assert_eq!(s.get(Column::Blocks, b"b").unwrap().unwrap(), big);
+        // Lote vacío.
+        s.write(Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn memoria_cumple_el_contrato() {
+        conformance(&MemoryStore::default());
+    }
+
+    #[test]
+    fn nombres_de_columna_unicos() {
+        let mut names: Vec<&str> = Column::ALL.iter().map(|c| c.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Column::ALL.len());
+    }
+}

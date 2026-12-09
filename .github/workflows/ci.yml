@@ -32,6 +32,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
       - run: sudo apt-get install -y clang libclang-dev
       - run: cargo build --release -p quantic-node --features production
+      # El contrato de KvStore también contra RocksDB (necesita clang, como la compilación de arriba).
+      - run: cargo test -p quantic-storage --features rocksdb
   deny:
     runs-on: ubuntu-24.04
     steps:
