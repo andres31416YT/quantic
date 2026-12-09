@@ -182,6 +182,51 @@ impl RpcBackend for Node {
             "getauxblock" if params.len() >= 2 => self.submit_aux(params),
             "getauxblock" | "createauxblock" => self.create_aux(params),
             "submitauxblock" => self.submit_aux(params),
+            "getcheckpointstatus" => {
+                let c = self.chain.lock();
+                let p = c.params();
+                let base = json!({
+                    "signers": p.checkpoint_signers.len(),
+                    "threshold": p.checkpoint_threshold,
+                    "interval": p.checkpoint_interval,
+                    "validity": p.checkpoint_validity,
+                });
+                let Some(cp) = c.latest_checkpoint() else {
+                    let mut v = base;
+                    v["checkpoint"] = Value::Null;
+                    return Ok(v);
+                };
+                let mut v = base;
+                v["checkpoint"] = json!({
+                    "height": cp.height,
+                    "hash": cp.block_id.to_string(),
+                    "signed_by": cp.sigs.iter().map(|s| s.signer).collect::<Vec<_>>(),
+                    "expires_at_height": cp.height.saturating_add(p.checkpoint_validity),
+                    "in_active_chain": c.hash_at(cp.height) == Some(cp.block_id),
+                });
+                Ok(v)
+            }
+            "submitcheckpoint" => {
+                let raw = hex::decode(str_param(params, 0, "checkpoint en hex")?)
+                    .map_err(|_| RpcError::invalid("hex inválido"))?;
+                let cp = quantic_consensus::checkpoint::Checkpoint::from_bytes(&raw)
+                    .map_err(|e| RpcError::invalid(e.to_string()))?;
+                let mut c = self.chain.lock();
+                if c.has_checkpoint(cp.height, &cp.block_id) {
+                    return Ok(json!(false));
+                }
+                let ok = c
+                    .add_checkpoint(&cp, unix_now())
+                    .map_err(|e| RpcError::invalid(e.to_string()))?;
+                if !ok {
+                    return Err(RpcError::invalid(
+                        "firmas insuficientes o inválidas para esta red",
+                    ));
+                }
+                quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
+                self.connman.set_tip(c.height());
+                Ok(json!(true))
+            }
             "sendrawtransaction" => {
                 let hex_tx = params
                     .first()
@@ -247,8 +292,8 @@ impl RpcBackend for Node {
                 self.connman.banman().clear();
                 Ok(Value::Null)
             }
-            // getblock, getrawtransaction, getcheckpointstatus: ver docs/rpc.md; se
-            // implementan en la fase 0 (tarea M0-7).
+            // getblock, getrawtransaction: ver docs/rpc.md; se implementan en la fase 0
+            // (tarea M0-7).
             m => Err(RpcError::not_found(m)),
         }
     }

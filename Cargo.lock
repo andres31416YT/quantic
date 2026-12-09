@@ -3013,6 +3013,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantic-ckp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "hex",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "quantic-cli"
 version = "0.1.0"
 dependencies = [
@@ -3184,6 +3198,7 @@ dependencies = [
  "hex",
  "parking_lot 0.13.0",
  "quantic-chainstate",
+ "quantic-ckp",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-mempool",

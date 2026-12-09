@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Checkpoints (M0-9): mensaje `checkpoint` tipado (≤ 16 firmas de largo fijo, custodios en
+  orden), difusión a todos los pares y a los que se conectan después, guardado firmado en la
+  base de datos, castigo por firmas inválidas o custodios insuficientes. RPC
+  `getcheckpointstatus` y `submitcheckpoint`. Herramienta nueva `quantic-ckp` para custodios, sin
+  red: `keygen`, `pubkey`, `message`, `sign` (comprueba su propia firma), `combine` y `verify`.
+  Guía en `docs/checkpoints.md`. `quantic-cli rpc` acepta `@archivo` como parámetro.
 - Minería fusionada por RPC (M0-8): `getauxblock [dirección]` / `createauxblock` arman el bloque
   con la mempool y devuelven el compromiso exacto para la coinbase de Bitcoin; `submitauxblock`
   (o `getauxblock id auxpow`) valida la AuxPoW y entrega el bloque. Opción `mining_address`
