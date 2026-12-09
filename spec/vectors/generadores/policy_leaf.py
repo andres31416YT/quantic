@@ -28,12 +28,12 @@ def tagged(tag, *parts):
 
 
 def leaf_hash(leaf):
-    return tagged("Quantic/leaf", leaf)
+    return tagged("QTC-LEAF-v1", leaf)
 
 
 def branch(a, b):
     lo, hi = sorted([a, b])
-    return tagged("Quantic/branch", lo, hi)
+    return tagged("QTC-BRANCH-v1", lo, hi)
 
 
 def key_hash(item):

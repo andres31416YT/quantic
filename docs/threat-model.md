@@ -14,7 +14,7 @@
 
 ## Commit-reveal: qué cubre y qué no
 
-Con la válvula de emergencia activa, gastar la hoja A exige que el commit pendiente **más antiguo** de su clave (`H("Quantic/commit-key" ‖ hash_hoja)`) sea el de esa transacción y tenga ≥ 21 bloques.
+Con la válvula de emergencia activa, gastar la hoja A exige que el commit pendiente **más antiguo** de su clave (`H("QTC-COMMIT-KEY-v1" ‖ hash_hoja)`) sea el de esa transacción y tenga ≥ 21 bloques.
 
 **Cubre:**
 - El robo de quien rompe las llaves al verlas en el mempool. Su commit siempre es más nuevo que el del dueño, que se hizo antes de revelar nada.

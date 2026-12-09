@@ -4,6 +4,23 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
 ## [Sin publicar]
 
+### Cambiado
+- **Etiquetas de dominio en un solo formato, `QTC-<NOMBRE>-v1`** (hard fork, antes del génesis).
+  - Las 17 `Quantic/*` cambian: `Quantic/txid` → `QTC-TXID-v1`, `Quantic/sighash` →
+    `QTC-SIGHASH-v1`, `Quantic/hybrid-v1` → `QTC-HYB-MSG-v1`, `Quantic/checkpoint` →
+    `QTC-CKP-MSG-v1`, etc.
+  - `QTC-P2P-rekey` → `QTC-P2P-REKEY-v1`.
+  - `QNTCBLK:` (AuxPoW) no cambia.
+  - Las 26 quedan en `quantic_crypto::hash::tags::ALL`; la tabla completa está en
+    `docs/consensus-rules.md`.
+  - Nueva prueba `tests/etiquetas.rs`: falla si el código usa una etiqueta fuera del registro o
+    con otro formato, si se repite una, o si falta una fila en la tabla.
+  - Vectores regenerados: `hashes`, `commit_reveal`, `leaf_versions`, `policy_leaf`,
+    `tx_extensions` y `sighash_ext`.
+  - Nuevos generadores Python independientes para `hashes`, `commit_reveal` y `leaf_versions`.
+    Con las etiquetas viejas (`--etiquetas-viejas`) reproducen exactamente los archivos
+    anteriores.
+
 ### Añadido
 - **Documento L2 y prueba de canal en regtest (L2-6).** `docs/l2.md` explica:
   - el canal LN-penalty con hojas 0x03 y revocación por hashlock;

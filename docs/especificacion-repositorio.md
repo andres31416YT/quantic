@@ -262,7 +262,7 @@ Schnorr firma un resumen que ata las dos llaves; ML-DSA-87 firma ese resumen **m
 
 ```rust
 fn digest(pk: &PublicKey, msg: &[u8]) -> [u8; 48] {
-    tagged(TAG, &[&pk.schnorr, &pk.mldsa, msg]).0 // "Quantic/hybrid-v1"
+    tagged(TAG, &[&pk.schnorr, &pk.mldsa, msg]).0 // "QTC-HYB-MSG-v1"
 }
 
 pub fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError> {

@@ -13,7 +13,7 @@ fn vectores_de_hash() {
         v["sha3_384_empty"].as_str().unwrap()
     );
     assert_eq!(
-        tagged("Quantic/txid", &[b"abc"]).to_string(),
+        tagged("QTC-TXID-v1", &[b"abc"]).to_string(),
         v["tagged_txid_abc"].as_str().unwrap()
     );
     let l: Vec<_> = [b"a", b"b", b"c"].iter().map(|x| sha3_384(*x)).collect();
@@ -129,7 +129,7 @@ fn vectores_de_extensiones() {
     }
 }
 
-/// C24 (L2-5): sighash de versión 1 (`Quantic/sighash`) y ≥ 2 (`QTC-SH-EXT-v1`, con las
+/// C24 (L2-5): sighash de versión 1 (`QTC-SIGHASH-v1`) y ≥ 2 (`QTC-SH-EXT-v1`, con las
 /// extensiones), y firmas reales que no valen en el otro dominio.
 #[test]
 fn vectores_de_sighash_con_extensiones() {

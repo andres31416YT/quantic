@@ -4,8 +4,8 @@
 //!
 //! Un commit es una salida de valor 0 con dos campos (ver `quantic_primitives::TxOut`):
 //!
-//! * `clave = H("Quantic/commit-key" ‖ hash_hoja)`: identifica la hoja sin revelarla;
-//! * `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`: ata el commit a una transacción.
+//! * `clave = H("QTC-COMMIT-KEY-v1" ‖ hash_hoja)`: identifica la hoja sin revelarla;
+//! * `C = H("QTC-COMMIT-v1" ‖ txid_reveal ‖ hash_hoja)`: ata el commit a una transacción.
 //!
 //! Con la válvula activa, gastar la hoja A exige que el commit **más antiguo** pendiente de su
 //! clave (altura, y posición en el bloque como desempate) sea `C` y tenga al menos

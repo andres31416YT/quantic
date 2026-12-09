@@ -2,7 +2,7 @@
 """Genera la sección `sighash` de spec/vectors/sighash_ext.json (C24, L2-5).
 
 Implementación independiente de la de Rust (quantic_script::sighash):
-  versión 1   → tagged("Quantic/sighash", común)
+  versión 1   → tagged("QTC-SIGHASH-v1", común)
   versión ≥ 2 → tagged("QTC-SH-EXT-v1", común ‖ n ‖ (kind u16 ‖ varint len ‖ datos)*)
   común = versión u32 ‖ H(sh-prevouts) ‖ H(sh-sequences) ‖ H(sh-spent) ‖ H(sh-outputs)
           ‖ lock_time u32 ‖ índice u32 ‖ hash de la hoja (48 B)
@@ -35,16 +35,16 @@ def sighash(c):
     outs = varint(len(c["salidas"])) + b"".join(txout(o["valor"], bytes.fromhex(o["compromiso"])) for o in c["salidas"])
     common = [
         struct.pack("<I", c["version"]),
-        tagged("Quantic/sh-prevouts", prevouts),
-        tagged("Quantic/sh-sequences", seqs),
-        tagged("Quantic/sh-spent", spent),
-        tagged("Quantic/sh-outputs", outs),
+        tagged("QTC-SH-PREVOUTS-v1", prevouts),
+        tagged("QTC-SH-SEQUENCES-v1", seqs),
+        tagged("QTC-SH-SPENT-v1", spent),
+        tagged("QTC-SH-OUTPUTS-v1", outs),
         struct.pack("<I", c["lock_time"]),
         struct.pack("<I", c["indice"]),
         bytes.fromhex(c["hoja"]),
     ]
     if c["version"] < 2:
-        return tagged("Quantic/sighash", *common).hex()
+        return tagged("QTC-SIGHASH-v1", *common).hex()
     ext = varint(len(c["extensiones"])) + b"".join(
         struct.pack("<H", e["kind"]) + varint(len(bytes.fromhex(e["datos"]))) + bytes.fromhex(e["datos"])
         for e in c["extensiones"])
@@ -67,7 +67,7 @@ def caso(nombre, version, extensiones=()):
     return c
 
 casos = [
-    caso("versión 1 (Quantic/sighash, sin cambios)", 1),
+    caso("versión 1 (QTC-SIGHASH-v1, sin cambios)", 1),
     caso("versión 2 sin extensiones (QTC-SH-EXT-v1)", 2),
     caso("versión 2 con una extensión vacía", 2, [(1, b"")]),
     caso("versión 2 con dos extensiones", 2, [(1, b"\x00\x01"), (0x7777, b"datos")]),
@@ -78,7 +78,7 @@ assert len({c["sighash"] for c in casos}) == len(casos), "cada caso tiene que da
 ruta = os.path.join(os.path.dirname(__file__), "..", "sighash_ext.json")
 previo = json.load(open(ruta, encoding="utf-8")) if os.path.exists(ruta) else {}
 out = {
-    "regla": "C24 (L2-5): con versión ≥ 2 el sighash usa la etiqueta QTC-SH-EXT-v1 y agrega las extensiones al final; con versión 1, Quantic/sighash y el mensaje de siempre. Una firma de un dominio nunca vale en el otro",
+    "regla": "C24 (L2-5): con versión ≥ 2 el sighash usa la etiqueta QTC-SH-EXT-v1 y agrega las extensiones al final; con versión 1, QTC-SIGHASH-v1 y el mensaje de siempre. Una firma de un dominio nunca vale en el otro",
     "generado_por": "spec/vectors/generadores/sighash_ext.py (sighash, independiente de Rust); la sección firmas, quantic-testkit genera_vectores_sighash_ext",
     "sighash": casos,
     "firmas": previo.get("firmas", []),
