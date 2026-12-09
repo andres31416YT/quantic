@@ -125,7 +125,7 @@ Los marcados con generador Python son implementaciones independientes de la de R
 | `hashes.json` | C2, C3 | SHA3-384 vacío, txid etiquetado, Merkle de 3 hojas | `generadores/hashes.py` y `quantic-testkit/examples/generar_vectores.rs` (coinciden) |
 | `base_fee.json` | C10 | 20 bloques de evolución de la base + `quema_por_bloque` | `generadores/quema_por_bloque.py` |
 | `commit_reveal.json` | C13 | clave, `C` y codificación de salidas | `generadores/commit_reveal.py` |
-| `timelocks.json` | C20, C21 | 56 absolutos + 2 relativos | Python independiente (semilla 20261207; el script no está en el repo) |
+| `timelocks.json` | C20, C21 | 56 absolutos, 70 relativos | `generadores/timelocks.py` (semilla 20261207; reproduce el archivo byte a byte) |
 | `leaf_versions.json` | C14 | 47 testigos: versiones desconocidas, 0x03 mal formada, pruebas de inclusión, 0x01/0x02 con forma incorrecta | `generadores/leaf_versions.py` |
 | `policy_leaf.json` | C22 | 65 casos: forma, compromiso, hashes de llave, hashlock, `after`, `older`, firmas | `generadores/policy_leaf.py` |
 | `sig_cost.json` | C23 | 12 conteos de firmas, 8 costos | escrito a mano en Python |
@@ -170,8 +170,11 @@ cargo test --workspace --release
 cargo test -p quantic-testkit --test vectores
 cargo deny check
 cd fuzz && cargo +nightly fuzz run decode_tx -- -max_total_time=600
-python3 spec/vectors/generadores/leaf_versions.py   # y los demás: reescriben el JSON
-git diff --exit-code spec/vectors                   # los generadores independientes coinciden
+for g in hashes commit_reveal leaf_versions timelocks tx_extensions quema_por_bloque; do
+  python3 spec/vectors/generadores/$g.py
+done
+python3 spec/vectors/generadores/policy_leaf.py > spec/vectors/policy_leaf.json
+git diff --exit-code spec/vectors   # los generadores independientes reproducen los vectores
 ```
 
 Regtest: `docs/regtest.md`.
