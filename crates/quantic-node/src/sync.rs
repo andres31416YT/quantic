@@ -991,12 +991,12 @@ impl Sync {
     fn staller(&self, chain: &Chain, now: Instant) -> Option<SocketAddr> {
         let tip = chain.tip()?;
         // El próximo bloque de la mejor rama que estamos bajando.
-        let next = self
+        let (next_id, next) = self
             .flights
             .iter()
-            .filter_map(|(id, f)| chain.entry(id).map(|e| (e.height, f)))
-            .filter(|(h, _)| *h == tip.height + 1)
-            .map(|(_, f)| *f)
+            .filter_map(|(id, f)| chain.entry(id).map(|e| (e.height, *id, *f)))
+            .filter(|(h, _, _)| *h == tip.height + 1)
+            .map(|(_, id, f)| (id, f))
             .next()?;
         if now.duration_since(next.since) <= self.stall {
             return None;
@@ -1009,8 +1009,18 @@ impl Sync {
             .count()
             > 0
             || self.peers.len() > 1;
+        // Solo cuenta un par que podría dar ESE bloque: su cadena conocida lo contiene. Un par
+        // atrasado (o en otra rama) no puede reemplazar al lento, y cortar a la única fuente útil
+        // solo frena la descarga hasta que vuelva a conectarse.
         let blocked = self.peers.iter().any(|(a, p)| {
-            *a != next.peer && p.in_flight < self.cfg.per_peer && p.best_known.is_some()
+            *a != next.peer
+                && p.in_flight < self.cfg.per_peer
+                && p.best_known.is_some_and(|b| {
+                    chain
+                        .index()
+                        .ancestor(&b, tip.height + 1)
+                        .is_some_and(|e| e.id == next_id)
+                })
         });
         (window_full && blocked && self.window_exhausted(chain)).then_some(next.peer)
     }
@@ -1547,6 +1557,57 @@ mod tests {
             s.on_message(&mut c, addr(p), headers(&blocks), NOW, t);
         }
         assert_eq!(s.in_flight(), (256 * 1024 * 1024 / 4_000_000) as usize);
+    }
+
+    /// Regresión: con un solo par que tiene los bloques, ese par no se corta por "atascado"
+    /// aunque la ventana esté llena y haya otro par libre. El otro no tiene el bloque que falta
+    /// (su cadena conocida termina antes), así que no puede servirlo: cortar a la única fuente
+    /// útil solo detiene la descarga hasta que vuelva a conectarse.
+    #[test]
+    fn no_se_corta_a_la_unica_fuente_util_aunque_la_ventana_este_llena() {
+        let (_, blocks) = source(10);
+        let t = Instant::now();
+        let mut c = chain();
+        let cfg = SyncConfig {
+            window: 4,
+            per_peer: 4,
+            stall_min: Duration::from_millis(100),
+            ..SyncConfig::default()
+        };
+        let mut s = Sync::new(cfg);
+        let fuente = addr(1);
+        let atrasado = addr(2);
+        s.on_ready(&c, fuente, &info(), NOW, t);
+        s.on_ready(&c, atrasado, &info(), NOW, t);
+        // El atrasado solo conoce el bloque 1: tiene un `best_known`, pero no los que faltan.
+        s.on_message(&mut c, atrasado, headers(&blocks[..1]), NOW, t);
+        s.on_message(&mut c, fuente, headers(&blocks), NOW, t);
+        // Llega el 1 (de la fuente): la ventana 2..5 queda toda en vuelo con la fuente.
+        s.on_message(
+            &mut c,
+            fuente,
+            Message::Block(Box::new(blocks[0].clone())),
+            NOW,
+            t,
+        );
+        assert_eq!(c.tip().unwrap().height, 1);
+        assert!(
+            s.window_exhausted(&c),
+            "la ventana tiene que estar llena para la prueba"
+        );
+        // Pasa de sobra el plazo de atasco: nadie más puede dar el bloque 2.
+        let acts = s.tick(&c, t + Duration::from_secs(5));
+        assert!(
+            !acts
+                .iter()
+                .any(|a| matches!(a, Action::Disconnect(x, _) if *x == fuente)),
+            "se cortó a la única fuente útil: {acts:?}"
+        );
+        assert_eq!(
+            s.stall_timeout(),
+            Duration::from_millis(100),
+            "no hubo atasco"
+        );
     }
 
     #[test]
