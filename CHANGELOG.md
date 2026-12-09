@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- Benchmark de un bloque lleno (M0-12): 8 MB, 1.067 entradas híbridas, `check_block` +
+  `connect_block` con 1, 2, 4 y todos los hilos, con y sin `dual-verify`. Con verificación doble
+  y 4 hilos tarda ~132 ms; la estimación era ~140 ms. Resultados en `docs/benchmarks.md`.
 - Vectores oficiales (M0-10): ACVP del NIST y Wycheproof de C2SP para ML-DSA-87 (llaves,
   verificación con contexto, 241 casos límite y firma determinista byte a byte), ML-KEM-1024
   (llaves, encapsulación con chequeo de módulo, decapsulación con rechazo implícito) y

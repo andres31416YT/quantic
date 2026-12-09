@@ -430,7 +430,7 @@ pub fn choose(active: &Branch, candidate: &Branch, max_reorg_depth: u64) -> Fork
 
 ### 8. Validación de bloque (`quantic-consensus/src/validation.rs`)
 
-`connect_block` no modifica el estado: comprueba entradas, madurez, montos, tarifa base y commit-reveal en orden, junta todas las verificaciones de firma y las corre en paralelo. Estimación: un bloque lleno de 8 MB tiene unas 1.100 entradas de \~7,3 KB; con verificación doble cada una cuesta \~0,5 ms, así que 4 núcleos lo verifican en \~140 ms, frente a 120 s de intervalo. Medir con \`cargo bench\` en la fase 0.
+`connect_block` no modifica el estado: comprueba entradas, madurez, montos, tarifa base y commit-reveal en orden, junta todas las verificaciones de firma y las corre en paralelo. Medido (M0-12, `cargo bench -p quantic-testkit --bench bloque --features dual-verify`): un bloque lleno de 8 MB tiene 1.067 entradas híbridas de \~7,5 KB; con verificación doble, `check_block` + `connect_block` tarda \~405 ms con 1 hilo (\~0,38 ms por entrada), \~132 ms con 4 y \~66 ms con 24, frente a 120 s de intervalo. La estimación previa era de \~0,5 ms por entrada y \~140 ms con 4 núcleos. Detalle en [benchmarks.md](benchmarks.md).
 
 ```rust
 jobs.par_iter().try_for_each(|(ti, ii, spent)| {
@@ -549,7 +549,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [x] **M0-9** Difusión, almacenamiento y aplicación de checkpoints; herramienta de firma para custodios con llaves fuera de línea.
 - [x] **M0-10** Pruebas diferenciales y vectores Wycheproof/ACVP para ML-DSA-87, SLH-DSA y ML-KEM-1024.
 - [x] **M0-11** Red regtest de 4 nodos en Docker con pruebas de reorganización, partición y modo seguro.
-- [ ] **M0-12** Benchmarks reales de verificación por bloque; ajustar la estimación de \~140 ms.
+- [x] **M0-12** Benchmarks reales de verificación por bloque; ajustar la estimación de \~140 ms.
 
 ### Cómo empezar con el repositorio
 
