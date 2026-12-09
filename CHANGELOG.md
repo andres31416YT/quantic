@@ -3,12 +3,6 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado: SemVer.
 
 ## [Sin publicar]
-### Seguridad
-- `serde_json` 1.0.154 → 1.0.157: RUSTSEC-2026-0650 (un `Value` de entrada no confiable puede
-  desbordar la pila; afecta al RPC), RUSTSEC-2026-0649 y RUSTSEC-2026-0659. `serde` 1.0.229
-  (retirada de crates.io) → 1.0.230.
-- CI: `cargo deny` diario sobre `main` (`deny-diario.yml`); si falla abre un issue `seguridad`.
-
 ### Añadido
 - Esqueleto del workspace con 13 crates, firma híbrida Schnorr + ML-DSA-87, AuxPoW, ASERT,
   bloque adaptativo, tarifa base quemada, checkpoints 5 de 7, transporte X25519 + ML-KEM-1024.
@@ -33,3 +27,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
 ### Seguridad
 - `ruint` >= 1.20 por RUSTSEC-2026-0220.
+- `serde_json` 1.0.154 → 1.0.157: RUSTSEC-2026-0650 (un `Value` de entrada no confiable puede
+  desbordar la pila; afecta al RPC), RUSTSEC-2026-0649 y RUSTSEC-2026-0659. `serde` 1.0.229
+  (retirada de crates.io) → 1.0.230.
+- CI: `cargo deny` diario sobre `main` (`deny-diario.yml`); si falla abre un issue `seguridad`.
