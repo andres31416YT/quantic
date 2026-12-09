@@ -5,6 +5,7 @@
 
 pub mod addrman;
 pub mod banman;
+pub mod connman;
 pub mod inbound;
 pub mod limiter;
 pub mod message;

@@ -2795,6 +2795,7 @@ dependencies = [
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
+ "serde",
  "thiserror",
  "tokio",
  "tracing",
