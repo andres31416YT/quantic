@@ -25,4 +25,5 @@ quantic-node.workspace = true
 parking_lot.workspace = true
 quantic-p2p.workspace = true
 tokio.workspace = true
+tracing-subscriber.workspace = true
 quantic-ckp.workspace = true
