@@ -65,6 +65,23 @@ MTP = `MTP(punta)`. Las monedas sin confirmar (padres en la mempool o en el mism
 como creadas a la altura punta + 1. Tras una reorganización se sacan las tx que dejaron de
 cumplirlo, con sus descendientes. Rechazarlas no castiga al par: pueden volverse válidas.
 
+## Aplicación de un bloque al UTXO
+
+Lo que `connect_block` valida se aplica en un solo lote (`ChainState::apply_block`):
+
+- Las monedas que gasta el bloque salen del UTXO.
+- Entran las salidas nuevas con valor, **menos las que el mismo bloque gasta**. Una salida
+  creada y gastada dentro del bloque nunca queda viva: si quedara, se podría gastar otra vez
+  en un bloque posterior (error corregido; estaba desde d714048).
+- Las salidas de valor 0 (commits, C13) no entran nunca.
+- Los datos de deshacer guardan solo las monedas que existían antes del bloque.
+  `undo_block` borra todas las salidas del bloque y devuelve esas monedas, nunca una creada
+  por el propio bloque.
+
+Propiedad probada (`quantic-chainstate/tests/utxo_propiedad.rs`): después de cualquier
+secuencia de bloques conectados y desconectados, con reorgs de hasta 20, el UTXO es igual al
+recalculado desde cero con la cadena activa.
+
 ## Hoja de política (C22)
 
 Una sola hoja tipada, **sin lenguaje**. Todas sus condiciones se combinan con **Y**; el **O** se

@@ -144,6 +144,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Seguridad: doble gasto de una salida gastada en su mismo bloque.** `ChainState::apply_block`
+  borraba las monedas gastadas y después escribía en el UTXO **todas** las salidas del bloque.
+  Una salida creada y gastada en el mismo bloque quedaba viva y se podía gastar otra vez en un
+  bloque posterior; `gettxout` la daba por no gastada y la mempool aceptaba ese doble gasto.
+  `undo_block`, al deshacer el bloque, devolvía esa moneda. Error presente desde d714048. Ahora
+  esas salidas no entran al UTXO ni a los datos de deshacer, y `undo_block` ignora las monedas
+  creadas por el propio bloque. Pruebas: `quantic-testkit/tests/utxo_mismo_bloque.rs` y la
+  propiedad `quantic-chainstate/tests/utxo_propiedad.rs` (UTXO tras conectar y desconectar
+  bloques al azar = UTXO recalculado desde cero).
 - La mempool trataba una hoja de versión desconocida (rechazo de política) como firma
   inválida, y castigaba al par que la retransmitía. Ahora es `NonStandard`, sin castigo.
 - Sincronización: un nodo en descarga inicial podía quedarse parado para siempre en una red sin
