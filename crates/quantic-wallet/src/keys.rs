@@ -22,6 +22,9 @@ pub struct AccountKeys {
     pub slh_seed: Zeroizing<[u8; 96]>,
     /// Parámetros de recuperación.
     pub slh_params: slhdsa::Params,
+    /// Llave pública SLH-DSA, derivada una sola vez: generarla es lento por diseño y antes se
+    /// rehacía en cada firma y en cada cálculo de la dirección.
+    slh_pk: Vec<u8>,
 }
 
 /// Error de cartera.
@@ -68,6 +71,7 @@ impl Wallet {
         let s = kdf::derive::<32>(&self.master[..], "schnorr", &path);
         let m = kdf::derive::<32>(&self.master[..], "mldsa", &path);
         let slh_seed = kdf::derive::<96>(&self.master[..], "slhdsa", &path);
+        let slh_pk = slhdsa::public_from_seed(slh_params, &slh_seed);
         Ok(AccountKeys {
             hybrid: hybrid::SecretKey {
                 schnorr: schnorr::SecretKey::from_bytes(&s)?,
@@ -75,6 +79,7 @@ impl Wallet {
             },
             slh_seed,
             slh_params,
+            slh_pk,
         })
     }
 }
@@ -88,7 +93,7 @@ impl AccountKeys {
     pub fn leaf_b(&self) -> Leaf {
         Leaf::Recovery {
             params: self.slh_params,
-            pk: slhdsa::public_from_seed(self.slh_params, &self.slh_seed),
+            pk: self.slh_pk.clone(),
         }
     }
 }

@@ -22,7 +22,7 @@ use crate::{
     pow::{meets_target, target_from_bits},
 };
 
-/// Máximo adelanto del reloj de un bloque respecto del reloj local (SUPUESTO S11: 10 min).
+/// Máximo adelanto del reloj de un bloque respecto del reloj local: 10 min (S11).
 pub const MAX_FUTURE_SECS: u64 = 600;
 
 /// Moneda no gastada.

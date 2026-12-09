@@ -105,3 +105,18 @@ expect_used = "warn"
 # Dependencias optimizadas también en desarrollo: SLH-DSA sin optimizar tarda ~20 s por firma.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Lo mismo para las crates de cálculo pesado: las pruebas con miles de firmas y bloques de 4 MB
+# tardaban ~14 veces más sin optimizar. Los chequeos de desbordamiento siguen activos.
+[profile.dev.package.quantic-primitives]
+opt-level = 3
+[profile.dev.package.quantic-crypto]
+opt-level = 3
+[profile.dev.package.quantic-script]
+opt-level = 3
+[profile.dev.package.quantic-consensus]
+opt-level = 3
+[profile.dev.package.quantic-chainstate]
+opt-level = 3
+[profile.dev.package.quantic-wallet]
+opt-level = 3

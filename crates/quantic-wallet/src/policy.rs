@@ -13,7 +13,8 @@ pub struct ConfirmationPolicy {
 
 impl Default for ConfirmationPolicy {
     fn default() -> Self {
-        // SUPUESTO S13: 100 QTIC y 10 000 QTIC.
+        // S13: valores por defecto (100 QTIC y 10 000 QTIC); el comerciante puede subirlos,
+        // nunca bajar de 7 confirmaciones.
         Self {
             medium_from: 100 * 100_000_000,
             large_from: 10_000 * 100_000_000,

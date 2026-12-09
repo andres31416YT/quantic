@@ -22,3 +22,28 @@ fn vectores_de_hash() {
         v["merkle_abc"].as_str().unwrap()
     );
 }
+
+/// C10: 20 bloques encadenados (bytes y límite duro → tarifa base siguiente).
+#[test]
+fn vectores_de_tarifa_base() {
+    use quantic_consensus::fees::{base_fee_target, next_base_fee};
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/base_fee.json")).unwrap();
+    let bloques = v["bloques"].as_array().unwrap();
+    assert_eq!(bloques.len(), 20);
+    let mut base = bloques[0]["base"].as_u64().unwrap();
+    for (i, b) in bloques.iter().enumerate() {
+        assert_eq!(
+            base,
+            b["base"].as_u64().unwrap(),
+            "bloque {i}: base de entrada"
+        );
+        let next = next_base_fee(
+            base,
+            b["bytes"].as_u64().unwrap(),
+            base_fee_target(b["limite_duro"].as_u64().unwrap()),
+        );
+        assert_eq!(next, b["base_siguiente"].as_u64().unwrap(), "bloque {i}");
+        base = next;
+    }
+}
