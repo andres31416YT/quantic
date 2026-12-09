@@ -1,0 +1,8 @@
+# Nodo n1 de la red regtest de 4 nodos en anillo (n1 → n2).
+network    = "regtest"
+datadir    = "/home/quantic/.quantic"
+listen     = "0.0.0.0:29733"
+rpc_listen = "127.0.0.1:29734"
+addnode    = ["n2:29733"]
+dnsseed    = false
+fixedseeds = false
