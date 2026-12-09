@@ -128,6 +128,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - Fuzzing nocturno: corre con `cargo +nightly`; con el toolchain fijado en 1.97 nunca compilaba.
 - Publicación: `scripts/*.sh` son ejecutables y las sumas SHA3-384 van en un archivo por objetivo,
   en formato de `sha3sum -c`.
+- Pruebas con nodos reales (`retransmision`, `sincronizacion`, `checkpoints`): topología fija.
+  En regtest la libreta acepta 127.0.0.1, así que un nodo sin `connect` aprendía por gossip las
+  direcciones de los demás y abría salientes propias (en `tx_cruza_tres_nodos…`, C terminaba
+  con un enlace de más hacia B). Ahora ningún nodo de prueba anuncia su dirección, y cada prueba
+  espera a que estén listos exactamente los enlaces que describe antes de minar. Además, el
+  registro de los nodos se guarda en memoria y se imprime solo si la prueba falla. Fallas
+  intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
 - `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650: validación omitida

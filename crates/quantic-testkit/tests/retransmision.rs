@@ -36,6 +36,9 @@ use tokio::{
     sync::mpsc,
 };
 
+mod comun;
+use comun::{SIN_DIRECCION, esperar_enlaces, registro};
+
 struct Node {
     chain: Arc<Mutex<Chain>>,
     mempool: Arc<Mutex<Mempool>>,
@@ -70,7 +73,7 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
     let ctx = PeerContext {
         params,
         height: Arc::new(AtomicU64::new(0)),
-        addr_from: addr,
+        addr_from: SIN_DIRECCION,
         relay,
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
@@ -82,7 +85,7 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
         ctx,
         ConnManConfig {
             connect,
-            advertise: Some(addr),
+            advertise: None,
             ..ConnManConfig::default()
         },
         tx,
@@ -167,10 +170,21 @@ fn spend(keys: &AccountKeys, prev: &Transaction, base: u64) -> Transaction {
 async fn tx_cruza_tres_nodos_en_menos_de_10_s_y_no_llega_al_solo_bloques() {
     // A → B → C: cada uno abre la conexión hacia el siguiente. D es solo de bloques y se
     // conecta a A.
+    let log = registro();
     let c = node(vec![], true, fast_relay()).await;
     let b = node(vec![c.addr], true, fast_relay()).await;
     let a = node(vec![b.addr], true, fast_relay()).await;
     let d = node(vec![a.addr], false, fast_relay()).await;
+    for (n, x) in [("A", &a), ("B", &b), ("C", &c), ("D", &d)] {
+        log.nodo(n, x.addr);
+    }
+    esperar_enlaces(&[
+        ("A", &a._cm, 2),
+        ("B", &b._cm, 2),
+        ("C", &c._cm, 1),
+        ("D", &d._cm, 1),
+    ])
+    .await;
 
     let alice = test_keys(0);
     let cbs = mine(&a.chain, 110, commitment(&alice));
@@ -300,7 +314,9 @@ fn reorg_devuelve_la_tx_a_la_mempool_y_entra_en_el_siguiente_bloque() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn inundacion_de_100000_anuncios_queda_acotada() {
+    let log = registro();
     let n = node(vec![], true, RelayConfig::default()).await;
+    log.nodo("N", n.addr);
     // Atacante: un par crudo que anuncia 100.000 wtxid inventados.
     let (ev_tx, mut ev_rx) = mpsc::channel(1024);
     let s = TcpStream::connect(n.addr).await.unwrap();
@@ -397,8 +413,12 @@ fn cpfp_pair(keys: &AccountKeys, coin: &Transaction, base: u64) -> (Transaction,
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cpfp_por_la_red_el_hijo_arrastra_al_padre_de_propina_baja() {
     // A → B, nodos reales con transporte cifrado.
+    let log = registro();
     let b = node(vec![], true, fast_relay()).await;
     let a = node(vec![b.addr], true, fast_relay()).await;
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
+    esperar_enlaces(&[("A", &a._cm, 1), ("B", &b._cm, 1)]).await;
     let alice = test_keys(0);
     let cbs = mine(&a.chain, 110, commitment(&alice));
     assert!(
@@ -500,8 +520,12 @@ fn cpfp_por_retransmision_en_los_dos_ordenes_de_llegada() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bloque_compacto_entre_nodos_con_la_mempool_y_con_getblocktxn() {
+    let log = registro();
     let b = node(vec![], true, fast_relay()).await;
     let a = node(vec![b.addr], true, fast_relay()).await;
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
+    esperar_enlaces(&[("A", &a._cm, 1), ("B", &b._cm, 1)]).await;
     let alice = test_keys(0);
     let cbs = mine(&a.chain, 110, commitment(&alice));
     assert!(

@@ -22,6 +22,9 @@ use quantic_storage::MemoryStore;
 use ruint::aliases::U256;
 use tokio::{net::TcpListener, sync::mpsc};
 
+mod comun;
+use comun::{SIN_DIRECCION, esperar_enlaces, registro};
+
 struct Node {
     chain: Arc<Mutex<Chain>>,
     _cm: Arc<ConnMan>,
@@ -42,7 +45,7 @@ async fn node_with(params: ChainParams, connect: Vec<SocketAddr>, prune_bytes: u
     let ctx = PeerContext {
         params,
         height: Arc::new(AtomicU64::new(0)),
-        addr_from: addr,
+        addr_from: SIN_DIRECCION,
         relay: true,
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
@@ -58,7 +61,7 @@ async fn node_with(params: ChainParams, connect: Vec<SocketAddr>, prune_bytes: u
         ctx,
         ConnManConfig {
             connect,
-            advertise: Some(addr),
+            advertise: None,
             ..ConnManConfig::default()
         },
         tx,
@@ -117,15 +120,19 @@ async fn wait_for(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sincroniza_2500_bloques_y_recibe_el_siguiente() {
+    let log = registro();
     let a = node(ChainParams::regtest(), vec![]).await;
     mine(&a.chain, 2_500, 1);
     let target = tip(&a.chain);
     let b = node(ChainParams::regtest(), vec![a.addr]).await;
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
     let ok = wait_for(Duration::from_secs(90), || tip(&b.chain) == target).await;
     assert!(ok, "B quedó en {:?}, A en {:?}", tip(&b.chain), target);
     assert_eq!(b.chain.lock().index().len(), 2_501);
 
     // Un bloque nuevo en A llega a B por anuncio (headers), sin pedirlo B.
+    esperar_enlaces(&[("A", &a._cm, 1), ("B", &b._cm, 1)]).await;
     mine(&a.chain, 1, 1);
     let next = tip(&a.chain);
     let ok = wait_for(Duration::from_secs(20), || tip(&b.chain) == next).await;
@@ -134,6 +141,7 @@ async fn sincroniza_2500_bloques_y_recibe_el_siguiente() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reorganiza_hacia_la_rama_con_mas_trabajo() {
+    let log = registro();
     let a = node(ChainParams::regtest(), vec![]).await;
     mine(&a.chain, 12, 1);
     let a_tip = tip(&a.chain);
@@ -141,6 +149,8 @@ async fn reorganiza_hacia_la_rama_con_mas_trabajo() {
     let b = node(ChainParams::regtest(), vec![]).await;
     mine(&b.chain, 5, 2);
     let b_old = tip(&b.chain);
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
     b._cm.add_node(a.addr, "add").unwrap();
     let ok = wait_for(Duration::from_secs(30), || tip(&b.chain) == a_tip).await;
     assert!(ok, "B quedó en {:?}", tip(&b.chain));
@@ -151,6 +161,7 @@ async fn reorganiza_hacia_la_rama_con_mas_trabajo() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn presincroniza_antes_de_guardar() {
+    let log = registro();
     let a = node(ChainParams::regtest(), vec![]).await;
     mine(&a.chain, 2_100, 1);
     let target = tip(&a.chain);
@@ -160,6 +171,8 @@ async fn presincroniza_antes_de_guardar() {
     let mut hard = ChainParams::regtest();
     hard.min_chainwork = work + U256::from(1_000u32);
     let b = node(hard, vec![a.addr]).await;
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
         b.chain.lock().index().len(),
@@ -171,17 +184,21 @@ async fn presincroniza_antes_de_guardar() {
     let mut ok_params = ChainParams::regtest();
     ok_params.min_chainwork = work - U256::from(100u32);
     let c = node(ok_params, vec![a.addr]).await;
+    log.nodo("C", c.addr);
     let ok = wait_for(Duration::from_secs(90), || tip(&c.chain) == target).await;
     assert!(ok, "C quedó en {:?}", tip(&c.chain));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rama_de_mas_de_20_lleva_a_modo_seguro() {
+    let log = registro();
     let a = node(ChainParams::regtest(), vec![]).await;
     mine(&a.chain, 25, 1);
     let a_tip = tip(&a.chain);
     let b = node(ChainParams::regtest(), vec![]).await;
     mine(&b.chain, 30, 2);
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
     a._cm.add_node(b.addr, "add").unwrap();
     let ok = wait_for(Duration::from_secs(30), || {
         a.chain.lock().safe_mode().is_some()
@@ -199,12 +216,15 @@ async fn rama_de_mas_de_20_lleva_a_modo_seguro() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nodo_podado_sincroniza_borra_lo_viejo_y_se_anuncia_limitado() {
     use quantic_chainstate::chain::MIN_BLOCKS_TO_KEEP;
+    let log = registro();
     let n = MIN_BLOCKS_TO_KEEP + 60;
     let a = node(ChainParams::regtest(), vec![]).await;
     mine(&a.chain, n, 1);
     let target = tip(&a.chain);
     // Objetivo de 1 byte: borra todo lo que puede, nunca los últimos 1.440.
     let p = node_with(ChainParams::regtest(), vec![a.addr], 1).await;
+    log.nodo("A", a.addr);
+    log.nodo("P", p.addr);
     let ok = wait_for(Duration::from_secs(120), || {
         tip(&p.chain) == target && p.chain.lock().prune_height().unwrap() == 60
     })
@@ -231,6 +251,7 @@ async fn nodo_podado_sincroniza_borra_lo_viejo_y_se_anuncia_limitado() {
         "{peers:?}"
     );
     // Un bloque nuevo llega igual y la poda avanza con él.
+    esperar_enlaces(&[("A", &a._cm, 1), ("P", &p._cm, 1)]).await;
     mine(&a.chain, 1, 1);
     let next = tip(&a.chain);
     let ok = wait_for(Duration::from_secs(20), || {
