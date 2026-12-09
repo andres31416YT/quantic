@@ -34,6 +34,8 @@ pub struct Config {
     pub prune_mb: u64,
     /// Tope de la mempool en MB.
     pub mempool_mb: usize,
+    /// Dirección que cobra los bloques de `getauxblock` sin dirección (minería fusionada).
+    pub mining_address: Option<String>,
 }
 
 impl Default for Config {
@@ -53,6 +55,7 @@ impl Default for Config {
             fixedseeds: true,
             prune_mb: 0,
             mempool_mb: 300,
+            mining_address: None,
         }
     }
 }

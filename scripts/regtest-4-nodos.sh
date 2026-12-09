@@ -3,7 +3,8 @@
 #   1. que los 4 se conectan y sincronizan;
 #   2. que el tráfico P2P va cifrado (captura con tcpdump: ningún id de bloque en claro);
 #   3. partición y reunión: gana la rama con más trabajo (reorg de 5 ≤ 20);
-#   4. partición con divergencia de 25 > 20: la mitad que tendría que deshacer entra en modo seguro.
+#   4. partición con divergencia de 25 > 20: la mitad que tendría que deshacer entra en modo seguro;
+#   5. minería fusionada: getauxblock, un pool simulado mina la AuxPoW y submitauxblock la entrega.
 # Uso: scripts/regtest-4-nodos.sh   (OUT=dir para guardar captura y registros)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -171,4 +172,36 @@ done
 [ "$(rpc n3 getsafemode)" = "false" ] || die "n3 no debía entrar en modo seguro"
 at_height n3 48 || die "n3 no está en 48"
 ok "n1 y n2 en modo seguro sin deshacer 25 bloques; n3 y n4 siguen en su rama (48)"
+
+echo "== Minería fusionada por RPC (getauxblock / submitauxblock)"
+# Un "pool" en Python hace lo que haría con Bitcoin: pone el compromiso una vez en su coinbase,
+# arma la rama Merkle y mina el encabezado de 80 B hasta el objetivo de Quantic.
+work=$(rpc n3 getauxblock "\"$ADDR2\"")
+aux=$(python3 - "$work" <<'PY'
+import hashlib, json, struct, sys
+w = json.loads(sys.argv[1])
+d = lambda b: hashlib.sha256(hashlib.sha256(b).digest()).digest()
+script = bytes([3, 0x40, 0x0d, 0x03]) + bytes.fromhex(w["commitment"])
+cb = (struct.pack("<I", 1) + b"\x01" + bytes(32) + struct.pack("<I", 0xffffffff)
+      + bytes([len(script)]) + script + struct.pack("<I", 0xffffffff)
+      + b"\x01" + struct.pack("<Q", 625000000) + b"\x00" + struct.pack("<I", 0))
+sib = bytes([0x42]) * 32
+root = d(d(cb) + sib)
+target = int(w["target"], 16)
+for nonce in range(1 << 32):
+    hdr = (struct.pack("<I", 0x20000000) + bytes([0x11]) * 32 + root
+           + struct.pack("<III", 1700000000, 0x17030ecd, nonce))
+    if int.from_bytes(d(hdr), "little") <= target:
+        break
+# AuxPow: coinbase (CompactSize + bytes), rama (CompactSize + 32 B c/u), encabezado (80 B).
+assert len(cb) < 253
+print((bytes([len(cb)]) + cb + b"\x01" + sib + hdr).hex())
+PY
+)
+hash=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["hash"])' "$work")
+[ "$(rpc n3 submitauxblock "\"$hash\"" "\"$aux\"")" = "true" ] || die "submitauxblock rechazado"
+wait_until 60 "el bloque fusionado llega a n4" same_tip n3 n4
+at_height n4 49 || die "n4 no está en 49"
+[ "$(best n4)" = "$hash" ] || die "la punta de n4 no es el bloque fusionado"
+ok "bloque minado por fusión en n3 (49) aceptado y propagado a n4"
 echo "== Todo bien"

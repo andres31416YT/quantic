@@ -9,8 +9,9 @@ use quantic_chainstate::{
 };
 use quantic_consensus::ChainParams;
 use quantic_mempool::Mempool;
+use quantic_node::auxblock::{AuxTemplates, AuxWork};
 use quantic_p2p::{connman::ConnMan, peer::unix_now};
-use quantic_primitives::{Decodable, Hash48, Transaction};
+use quantic_primitives::{AuxPow, Decodable, Hash48, Transaction};
 use quantic_rpc::{RpcBackend, RpcError};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -27,6 +28,10 @@ pub struct Node {
     pub connman: Arc<ConnMan>,
     /// wtxid de transacciones propias aceptadas, para anunciarlas.
     pub announce: mpsc::Sender<Hash48>,
+    /// Dirección que cobra los bloques de `getauxblock` sin dirección.
+    pub mining_to: Option<Hash48>,
+    /// Plantillas de minería fusionada entregadas.
+    aux: Mutex<AuxTemplates>,
 }
 
 impl Node {
@@ -37,6 +42,7 @@ impl Node {
         mempool: Arc<Mutex<Mempool>>,
         connman: Arc<ConnMan>,
         announce: mpsc::Sender<Hash48>,
+        mining_to: Option<Hash48>,
     ) -> Arc<Self> {
         Arc::new(Self {
             params,
@@ -44,6 +50,8 @@ impl Node {
             mempool,
             connman,
             announce,
+            mining_to,
+            aux: Mutex::new(AuxTemplates::default()),
         })
     }
 
@@ -170,6 +178,10 @@ impl RpcBackend for Node {
                     .collect(),
             )),
             "generatetoaddress" => self.generate(params),
+            // Con 2 parámetros (id, auxpow) entrega, como en Namecoin; si no, pide trabajo.
+            "getauxblock" if params.len() >= 2 => self.submit_aux(params),
+            "getauxblock" | "createauxblock" => self.create_aux(params),
+            "submitauxblock" => self.submit_aux(params),
             "sendrawtransaction" => {
                 let hex_tx = params
                     .first()
@@ -235,8 +247,8 @@ impl RpcBackend for Node {
                 self.connman.banman().clear();
                 Ok(Value::Null)
             }
-            // getblock, getauxblock, submitauxblock, getcheckpointstatus, estimatefee:
-            // ver docs/rpc.md; se implementan en la fase 0 (tareas M0-7 y M0-8).
+            // getblock, getrawtransaction, getcheckpointstatus: ver docs/rpc.md; se
+            // implementan en la fase 0 (tarea M0-7).
             m => Err(RpcError::not_found(m)),
         }
     }
@@ -286,6 +298,59 @@ impl Node {
         self.connman.set_tip(c.height());
         Ok(Value::Array(out))
     }
+}
+
+impl Node {
+    /// `getauxblock [dirección]`: trabajo para un pool.
+    fn create_aux(&self, params: &[Value]) -> Result<Value, RpcError> {
+        let to = match params.first().and_then(Value::as_str) {
+            Some(a) => quantic_wallet::address::decode(self.params.hrp, a)
+                .ok_or_else(|| RpcError::invalid("dirección inválida para esta red"))?,
+            None => self.mining_to.ok_or_else(|| {
+                RpcError::invalid("falta la dirección (o configure mining_address)")
+            })?,
+        };
+        let c = self.chain.lock();
+        let w = self
+            .aux
+            .lock()
+            .create(&c, &self.mempool.lock(), to, unix_now())
+            .map_err(RpcError::invalid)?;
+        Ok(aux_json(&w))
+    }
+
+    /// `submitauxblock id auxpow`: entrega la prueba.
+    fn submit_aux(&self, params: &[Value]) -> Result<Value, RpcError> {
+        let id = hash_param(params, 0)?;
+        let raw = hex::decode(str_param(params, 1, "auxpow en hex")?)
+            .map_err(|_| RpcError::invalid("hex inválido"))?;
+        let mut r = quantic_primitives::encode::Reader::new(&raw);
+        let aux = AuxPow::decode(&mut r).map_err(|e| RpcError::invalid(e.to_string()))?;
+        if !r.is_empty() {
+            return Err(RpcError::invalid("bytes de más después de la auxpow"));
+        }
+        let mut c = self.chain.lock();
+        self.aux
+            .lock()
+            .submit(&mut c, &id, aux, unix_now())
+            .map_err(RpcError::invalid)?;
+        quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
+        self.connman.set_tip(c.height());
+        Ok(json!(true))
+    }
+}
+
+fn aux_json(w: &AuxWork) -> Value {
+    json!({
+        "hash": w.id.to_string(),
+        "previousblockhash": w.prev.to_string(),
+        "height": w.height,
+        "bits": format!("{:08x}", w.bits),
+        "target": hex::encode(w.target),
+        "coinbasevalue": w.coinbase_value,
+        "commitment": hex::encode(&w.commitment),
+        "transactions": w.tx_count,
+    })
 }
 
 fn tx_param(params: &[Value], i: usize) -> Result<Transaction, RpcError> {

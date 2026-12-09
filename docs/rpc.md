@@ -22,6 +22,7 @@
 | `listbanned` | – | ip y fin del baneo |
 | `clearbanned` | – | – |
 | `getcheckpointstatus` | – | último checkpoint, firmantes, caducidad |
-| `getauxblock` | – | id de bloque a comprometer, objetivo, etiqueta |
-| `submitauxblock` | id, auxpow en hex | aceptado / motivo |
+| `getauxblock` | [dirección] (sin ella, `mining_address`); con 2 parámetros (id, auxpow) entrega, como en Namecoin | `hash`, `previousblockhash`, `height`, `bits`, `target` (hex big-endian), `coinbasevalue`, `commitment` (bytes a poner en la coinbase de Bitcoin), `transactions`. Ver [mineria-fusionada.md](mineria-fusionada.md) |
+| `createauxblock` | dirección | Igual que `getauxblock` |
+| `submitauxblock` | id, auxpow en hex | `true`, o error con el motivo (plantilla vencida u obsoleta, compromiso, rama Merkle, trabajo, validación del bloque) |
 | `getsafemode` | – | `false`, o la altura de la bifurcación, la profundidad y la punta que no se siguió |

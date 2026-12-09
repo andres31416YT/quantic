@@ -545,7 +545,7 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [x] **M0-5.1** Arranque sin pares: semillas DNS con DNSSEC, lista fija de respaldo y sembrador `quantic-seeder`.
 - [x] **M0-6** Mempool con paquetes padre-hijo (CPFP), full-RBF y estimador de tarifas.
 - [ ] **M0-7** RPC restante: `getblock`, `getrawtransaction`, `estimatefee`, `getpeerinfo`, `getcheckpointstatus`.
-- [ ] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).
+- [x] **M0-8** `getauxblock` / `submitauxblock` y guía para pools (formato del compromiso en la coinbase).
 - [ ] **M0-9** Difusión, almacenamiento y aplicación de checkpoints; herramienta de firma para custodios con llaves fuera de línea.
 - [ ] **M0-10** Pruebas diferenciales y vectores Wycheproof/ACVP para ML-DSA-87, SLH-DSA y ML-KEM-1024.
 - [x] **M0-11** Red regtest de 4 nodos en Docker con pruebas de reorganización, partición y modo seguro.
