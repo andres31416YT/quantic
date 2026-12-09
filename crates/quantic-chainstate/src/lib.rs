@@ -9,16 +9,16 @@ pub mod index;
 
 pub use chain::{Chain, ChainError};
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use quantic_consensus::{
     UtxoView,
-    commit_reveal::CommitIndex,
+    commit_reveal::{CommitIndex, CommitRecord, MAX_COMMITS_PER_KEY},
     validation::{Coin, ConnectSummary},
 };
 use quantic_crypto::ids;
 use quantic_primitives::{
-    Amount, Block, Decodable, Encodable, Hash48, OutPoint, TxOut,
+    Block, Decodable, Encodable, Hash48, OutPoint, TxOut,
     encode::{DecodeError, Reader},
 };
 use quantic_storage::{Column, KvStore, Op, StorageError};
@@ -37,6 +37,46 @@ pub enum ChainStateError {
 
 fn key(op: &OutPoint) -> Vec<u8> {
     op.to_bytes()
+}
+
+/// Bytes de un registro de commit: altura (8) ‖ posición (4) ‖ salida (4) ‖ C (48).
+const COMMIT_RECORD_BYTES: usize = 64;
+
+fn encode_commit(r: &CommitRecord, out: &mut Vec<u8>) {
+    out.extend_from_slice(&r.height.to_le_bytes());
+    out.extend_from_slice(&r.tx_index.to_le_bytes());
+    out.extend_from_slice(&r.vout.to_le_bytes());
+    out.extend_from_slice(&r.c.0);
+}
+
+fn decode_commit(b: &[u8]) -> Option<CommitRecord> {
+    if b.len() != COMMIT_RECORD_BYTES {
+        return None;
+    }
+    Some(CommitRecord {
+        height: u64::from_le_bytes(b.get(0..8)?.try_into().ok()?),
+        tx_index: u32::from_le_bytes(b.get(8..12)?.try_into().ok()?),
+        vout: u32::from_le_bytes(b.get(12..16)?.try_into().ok()?),
+        c: Hash48(b.get(16..64)?.try_into().ok()?),
+    })
+}
+
+/// Lista de commits de una clave. Estricta: un largo que no cuadra o más de
+/// `MAX_COMMITS_PER_KEY` registros es corrupción.
+fn decode_commit_list(b: &[u8]) -> Result<Vec<CommitRecord>, ChainStateError> {
+    if !b.len().is_multiple_of(COMMIT_RECORD_BYTES)
+        || b.len() / COMMIT_RECORD_BYTES > MAX_COMMITS_PER_KEY
+    {
+        return Err(DecodeError::Invalid("lista de commits").into());
+    }
+    b.chunks(COMMIT_RECORD_BYTES)
+        .map(|c| decode_commit(c).ok_or(DecodeError::Invalid("commit").into()))
+        .collect()
+}
+
+/// Clave del registro de deshacer de commits consumidos por un bloque.
+fn undo_commits_key(id: &Hash48) -> Vec<u8> {
+    [id.0.as_slice(), b"commits"].concat()
 }
 
 fn encode_coin(c: &Coin) -> Vec<u8> {
@@ -110,6 +150,18 @@ impl ChainState {
             op.encode(&mut undo);
             undo.extend_from_slice(&encode_coin(coin));
         }
+        // Commits: primero se consumen los que usó el bloque (siempre los más antiguos), después
+        // se agregan los nuevos, en orden de posición.
+        let mut lists: HashMap<Hash48, Vec<CommitRecord>> = HashMap::new();
+        let mut consumed = Vec::new();
+        for k in &s.commits_used {
+            let l = self.commit_list(&mut lists, k)?;
+            if !l.is_empty() {
+                let r = l.remove(0);
+                k.encode(&mut consumed);
+                encode_commit(&r, &mut consumed);
+            }
+        }
         for (ti, tx) in b.txs.iter().enumerate() {
             let txid = ids::txid(tx);
             for (vout, o) in tx.outputs.iter().enumerate() {
@@ -117,13 +169,17 @@ impl ChainState {
                     txid,
                     vout: vout as u32,
                 };
-                if o.value == Amount::ZERO {
+                if o.is_commit() {
                     // Salida de valor 0 = commit de commit-reveal: no entra al UTXO.
-                    batch.push(Op::Put(
-                        Column::Commits,
-                        o.commitment.0.to_vec(),
-                        height.to_le_bytes().to_vec(),
-                    ));
+                    let l = self.commit_list(&mut lists, &o.commitment)?;
+                    if l.len() < MAX_COMMITS_PER_KEY {
+                        l.push(CommitRecord {
+                            height,
+                            tx_index: ti as u32,
+                            vout: vout as u32,
+                            c: o.reveal.unwrap_or(Hash48::ZERO),
+                        });
+                    }
                     continue;
                 }
                 let coin = Coin {
@@ -135,6 +191,10 @@ impl ChainState {
             }
         }
         let id = ids::block_id(&b.header);
+        Self::write_commit_lists(lists, &mut batch);
+        if !consumed.is_empty() {
+            batch.push(Op::Put(Column::Undo, undo_commits_key(&id), consumed));
+        }
         batch.push(Op::Put(Column::Undo, id.0.to_vec(), undo));
         batch.push(Op::Put(
             Column::Meta,
@@ -149,11 +209,40 @@ impl ChainState {
     pub fn undo_block(&self, b: &Block, prev_tip: (Hash48, u64)) -> Result<(), ChainStateError> {
         let id = ids::block_id(&b.header);
         let mut batch = Vec::new();
+        // Commits: se quitan los que agregó el bloque y vuelven al frente los que consumió.
+        let mut lists: HashMap<Hash48, Vec<CommitRecord>> = HashMap::new();
+        for (ti, tx) in b.txs.iter().enumerate() {
+            for (vout, o) in tx.outputs.iter().enumerate() {
+                if o.is_commit() {
+                    let l = self.commit_list(&mut lists, &o.commitment)?;
+                    l.retain(|r| {
+                        !(r.height == prev_tip.1 + 1
+                            && r.tx_index == ti as u32
+                            && r.vout == vout as u32)
+                    });
+                }
+            }
+        }
+        let consumed = self
+            .store
+            .get(Column::Undo, &undo_commits_key(&id))?
+            .unwrap_or_default();
+        if !consumed.len().is_multiple_of(48 + COMMIT_RECORD_BYTES) {
+            return Err(DecodeError::Invalid("deshacer commits").into());
+        }
+        for chunk in consumed.chunks(48 + COMMIT_RECORD_BYTES).rev() {
+            let (k, r) = chunk.split_at(48);
+            let k = Hash48(k.try_into().map_err(|_| DecodeError::Invalid("clave"))?);
+            let r = decode_commit(r).ok_or(DecodeError::Invalid("commit"))?;
+            self.commit_list(&mut lists, &k)?.insert(0, r);
+        }
+        Self::write_commit_lists(lists, &mut batch);
+        batch.push(Op::Delete(Column::Undo, undo_commits_key(&id)));
         for tx in &b.txs {
             let txid = ids::txid(tx);
             for (vout, o) in tx.outputs.iter().enumerate() {
-                if o.value == Amount::ZERO {
-                    batch.push(Op::Delete(Column::Commits, o.commitment.0.to_vec()));
+                if o.is_commit() {
+                    continue;
                 } else {
                     batch.push(Op::Delete(
                         Column::Utxo,
@@ -193,6 +282,40 @@ impl ChainState {
     }
 }
 
+impl ChainState {
+    /// Lista de commits de `k`, cargada una vez por lote.
+    fn commit_list<'a>(
+        &self,
+        lists: &'a mut HashMap<Hash48, Vec<CommitRecord>>,
+        k: &Hash48,
+    ) -> Result<&'a mut Vec<CommitRecord>, ChainStateError> {
+        if !lists.contains_key(k) {
+            let l = match self.store.get(Column::Commits, &k.0)? {
+                Some(b) => decode_commit_list(&b)?,
+                None => Vec::new(),
+            };
+            lists.insert(*k, l);
+        }
+        lists
+            .get_mut(k)
+            .ok_or(ChainStateError::Corrupt(DecodeError::Invalid("commits")))
+    }
+
+    fn write_commit_lists(lists: HashMap<Hash48, Vec<CommitRecord>>, batch: &mut Vec<Op>) {
+        for (k, l) in lists {
+            if l.is_empty() {
+                batch.push(Op::Delete(Column::Commits, k.0.to_vec()));
+            } else {
+                let mut v = Vec::with_capacity(l.len() * COMMIT_RECORD_BYTES);
+                for r in &l {
+                    encode_commit(r, &mut v);
+                }
+                batch.push(Op::Put(Column::Commits, k.0.to_vec(), v));
+            }
+        }
+    }
+}
+
 impl UtxoView for ChainState {
     fn coin(&self, op: &OutPoint) -> Option<Coin> {
         // Un error de disco se trata como "no existe": el bloque se rechaza, nunca se acepta.
@@ -205,8 +328,10 @@ impl UtxoView for ChainState {
 }
 
 impl CommitIndex for ChainState {
-    fn commit_height(&self, c: &Hash48) -> Option<u64> {
-        let b = self.store.get(Column::Commits, &c.0).ok().flatten()?;
-        Some(u64::from_le_bytes(b.as_slice().try_into().ok()?))
+    // Un error de disco o una lista corrupta se tratan como "sin commit": con la válvula activa
+    // el gasto se rechaza, nunca se acepta.
+    fn oldest_commit(&self, key: &Hash48) -> Option<CommitRecord> {
+        let b = self.store.get(Column::Commits, &key.0).ok().flatten()?;
+        decode_commit_list(&b).ok()?.first().copied()
     }
 }

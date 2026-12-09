@@ -68,6 +68,7 @@ fn gasto_hibrido_de_punta_a_punta() {
         outputs: vec![TxOut {
             value: Amount(subsidy(1) - 100_000),
             commitment: commitment(&bob),
+            reveal: None,
         }],
         lock_time: 0,
     };

@@ -47,3 +47,35 @@ fn vectores_de_tarifa_base() {
         base = next;
     }
 }
+
+/// C13: clave, C y codificación de la salida de commit.
+#[test]
+fn vectores_de_commit_reveal() {
+    use quantic_consensus::commit_reveal::{commit_key, commitment};
+    use quantic_primitives::{Amount, Decodable, Encodable, Hash48, TxOut};
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/commit_reveal.json")).unwrap();
+    let h = |k: &str| {
+        Hash48(
+            hex::decode(v[k].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        )
+    };
+    let (leaf, txid) = (h("hash_hoja"), h("txid_reveal"));
+    assert_eq!(commit_key(&leaf), h("clave"));
+    assert_eq!(commitment(&txid, &leaf), h("c"));
+    let out = TxOut::commit(h("clave"), h("c"));
+    let hex_out = hex::encode(out.to_bytes());
+    assert_eq!(hex_out, v["salida_commit_hex"].as_str().unwrap());
+    assert_eq!(TxOut::from_bytes(&out.to_bytes()).unwrap(), out);
+    let pay = TxOut::pay(Amount(5), Hash48([0x11; 48]));
+    assert_eq!(
+        hex::encode(pay.to_bytes()),
+        v["salida_pago_valor_5_hex"].as_str().unwrap()
+    );
+    // Estricto: una salida de valor 0 sin C no decodifica.
+    let truncated = &out.to_bytes()[..56];
+    assert!(TxOut::from_bytes(truncated).is_err());
+}

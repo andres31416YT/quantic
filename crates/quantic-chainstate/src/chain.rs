@@ -475,7 +475,10 @@ impl Chain {
             expected_bits: d.bits,
             base_fee: d.base_fee,
             size_limits: d.size_limits,
-            emergency: false,
+            emergency: self
+                .params
+                .emergency_from_height
+                .is_some_and(|h| d.height >= h),
             commits: Some(&self.state),
         }
     }
@@ -927,6 +930,7 @@ impl Chain {
             outputs: vec![TxOut {
                 value: Amount(subsidy(d.height)),
                 commitment: to,
+                reveal: None,
             }],
             lock_time: u32::try_from(d.height).map_err(|_| ChainError::RegtestOnly)?,
         };
@@ -988,6 +992,7 @@ mod tests {
             outputs: vec![TxOut {
                 value: Amount(subsidy(h) + extra),
                 commitment: to(pay),
+                reveal: None,
             }],
             lock_time: h as u32,
         };

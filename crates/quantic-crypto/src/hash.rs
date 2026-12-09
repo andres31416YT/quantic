@@ -57,6 +57,8 @@ pub mod tags {
     pub const CHECKPOINT: &str = "Quantic/checkpoint";
     /// Compromiso de commit-reveal.
     pub const COMMIT: &str = "Quantic/commit";
+    /// Clave de commit-reveal: identifica la hoja sin revelarla.
+    pub const COMMIT_KEY: &str = "Quantic/commit-key";
 }
 
 /// Raíz Merkle con separación de dominio y sin la ambigüedad de duplicar el último

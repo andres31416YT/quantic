@@ -7,7 +7,7 @@ jobs:
   fuzz:
     runs-on: ubuntu-24.04
     strategy:
-      matrix: { target: [decode_tx, decode_block, decode_message, decode_addr, peer_fsm, verify_input, auxpow] }
+      matrix: { target: [decode_tx, decode_block, decode_message, decode_addr, decode_commit, peer_fsm, verify_input, auxpow] }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
