@@ -30,6 +30,10 @@ tracing-subscriber.workspace = true
 parking_lot.workspace = true
 anyhow.workspace = true
 hex.workspace = true
+ruint.workspace = true
+
+[dev-dependencies]
+quantic-storage.workspace = true
 
 [features]
 default = []

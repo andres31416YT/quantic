@@ -5,17 +5,50 @@
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use quantic_primitives::{
-    Block, BlockHeader, Decodable, DecodeError, Encodable, Hash48, Transaction,
+    AuxPow, Block, BlockHeader, Decodable, DecodeError, Encodable, Hash48, Transaction,
     encode::{Reader, write_varint},
 };
 
 use crate::{MAX_ADDR, MAX_HEADERS, MAX_INV, MAX_LOCATOR};
 
 /// Versión del protocolo. La 2 agrega `timestamp`, `addr_from` y `relay` a `version`, y los
-/// mensajes `getaddr`, `addr`, `notfound` y `sendheaders`.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// mensajes `getaddr`, `addr`, `notfound` y `sendheaders`. La 3 lleva la AuxPoW en `headers`
+/// (sin ella un bloque de minería fusionada no se puede validar solo por su encabezado).
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Versión mínima aceptada de un par; con menos, se desconecta sin penalizar.
-pub const MIN_PEER_PROTO_VERSION: u32 = 2;
+pub const MIN_PEER_PROTO_VERSION: u32 = 3;
+
+/// Encabezado con su prueba de trabajo fusionada, si la tiene.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderEntry {
+    /// Encabezado.
+    pub header: BlockHeader,
+    /// AuxPoW (`None` si se minó de forma independiente).
+    pub aux_pow: Option<AuxPow>,
+}
+
+impl HeaderEntry {
+    fn encode(&self, o: &mut Vec<u8>) {
+        self.header.encode(o);
+        match &self.aux_pow {
+            None => o.push(0),
+            Some(a) => {
+                o.push(1);
+                a.encode(o);
+            }
+        }
+    }
+
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let header = BlockHeader::decode(r)?;
+        let aux_pow = match u8::decode(r)? {
+            0 => None,
+            1 => Some(AuxPow::decode(r)?),
+            _ => return Err(DecodeError::Invalid("auxpow")),
+        };
+        Ok(Self { header, aux_pow })
+    }
+}
 
 /// Etiqueta del mensaje `addr` (para distinguir su exceso de tamaño de un mensaje mal formado).
 pub const TAG_ADDR: u8 = 13;
@@ -100,8 +133,8 @@ pub enum Message {
     GetData(Vec<(InvKind, Hash48)>),
     /// Localizador de bloques para sincronizar encabezados.
     GetHeaders(Vec<Hash48>),
-    /// Encabezados (máx. 2000).
-    Headers(Vec<BlockHeader>),
+    /// Encabezados con su AuxPoW (máx. 2000, y que la trama quepa en `MAX_MESSAGE_BYTES`).
+    Headers(Vec<HeaderEntry>),
     /// Bloque completo.
     Block(Box<Block>),
     /// Transacción.
@@ -173,7 +206,12 @@ impl Message {
                 }
             }
             Message::GetHeaders(v) => v.encode(&mut o),
-            Message::Headers(v) => v.encode(&mut o),
+            Message::Headers(v) => {
+                write_varint(&mut o, v.len() as u64);
+                for h in v {
+                    h.encode(&mut o);
+                }
+            }
             Message::Block(b) => b.encode(&mut o),
             Message::Tx(t) => t.encode(&mut o),
             Message::CmpctBlock(b) | Message::Checkpoint(b) => o.extend_from_slice(b),
@@ -231,7 +269,7 @@ impl Message {
             7 => {
                 let n = r.len_prefix(MAX_HEADERS as u64)?;
                 let v = (0..n)
-                    .map(|_| BlockHeader::decode(&mut r))
+                    .map(|_| HeaderEntry::decode(&mut r))
                     .collect::<Result<_, _>>()?;
                 Message::Headers(v)
             }
@@ -297,6 +335,36 @@ mod tests {
             Message::GetData(vec![(InvKind::Tx, Hash48([2; 48]))]),
             Message::NotFound(vec![(InvKind::Tx, Hash48([3; 48]))]),
             Message::GetHeaders(vec![Hash48([4; 48]); MAX_LOCATOR]),
+            Message::Headers(vec![
+                HeaderEntry {
+                    header: BlockHeader {
+                        version: 1,
+                        prev_block: Hash48([1; 48]),
+                        merkle_root: Hash48([2; 48]),
+                        witness_root: Hash48([3; 48]),
+                        time: 7,
+                        bits: 0x207f_ffff,
+                        nonce: 9,
+                    },
+                    aux_pow: None,
+                },
+                HeaderEntry {
+                    header: BlockHeader {
+                        version: 1,
+                        prev_block: Hash48([5; 48]),
+                        merkle_root: Hash48([6; 48]),
+                        witness_root: Hash48([7; 48]),
+                        time: 8,
+                        bits: 0x1d00_ffff,
+                        nonce: 0,
+                    },
+                    aux_pow: Some(AuxPow {
+                        parent_coinbase: vec![1, 2, 3],
+                        coinbase_branch: vec![quantic_primitives::Hash32([8; 32])],
+                        parent_header: [9; 80],
+                    }),
+                },
+            ]),
             Message::GetAddr,
             Message::SendHeaders,
             Message::Addr(vec![

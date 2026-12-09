@@ -3089,6 +3089,7 @@ dependencies = [
  "quantic-rpc",
  "quantic-storage",
  "quantic-wallet",
+ "ruint",
  "serde",
  "serde_json",
  "tokio",
@@ -3179,15 +3180,18 @@ dependencies = [
 name = "quantic-testkit"
 version = "0.1.0"
 dependencies = [
+ "parking_lot 0.13.0",
  "quantic-chainstate",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-mempool",
+ "quantic-node",
  "quantic-p2p",
  "quantic-primitives",
  "quantic-script",
  "quantic-storage",
  "quantic-wallet",
+ "ruint",
  "serde_json",
  "tokio",
 ]

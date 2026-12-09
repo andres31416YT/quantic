@@ -5,7 +5,8 @@
 - Tramas: AEAD(longitud) ‖ AEAD(carga), ChaCha20-Poly1305, nonce = contador, rotación cada 2^20 tramas.
 - Mensajes: `version`, `verack`, `ping`, `pong`, `inv`, `getdata`, `notfound`, `getheaders`,
   `headers`, `sendheaders`, `block`, `tx`, `cmpctblock` (obligatorio), `checkpoint`, `getaddr`,
-  `addr`. Versión del protocolo 2 (mínima aceptada: 2).
+  `addr`. Versión del protocolo 3 (mínima aceptada: 3). La 3 lleva la AuxPoW de cada encabezado
+  en `headers`: sin ella un bloque de minería fusionada no se valida solo por su encabezado.
 - Mínimo 10 salientes completas más 2 solo-bloques, máximo 2 por /16; 117 entrantes, 4 por IP.
 - Sincronización: primero encabezados (con validación de PoW/AuxPoW), luego bloques en paralelo
   desde varios pares; checkpoints firmados acotan la rama válida.
@@ -34,7 +35,7 @@ Se comprueban al decodificar, **antes** de reservar memoria.
 | --- | --- |
 | `addr` | 1.000 direcciones |
 | `inv`, `getdata`, `notfound` | 50.000 entradas |
-| `headers` | 2.000 encabezados |
+| `headers` | 2.000 encabezados (con su AuxPoW, si la tienen; la trama sigue topada en 9 MiB) |
 | Localizador de `getheaders` | 101 hashes |
 | Cualquier trama | 9 MiB |
 
@@ -99,3 +100,62 @@ Anclas → `peers.dat` → semillas DNS (todas, a los 11 s o con < 1.000 direcci
 válido; ≤ 256 por semilla; cada semilla es su propio grupo de origen) → lista fija (a los 60 s).
 Con salientes sanas no se vuelven a usar. Detalles y operación del sembrador en
 [`seeder.md`](seeder.md).
+
+## Sincronización (M0-2)
+
+Código: `quantic-node/src/sync.rs` y `presync.rs`.
+
+**Encabezados primero.** Al quedar listo un par se le manda `sendheaders` y `getheaders` con el
+localizador del mejor encabezado conocido. Durante la descarga inicial (punta con menos trabajo
+que `min_chainwork` o de hace más de 24 h) los encabezados se piden a un solo par a la vez. Fuera
+de ella, a todos. Las tandas de 2.000 siguen hasta que el par manda menos.
+
+**Presincronización.** Si la cadena del par parte de un punto con menos trabajo que
+`min_chainwork`, sus encabezados no se guardan:
+
+1. Se validan todos (encadenamiento, ASERT, tiempo, PoW o AuxPoW, checkpoints) guardando solo un
+   compromiso salado de 8 B cada 512 encabezados.
+2. Cuando llega al trabajo mínimo, se redescargan desde el mismo punto y se entregan a la cadena
+   en tandas de a lo sumo 512 que coinciden con los compromisos.
+
+Reglas:
+
+- Una cadena que termina sin el trabajo no deja nada en disco y no es una falta.
+- Una redescarga distinta castiga al par.
+- Tampoco se aceptan más encabezados de los que caben en el tiempo transcurrido (6 por segundo).
+
+**Descarga de bloques.**
+
+- Ventana de 1.024 bloques sobre la punta y hasta 16 en vuelo por par.
+- Hasta 256 MiB estimados en vuelo entre todos los pares. Cada bloque cuenta como el límite
+  de tamaño vigente, el peor caso.
+- Solo se piden a un par bloques que estén en su mejor cadena conocida.
+
+**Plazos.**
+
+- Un bloque pedido vence a `120 s · (1 + 0,5 · pares que descargan)`.
+- Si la ventana está llena y el siguiente bloque lo tiene un par que no responde, se le corta a
+  los 2 s. Ese plazo se duplica con cada corte (hasta 64 s) y baja de a poco cuando la punta
+  avanza.
+- `getheaders` sin respuesta en 2 min también corta.
+
+**Datos hostiles.**
+
+- Un encabezado o bloque inválido, o encabezados que no encadenan, castigan al par: baneo de 24 h
+  (en regtest solo se corta).
+- Un cuerpo que no coincide con su raíz Merkle solo desconecta.
+- Más de 10 tandas de encabezados que no conectan con nada desconectan.
+- Un bloque que no se pidió se guarda solo si trae más trabajo que la punta.
+
+**Servir.**
+
+- `getheaders`: hasta 2.000 encabezados de la cadena activa tras el primer id del localizador que
+  esté en ella.
+- `getdata`: hasta 16 bloques por mensaje; el resto va en `notfound`.
+
+**Difusión.** Con una punta nueva y fuera de la descarga inicial:
+
+- se manda `headers` (hasta 8) a quien pidió `sendheaders`;
+- a los demás, `inv`;
+- a un par que ya la conoce no se le manda nada.
+

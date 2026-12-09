@@ -1065,6 +1065,24 @@ impl ConnMan {
         }
     }
 
+    /// Corta la conexión con `addr` (sin banear).
+    pub fn disconnect(&self, addr: SocketAddr) {
+        if let Some(e) = self.state.lock().peers.get(&addr) {
+            e.close.notify_one();
+        }
+    }
+
+    /// Un par mandó datos de consenso inválidos (encabezados o bloques): se banea su IP 24 h.
+    /// En regtest (todos en 127.0.0.1) solo se corta esa conexión.
+    pub fn punish(&self, addr: SocketAddr, reason: &str) {
+        warn!(%addr, reason, "par castigado");
+        if self.allow_same_netgroup {
+            self.disconnect(addr);
+        } else {
+            self.ban(addr.ip(), None);
+        }
+    }
+
     /// Lista de baneos.
     pub fn banman(&self) -> &BanMan {
         &self.banman

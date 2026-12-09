@@ -174,6 +174,7 @@ pub struct Chain {
     candidates: HashSet<Hash48>,
     checkpoints: BTreeMap<u64, Hash48>,
     safe_mode: Option<SafeMode>,
+    best_header: Option<Hash48>,
 }
 
 fn block_vbytes(b: &Block) -> u64 {
@@ -192,6 +193,7 @@ impl Chain {
             candidates: HashSet::new(),
             checkpoints: BTreeMap::new(),
             safe_mode: None,
+            best_header: None,
         };
         let mut raw = Vec::new();
         store.for_each(Column::Headers, &mut |k, v| {
@@ -252,6 +254,7 @@ impl Chain {
                 c.checkpoints.insert(u64::from_be_bytes(h), Hash48(id));
             }
         }
+        c.recompute_best_header();
         let tip_work = c.index.tip().map(|e| e.chainwork).unwrap_or_default();
         c.candidates = c
             .index
@@ -278,6 +281,76 @@ impl Chain {
         self.index.set_tip(&id);
         info!(%id, "génesis creado (regtest)");
         Ok(())
+    }
+
+    fn recompute_best_header(&mut self) {
+        self.best_header = self
+            .index
+            .iter()
+            .filter(|e| !e.failed())
+            .max_by(|a, b| a.chainwork.cmp(&b.chainwork).then(b.seq.cmp(&a.seq)))
+            .map(|e| e.id);
+    }
+
+    /// Encabezado válido con más trabajo (puede no tener datos todavía).
+    pub fn best_header(&self) -> Option<&BlockIndexEntry> {
+        self.best_header.and_then(|id| self.index.get(&id))
+    }
+
+    /// ¿Descarga inicial? (punta con menos trabajo que `min_chainwork` o de hace más de 24 h)
+    pub fn is_ibd(&self, now: u64) -> bool {
+        self.tip().is_none_or(|t| {
+            t.chainwork < self.params.min_chainwork || t.header.time.saturating_add(86_400) < now
+        })
+    }
+
+    /// Checkpoint vigente a esa altura, si hay.
+    pub fn checkpoint_at(&self, height: u64) -> Option<Hash48> {
+        let cp = self.checkpoints.get(&height)?;
+        (self.height() < height.saturating_add(self.params.checkpoint_validity)).then_some(*cp)
+    }
+
+    /// AuxPoW guardada de un bloque.
+    pub fn aux_pow(&self, id: &Hash48) -> Result<Option<AuxPow>, ChainError> {
+        let Some(b) = self.store.get(Column::AuxPow, &id.0)? else {
+            return Ok(None);
+        };
+        Ok(Some(AuxPow::decode(&mut Reader::new(&b))?))
+    }
+
+    /// Encabezados de la cadena activa que siguen al primer id del localizador que esté en
+    /// ella (o al génesis). Como mucho `max` y unos `max_bytes` codificados.
+    pub fn headers_after(
+        &self,
+        locator: &[Hash48],
+        max: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<(BlockHeader, Option<AuxPow>)>, ChainError> {
+        let start = locator
+            .iter()
+            .find_map(|id| {
+                self.index
+                    .is_active(id)
+                    .then(|| self.index.get(id))
+                    .flatten()
+            })
+            .map_or(0, |e| e.height + 1);
+        let mut out = Vec::new();
+        let mut bytes = 0usize;
+        let mut h = start;
+        while out.len() < max {
+            let Some(e) = self.index.active_at(h) else {
+                break;
+            };
+            let aux = self.aux_pow(&e.id)?;
+            bytes += e.header.to_bytes().len() + 1 + aux.as_ref().map_or(0, |a| a.to_bytes().len());
+            if bytes > max_bytes && !out.is_empty() {
+                break;
+            }
+            out.push((e.header.clone(), aux));
+            h += 1;
+        }
+        Ok(out)
     }
 
     /// Parámetros.
@@ -462,7 +535,18 @@ impl Chain {
         e.status = status::VALID_HEADER;
         e.first_seen = now;
         self.index.insert(e, header_work(header));
-        self.persist(&id)?;
+        let mut batch = Vec::new();
+        if let Some(e) = self.index.get(&id) {
+            batch.push(Op::Put(Column::Headers, id.0.to_vec(), e.to_bytes()));
+            let better = self.best_header().is_none_or(|b| e.chainwork > b.chainwork);
+            if better {
+                self.best_header = Some(id);
+            }
+        }
+        if let Some(a) = aux {
+            batch.push(Op::Put(Column::AuxPow, id.0.to_vec(), a.to_bytes()));
+        }
+        self.store.write(batch)?;
         Ok(id)
     }
 
@@ -562,6 +646,9 @@ impl Chain {
             }
             self.candidates.remove(&d);
             self.persist(&d)?;
+        }
+        if self.best_header().is_none_or(BlockIndexEntry::failed) {
+            self.recompute_best_header();
         }
         warn!(%id, "bloque marcado inválido (y sus descendientes)");
         Ok(())

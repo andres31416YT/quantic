@@ -28,11 +28,13 @@ pub enum Column {
     Checkpoints,
     /// claves sueltas: punta de la cadena, versión del esquema, modo seguro.
     Meta,
+    /// id → AuxPoW del bloque (para servir `headers` sin leer bloques enteros).
+    AuxPow,
 }
 
 impl Column {
     /// Todas las columnas.
-    pub const ALL: [Column; 7] = [
+    pub const ALL: [Column; 8] = [
         Column::Headers,
         Column::Blocks,
         Column::Undo,
@@ -40,6 +42,7 @@ impl Column {
         Column::Commits,
         Column::Checkpoints,
         Column::Meta,
+        Column::AuxPow,
     ];
     /// Nombre en disco.
     pub fn name(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Column {
             Column::Commits => "commits",
             Column::Checkpoints => "checkpoints",
             Column::Meta => "meta",
+            Column::AuxPow => "auxpow",
         }
     }
 }
