@@ -1,0 +1,29 @@
+name: cargo deny diario
+# Revisa cada día las dependencias contra la base de avisos de RustSec (vulnerabilidades,
+# versiones retiradas, licencias, orígenes), sin esperar a que un PR toque Cargo.lock. Si
+# falla, abre un issue con la etiqueta `seguridad` (o comenta en el que ya esté abierto).
+on:
+  schedule: [{ cron: "0 6 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+  aviso:
+    needs: deny
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="cargo deny diario falla en main"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          body="La revisión diaria de \`cargo deny\` falló: $RUN. Revisar el aviso antes de subir o fijar versiones."
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --label seguridad --body "$body"; fi
