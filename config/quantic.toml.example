@@ -9,6 +9,6 @@ connect    = []                 # solo conectar a estas (pruebas); desactiva la 
 addnode    = []                 # conexiones manuales; no cuentan en el límite de 10
 dnsseed    = true               # semillas DNS de la red (solo con DNSSEC válido)
 fixedseeds = true               # lista fija si las semillas DNS no responden en 60 s
-prune_mb   = 0                  # 0 = nodo archivo; mínimo efectivo 11 520 (2 días)
+prune_mb   = 0                  # 0 = nodo archivo; mínimo efectivo 11 520 (2 días). Ver docs/poda.md
 mempool_mb = 300
 # mining_address = "qt1..."     # cobra los bloques de getauxblock sin dirección (minería fusionada)

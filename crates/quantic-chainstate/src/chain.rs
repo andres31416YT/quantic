@@ -40,6 +40,10 @@ use crate::{
 pub const MAX_LOCATOR: usize = 101;
 
 const META_SAFE_MODE: &[u8] = b"safe_mode";
+const META_PRUNE_HEIGHT: &[u8] = b"prune_height";
+/// Bloques que la poda nunca borra: 2 días a 120 s. Mucho más que la reorganización máxima
+/// (20), así que siempre se puede deshacer lo que el consenso permite deshacer.
+pub const MIN_BLOCKS_TO_KEEP: u64 = 1_440;
 
 /// Errores.
 #[derive(Debug, Error)]
@@ -429,6 +433,95 @@ impl Chain {
         self.store
             .write(vec![Op::Delete(Column::Meta, META_SAFE_MODE.to_vec())])?;
         Ok(())
+    }
+
+    /// Altura más alta podada (0 = nunca se podó: nodo archivo).
+    pub fn prune_height(&self) -> Result<u64, ChainError> {
+        Ok(self
+            .store
+            .get(Column::Meta, META_PRUNE_HEIGHT)?
+            .and_then(|v| <[u8; 8]>::try_from(v.as_slice()).ok())
+            .map_or(0, u64::from_le_bytes))
+    }
+
+    /// Bytes de bloques guardados (sin contar los podados).
+    pub fn stored_block_bytes(&self) -> u64 {
+        self.index
+            .iter()
+            .filter(|e| e.has(status::HAVE_DATA) && !e.has(status::PRUNED))
+            .map(|e| e.size)
+            .sum()
+    }
+
+    /// Altura más alta que se puede podar ahora: la punta menos [`MIN_BLOCKS_TO_KEEP`].
+    pub fn max_prunable_height(&self) -> u64 {
+        self.height().saturating_sub(MIN_BLOCKS_TO_KEEP)
+    }
+
+    /// Poda hasta que los bloques guardados ocupen ≤ `target` bytes, del más viejo al más
+    /// nuevo y nunca por encima de [`Self::max_prunable_height`]. Devuelve cuántos borró.
+    pub fn prune_to_size(&mut self, target: u64) -> Result<usize, ChainError> {
+        let mut bytes = self.stored_block_bytes();
+        if bytes <= target {
+            return Ok(0);
+        }
+        let mut list = self.prunable(self.max_prunable_height());
+        list.retain(|(_, _, size)| {
+            if bytes <= target {
+                return false;
+            }
+            bytes = bytes.saturating_sub(*size);
+            true
+        });
+        self.prune_list(list)
+    }
+
+    /// Poda todo hasta `height` (como mucho [`Self::max_prunable_height`]). Devuelve cuántos
+    /// bloques borró.
+    pub fn prune_up_to(&mut self, height: u64) -> Result<usize, ChainError> {
+        let list = self.prunable(height.min(self.max_prunable_height()));
+        self.prune_list(list)
+    }
+
+    /// Bloques con datos hasta `limit` (sin el génesis), del más viejo al más nuevo.
+    fn prunable(&self, limit: u64) -> Vec<(u64, Hash48, u64)> {
+        let mut v: Vec<(u64, Hash48, u64)> = self
+            .index
+            .iter()
+            .filter(|e| {
+                e.height > 0
+                    && e.height <= limit
+                    && e.has(status::HAVE_DATA)
+                    && !e.has(status::PRUNED)
+            })
+            .map(|e| (e.height, e.id, e.size))
+            .collect();
+        v.sort_unstable_by_key(|(h, id, _)| (*h, *id));
+        v
+    }
+
+    fn prune_list(&mut self, list: Vec<(u64, Hash48, u64)>) -> Result<usize, ChainError> {
+        let Some(top) = list.iter().map(|(h, _, _)| *h).max() else {
+            return Ok(0);
+        };
+        let top = top.max(self.prune_height()?);
+        let mut batch = Vec::with_capacity(list.len() * 4 + 1);
+        for (_, id, _) in &list {
+            batch.push(Op::Delete(Column::Blocks, id.0.to_vec()));
+            batch.push(Op::Delete(Column::Undo, id.0.to_vec()));
+            batch.push(Op::Delete(Column::Undo, crate::undo_commits_key(id)));
+            if let Some(e) = self.index.get_mut(id) {
+                e.status |= status::PRUNED;
+                batch.push(Op::Put(Column::Headers, id.0.to_vec(), e.to_bytes()));
+            }
+        }
+        batch.push(Op::Put(
+            Column::Meta,
+            META_PRUNE_HEIGHT.to_vec(),
+            top.to_le_bytes().to_vec(),
+        ));
+        self.store.write(batch)?;
+        Ok(list.len())
     }
 
     /// Bloque completo, si lo tenemos.
@@ -1170,6 +1263,80 @@ mod tests {
             m.accept_block(&b, T0 + 1_000),
             Err(ChainError::NoGenesis)
         ));
+    }
+
+    #[test]
+    fn poda_borra_lo_viejo_conserva_2_dias_y_sobrevive_al_reinicio() {
+        let (mut c, store) = open();
+        let now = T0 + 400_000;
+        let g = c.tip().unwrap().id;
+        let n = MIN_BLOCKS_TO_KEEP + 30;
+        let tip = extend(&mut c, g, n, 1, now);
+        assert_eq!(
+            c.prune_height().unwrap(),
+            0,
+            "nodo archivo hasta que se poda"
+        );
+        assert_eq!(c.max_prunable_height(), 30);
+        let before = c.stored_block_bytes();
+        // Pedir de más no pasa del límite de 2 días.
+        assert_eq!(c.prune_up_to(u64::MAX).unwrap(), 30);
+        assert_eq!(c.prune_height().unwrap(), 30);
+        assert!(c.stored_block_bytes() < before);
+        let at = |c: &Chain, h| c.index().ancestor(&tip, h).unwrap().id;
+        for h in 1..=30 {
+            assert!(c.block(&at(&c, h)).unwrap().is_none(), "altura {h} podada");
+        }
+        for h in [0, 31, n - MIN_BLOCKS_TO_KEEP + 1, n] {
+            assert!(
+                c.block(&at(&c, h)).unwrap().is_some(),
+                "altura {h} se conserva"
+            );
+        }
+        // Idempotente.
+        assert_eq!(c.prune_up_to(u64::MAX).unwrap(), 0);
+        // Tras reabrir: misma punta, misma altura podada, los podados siguen sin datos.
+        drop(c);
+        let mut c = Chain::open(store, ChainParams::regtest()).unwrap();
+        assert_eq!(c.tip().unwrap().id, tip);
+        assert_eq!(c.prune_height().unwrap(), 30);
+        let e = c.entry(&at(&c, 10)).unwrap();
+        assert!(e.has(status::PRUNED) && e.has(status::HAVE_DATA));
+        // La cadena sigue creciendo y una reorganización corta funciona: sus bloques y datos
+        // para deshacer están dentro de lo conservado.
+        let fork = at(&c, n - 2);
+        let a = extend(&mut c, tip, 1, 1, now);
+        let mut cur = fork;
+        for _ in 0..5 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now + 10).unwrap();
+        }
+        let r = c.activate_best_chain(now + 10).unwrap();
+        assert_eq!((r.disconnected, r.connected), (3, 5));
+        assert_eq!(c.tip().unwrap().id, cur);
+        assert!(!coin_of(&c, &a));
+    }
+
+    #[test]
+    fn poda_por_tamano_borra_solo_lo_necesario() {
+        let (mut c, _) = open();
+        let now = T0 + 400_000;
+        let g = c.tip().unwrap().id;
+        let tip = extend(&mut c, g, MIN_BLOCKS_TO_KEEP + 40, 1, now);
+        let total = c.stored_block_bytes();
+        let size = c.entry(&tip).unwrap().size;
+        // Sobran ~10 bloques: se borran esos, los más viejos.
+        let target = total - 10 * size;
+        let n = c.prune_to_size(target).unwrap();
+        assert!((10..=11).contains(&n), "borró {n}");
+        assert!(c.stored_block_bytes() <= target);
+        assert_eq!(c.prune_height().unwrap(), n as u64);
+        // Un objetivo imposible se queda en el límite de 2 días.
+        c.prune_to_size(0).unwrap();
+        assert_eq!(c.prune_height().unwrap(), 40);
+        // Sin exceso no borra nada.
+        assert_eq!(c.prune_to_size(u64::MAX).unwrap(), 0);
     }
 
     #[test]

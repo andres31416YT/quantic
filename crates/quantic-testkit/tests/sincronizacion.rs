@@ -1,5 +1,5 @@
 //! Sincronización entre nodos reales (transporte híbrido, gestor de conexiones, cadena):
-//! 2.500 bloques, difusión de un bloque nuevo, reorganización y presincronización.
+//! 2.500 bloques, difusión de un bloque nuevo, reorganización, presincronización y poda.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
@@ -29,6 +29,11 @@ struct Node {
 }
 
 async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
+    node_with(params, connect, 0).await
+}
+
+/// `prune_bytes` > 0: nodo podado que se anuncia `NODE_NETWORK_LIMITED`.
+async fn node_with(params: ChainParams, connect: Vec<SocketAddr>, prune_bytes: u64) -> Node {
     let chain = Arc::new(Mutex::new(
         Chain::open(Arc::new(MemoryStore::default()), params.clone()).unwrap(),
     ));
@@ -42,6 +47,11 @@ async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
         timeouts: Timeouts::default(),
+        services: if prune_bytes > 0 {
+            quantic_p2p::peer::NODE_NETWORK_LIMITED
+        } else {
+            quantic_p2p::peer::NODE_NETWORK
+        },
     };
     let (tx, rx) = mpsc::channel(4096);
     let cm = ConnMan::start(
@@ -64,7 +74,10 @@ async fn node(params: ChainParams, connect: Vec<SocketAddr>) -> Node {
         },
         rx,
         local,
-        SyncConfig::default(),
+        SyncConfig {
+            prune_bytes,
+            ..SyncConfig::default()
+        },
         quantic_node::relay::RelayConfig::default(),
     ));
     Node {
@@ -181,4 +194,48 @@ async fn rama_de_mas_de_20_lleva_a_modo_seguro() {
         c.index().len()
     );
     assert_eq!(c.tip().unwrap().id, a_tip.1, "A deshizo más de 20 bloques");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nodo_podado_sincroniza_borra_lo_viejo_y_se_anuncia_limitado() {
+    use quantic_chainstate::chain::MIN_BLOCKS_TO_KEEP;
+    let n = MIN_BLOCKS_TO_KEEP + 60;
+    let a = node(ChainParams::regtest(), vec![]).await;
+    mine(&a.chain, n, 1);
+    let target = tip(&a.chain);
+    // Objetivo de 1 byte: borra todo lo que puede, nunca los últimos 1.440.
+    let p = node_with(ChainParams::regtest(), vec![a.addr], 1).await;
+    let ok = wait_for(Duration::from_secs(120), || {
+        tip(&p.chain) == target && p.chain.lock().prune_height().unwrap() == 60
+    })
+    .await;
+    assert!(
+        ok,
+        "P quedó en {:?} con poda hasta {}",
+        tip(&p.chain),
+        p.chain.lock().prune_height().unwrap()
+    );
+    {
+        let c = p.chain.lock();
+        let old = c.hash_at(60).unwrap();
+        let kept = c.hash_at(61).unwrap();
+        assert!(c.block(&old).unwrap().is_none());
+        assert!(c.block(&kept).unwrap().is_some());
+    }
+    // A ve a P como podado.
+    let peers = a._cm.peer_info();
+    assert!(
+        peers
+            .iter()
+            .any(|s| s.services == Some(quantic_p2p::peer::NODE_NETWORK_LIMITED)),
+        "{peers:?}"
+    );
+    // Un bloque nuevo llega igual y la poda avanza con él.
+    mine(&a.chain, 1, 1);
+    let next = tip(&a.chain);
+    let ok = wait_for(Duration::from_secs(20), || {
+        tip(&p.chain) == next && p.chain.lock().prune_height().unwrap() == 61
+    })
+    .await;
+    assert!(ok, "P no siguió la punta o no podó el bloque 61");
 }

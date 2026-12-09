@@ -75,7 +75,7 @@ fn decode_commit_list(b: &[u8]) -> Result<Vec<CommitRecord>, ChainStateError> {
 }
 
 /// Clave del registro de deshacer de commits consumidos por un bloque.
-fn undo_commits_key(id: &Hash48) -> Vec<u8> {
+pub(crate) fn undo_commits_key(id: &Hash48) -> Vec<u8> {
     [id.0.as_slice(), b"commits"].concat()
 }
 

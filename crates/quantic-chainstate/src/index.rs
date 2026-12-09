@@ -25,6 +25,9 @@ pub mod status {
     pub const FAILED_CHILD: u8 = 16;
     /// Cualquiera de los dos fallos.
     pub const FAILED_MASK: u8 = FAILED | FAILED_CHILD;
+    /// Se borraron el bloque y sus datos para deshacer (poda). `HAVE_DATA` sigue puesto: el
+    /// bloque se recibió y se validó entero.
+    pub const PRUNED: u8 = 32;
 }
 
 /// Entrada del índice.

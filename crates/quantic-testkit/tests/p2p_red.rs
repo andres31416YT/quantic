@@ -40,6 +40,7 @@ async fn node(cfg: ConnManConfig) -> (Arc<ConnMan>, SocketAddr) {
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
         timeouts: Timeouts::default(),
+        services: quantic_p2p::peer::NODE_NETWORK,
     };
     let (tx, mut rx) = mpsc::channel(1024);
     // El "nodo" solo vacía los eventos.

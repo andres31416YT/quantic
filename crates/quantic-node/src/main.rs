@@ -220,6 +220,9 @@ async fn main() -> anyhow::Result<()> {
         None => None,
     };
     let chain = Chain::open(open_store(&cfg)?, params.clone())?;
+    // Un nodo que ya podó no tiene los bloques viejos: no puede volver a anunciarse como
+    // archivo. Para eso hay que borrar el directorio de datos y sincronizar desde cero.
+    config::check_prune_mode(cfg.prune_mb, chain.prune_height()?)?;
     match chain.tip() {
         Some(t) => info!(height = t.height, tip = %t.id, "cadena cargada"),
         // SUPUESTO S4: mainnet y testnet arrancan sin génesis hasta la ceremonia.
@@ -238,6 +241,12 @@ async fn main() -> anyhow::Result<()> {
         nonces: Arc::new(LocalNonces::default()),
         banman,
         timeouts: Timeouts::default(),
+        // Podado: solo garantiza los últimos 1.440 bloques; no se anuncia como nodo completo.
+        services: if cfg.prune_mb > 0 {
+            quantic_p2p::peer::NODE_NETWORK_LIMITED
+        } else {
+            quantic_p2p::peer::NODE_NETWORK
+        },
     };
     let port = params.default_port;
     let mut addnodes = Vec::new();
@@ -296,7 +305,10 @@ async fn main() -> anyhow::Result<()> {
         mempool.clone(),
         connman.clone(),
         announce_tx,
-        mining_to,
+        node::NodeOptions {
+            mining_to,
+            prune: cfg.prune_mb > 0,
+        },
     );
 
     // RPC: token aleatorio escrito en <datadir>/.cookie (solo legible por el usuario).
@@ -321,7 +333,10 @@ async fn main() -> anyhow::Result<()> {
         },
         rx,
         announce_rx,
-        quantic_node::sync::SyncConfig::default(),
+        quantic_node::sync::SyncConfig {
+            prune_bytes: cfg.prune_mb.saturating_mul(1024 * 1024),
+            ..quantic_node::sync::SyncConfig::default()
+        },
         quantic_node::relay::RelayConfig::default(),
     ));
     shutdown_signal().await;

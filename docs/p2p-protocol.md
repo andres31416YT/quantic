@@ -21,6 +21,10 @@ Conectado ──version──▶ VersiónRecibida ──verack──▶ Listo
 - Cada lado manda su `version` apenas termina el apretón cifrado: versión, servicios, altura
   real de su punta, reloj, dirección con la que se anuncia, nonce y `relay` (si quiere
   transacciones).
+- Servicios: `NODE_NETWORK` (1), nodo archivo con todos los bloques; o `NODE_NETWORK_LIMITED`
+  (1024, sin el bit 1), nodo podado que garantiza solo los últimos 1.440. A un par podado no se
+  le piden bloques que estén a 1.440 o más de su mejor bloque. Los pide igual quien los
+  necesite, a otro par. El sembrador solo lista nodos con `NODE_NETWORK`.
 - Antes de `Listo` solo se aceptan `version` y `verack`. Cualquier otro mensaje suma 10 puntos y
   desconecta.
 - Si el nonce recibido es uno de los nuestros, es una autoconexión: se corta.

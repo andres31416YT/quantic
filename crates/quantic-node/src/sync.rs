@@ -35,7 +35,11 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use quantic_chainstate::{Chain, ChainError, chain::header_work, index::status};
+use quantic_chainstate::{
+    Chain, ChainError,
+    chain::{MIN_BLOCKS_TO_KEEP, header_work},
+    index::status,
+};
 use quantic_consensus::{
     BlockError,
     checkpoint::{self, Checkpoint},
@@ -48,7 +52,7 @@ use quantic_p2p::{
     compact::{BlockTxn, CompactBlock, GetBlockTxn},
     connman::ConnMan,
     message::{HeaderEntry, InvKind, Message},
-    peer::{PeerEvent, PeerInfo, unix_now},
+    peer::{NODE_NETWORK, PeerEvent, PeerInfo, unix_now},
 };
 use quantic_primitives::{Block, Hash48};
 use tokio::sync::mpsc;
@@ -81,6 +85,8 @@ pub struct SyncConfig {
     pub headers_switch: Duration,
     /// Cada cuánto corre `tick`.
     pub tick: Duration,
+    /// Poda: bytes de bloques que se conservan (0 = nodo archivo, no se borra nada).
+    pub prune_bytes: u64,
 }
 
 impl Default for SyncConfig {
@@ -94,6 +100,7 @@ impl Default for SyncConfig {
             headers_timeout: Duration::from_secs(120),
             headers_switch: Duration::from_secs(20),
             tick: Duration::from_millis(250),
+            prune_bytes: 0,
         }
     }
 }
@@ -149,6 +156,9 @@ struct Peer {
     headers_asked: Option<Instant>,
     /// Altura del checkpoint más alto que sabemos que tiene.
     checkpoint: Option<u64>,
+    /// Nodo podado (`NODE_NETWORK_LIMITED` sin `NODE_NETWORK`): solo tiene los últimos
+    /// [`MIN_BLOCKS_TO_KEEP`] bloques.
+    limited: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -244,11 +254,17 @@ impl Sync {
         &mut self,
         chain: &Chain,
         addr: SocketAddr,
-        _info: &PeerInfo,
+        info: &PeerInfo,
         now_unix: u64,
         now: Instant,
     ) -> Vec<Action> {
-        self.peers.insert(addr, Peer::default());
+        self.peers.insert(
+            addr,
+            Peer {
+                limited: info.services & NODE_NETWORK == 0,
+                ..Peer::default()
+            },
+        );
         let mut out = vec![Action::Send(addr, Message::SendHeaders)];
         let ibd = chain.is_ibd(now_unix);
         self.ibd = ibd;
@@ -882,6 +898,10 @@ impl Sync {
                 if e.has(status::HAVE_DATA) || self.flights.contains_key(&e.id) {
                     continue;
                 }
+                // A un nodo podado no se le piden bloques que ya pudo haber borrado.
+                if peer.limited && best.height.saturating_sub(h) >= MIN_BLOCKS_TO_KEEP {
+                    continue;
+                }
                 ids.push(e.id);
             }
             if ids.is_empty() {
@@ -1198,6 +1218,13 @@ pub async fn run(
         let (mut acts, height) = {
             let mut c = chain.lock();
             pool::update_mempool(&mut c, &mut mempool.lock());
+            if cfg.prune_bytes > 0 && c.tip().map(|t| t.height) != last_height {
+                match c.prune_to_size(cfg.prune_bytes) {
+                    Ok(0) => {}
+                    Ok(n) => debug!(n, "bloques podados"),
+                    Err(e) => warn!("no se pudo podar: {e}"),
+                }
+            }
             let mut a = acts;
             a.extend(sync.announce(&c, unix_now()));
             a.extend(sync.announce_checkpoint(&c));
@@ -1476,6 +1503,32 @@ mod tests {
         let ids = &getdata(&acts)[0].1;
         assert_eq!(ids.len(), 1_024);
         assert_eq!(*heights(&c, ids).last().unwrap(), 1_024);
+    }
+
+    /// A un par podado (`NODE_NETWORK_LIMITED`) no se le piden bloques que ya pudo borrar: los
+    /// que están a 1.440 o más de su mejor bloque.
+    #[test]
+    fn a_un_par_podado_no_se_le_piden_bloques_viejos() {
+        let (_, blocks) = source(MIN_BLOCKS_TO_KEEP + 60);
+        let t = Instant::now();
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        let podado = PeerInfo {
+            services: quantic_p2p::peer::NODE_NETWORK_LIMITED,
+            ..info()
+        };
+        s.on_ready(&c, addr(1), &podado, NOW, t);
+        let acts = s.on_message(&mut c, addr(1), headers(&blocks), NOW, t);
+        let gd = getdata(&acts);
+        assert_eq!(gd.len(), 1);
+        assert_eq!(heights(&c, &gd[0].1), (61..=76).collect::<Vec<_>>());
+        // Un nodo completo sí los sirve: se le piden desde el 1.
+        s.on_ready(&c, addr(2), &info(), NOW, t);
+        let acts = s.on_message(&mut c, addr(2), headers(&blocks), NOW, t);
+        assert_eq!(
+            heights(&c, &getdata(&acts)[0].1),
+            (1..=16).collect::<Vec<_>>()
+        );
     }
 
     #[test]
