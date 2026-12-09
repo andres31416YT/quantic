@@ -69,6 +69,9 @@ pub struct SyncConfig {
     pub stall_max: Duration,
     /// Plazo de respuesta a `getheaders`.
     pub headers_timeout: Duration,
+    /// En la sincronización inicial, plazo del par de encabezados antes de pasarle el turno a
+    /// otro (sin castigarlo: estar atrasado o lento no es mala conducta).
+    pub headers_switch: Duration,
     /// Cada cuánto corre `tick`.
     pub tick: Duration,
 }
@@ -82,6 +85,7 @@ impl Default for SyncConfig {
             stall_min: Duration::from_secs(2),
             stall_max: Duration::from_secs(64),
             headers_timeout: Duration::from_secs(120),
+            headers_switch: Duration::from_secs(20),
             tick: Duration::from_millis(250),
         }
     }
@@ -123,7 +127,15 @@ pub struct CompactStats {
 #[derive(Debug, Default)]
 struct Peer {
     send_headers: bool,
+    /// El bloque de más trabajo que sabemos que tiene (nos lo anunció o nos lo mandó).
     best_known: Option<Hash48>,
+    /// El último bloque que le anunciamos o le servimos por `headers`: sabe que lo tenemos.
+    best_sent: Option<Hash48>,
+    /// Ya nos dio todos los encabezados que tenía: en la sincronización inicial no se le
+    /// vuelve a preguntar hasta que anuncie algo nuevo.
+    headers_done: bool,
+    /// Anunció algo mientras le esperábamos encabezados: se le vuelve a pedir al terminar.
+    reask: bool,
     in_flight: usize,
     unconnecting: u32,
     presync: Option<Presync>,
@@ -144,7 +156,6 @@ pub struct Sync {
     flights: HashMap<Hash48, Flight>,
     headers_peer: Option<SocketAddr>,
     stall: Duration,
-    announced: Option<Hash48>,
     ibd: bool,
     partials: HashMap<Hash48, (SocketAddr, Box<Partial>)>,
     stats: Arc<CompactStats>,
@@ -169,7 +180,6 @@ impl Sync {
             peers: HashMap::new(),
             flights: HashMap::new(),
             headers_peer: None,
-            announced: None,
             ibd: true,
             partials: HashMap::new(),
             stats: Arc::default(),
@@ -206,6 +216,12 @@ impl Sync {
             return Vec::new();
         }
         if let Some(p) = self.peers.get_mut(&addr) {
+            // Un solo `getheaders` en curso por par. Una respuesta duplicada no encadenaría con
+            // la presincronización y el par terminaría castigado sin culpa.
+            if p.presync.is_some() || p.headers_asked.is_some() {
+                p.reask = true;
+                return Vec::new();
+            }
             p.headers_asked = Some(now);
         }
         vec![Action::Send(
@@ -226,6 +242,7 @@ impl Sync {
         self.peers.insert(addr, Peer::default());
         let mut out = vec![Action::Send(addr, Message::SendHeaders)];
         let ibd = chain.is_ibd(now_unix);
+        self.ibd = ibd;
         if !ibd || self.headers_peer.is_none() {
             if ibd {
                 self.headers_peer = Some(addr);
@@ -233,6 +250,27 @@ impl Sync {
             out.extend(self.ask_headers(chain, addr, now));
         }
         out
+    }
+
+    /// En la sincronización inicial se piden encabezados a un solo par a la vez. Si no hay
+    /// ninguno, se elige el primero (por dirección, para que sea determinista) que no nos haya
+    /// dado ya todo lo que tenía.
+    fn next_headers_peer(&mut self, chain: &Chain, now: Instant) -> Vec<Action> {
+        if !self.ibd || self.headers_peer.is_some() {
+            return Vec::new();
+        }
+        let next = self
+            .peers
+            .iter()
+            .filter(|(_, p)| !p.headers_done && p.presync.is_none())
+            .map(|(a, _)| *a)
+            .min();
+        let Some(addr) = next else {
+            return Vec::new();
+        };
+        debug!(%addr, "nuevo par de encabezados");
+        self.headers_peer = Some(addr);
+        self.ask_headers(chain, addr, now)
     }
 
     /// Par desconectado: sus bloques en vuelo vuelven a la cola.
@@ -276,6 +314,10 @@ impl Sync {
                     .iter()
                     .any(|(k, id)| *k == InvKind::Block && chain.entry(id).is_none());
                 if unknown {
+                    // Anunció algo nuevo: vuelve a ser candidato a par de encabezados.
+                    if let Some(p) = self.peers.get_mut(&addr) {
+                        p.headers_done = false;
+                    }
                     self.ask_headers(chain, addr, now)
                 } else {
                     Vec::new()
@@ -298,14 +340,20 @@ impl Sync {
         out
     }
 
-    fn serve_headers(&self, chain: &Chain, addr: SocketAddr, loc: &[Hash48]) -> Vec<Action> {
+    fn serve_headers(&mut self, chain: &Chain, addr: SocketAddr, loc: &[Hash48]) -> Vec<Action> {
         // Un margen bajo el tope de trama para el encabezado del mensaje.
         let max_bytes = MAX_MESSAGE_BYTES - 64 * 1024;
         match chain.headers_after(loc, MAX_HEADERS, max_bytes) {
-            Ok(v) => vec![Action::Send(
-                addr,
-                Message::Headers(v.into_iter().map(|(h, a)| entry(&h, a)).collect()),
-            )],
+            Ok(v) => {
+                // Ya sabe que tenemos hasta el último que le mandamos.
+                if let (Some((h, _)), Some(p)) = (v.last(), self.peers.get_mut(&addr)) {
+                    p.best_sent = Some(ids::block_id(h));
+                }
+                vec![Action::Send(
+                    addr,
+                    Message::Headers(v.into_iter().map(|(h, a)| entry(&h, a)).collect()),
+                )]
+            }
             Err(e) => {
                 warn!("no se pudieron leer encabezados: {e}");
                 Vec::new()
@@ -550,6 +598,7 @@ impl Sync {
                         }
                         None => {
                             peer.presync = None;
+                            peer.reask = false;
                             info!(%addr, n = chain.index().len(), "presincronización completa");
                             out.extend(self.ask_headers(chain, addr, now));
                         }
@@ -559,10 +608,17 @@ impl Sync {
             };
         }
         let Some(first) = v.first() else {
+            // No tiene nada más: no se le vuelve a preguntar hasta que anuncie algo, y en la
+            // sincronización inicial el turno pasa a otro par.
+            peer.headers_done = true;
+            if std::mem::take(&mut peer.reask) {
+                peer.headers_done = false;
+                return self.ask_headers(chain, addr, now);
+            }
             if self.headers_peer == Some(addr) {
                 self.headers_peer = None;
             }
-            return Vec::new();
+            return self.next_headers_peer(chain, now);
         };
         // Encadenamiento interno.
         let mut prev = ids::block_id(&first.header);
@@ -637,9 +693,17 @@ impl Sync {
                     Message::GetHeaders(chain.index().locator(&id, MAX_LOCATOR)),
                 )];
             }
-        } else if self.headers_peer == Some(addr) {
-            // Este par ya nos dio todo lo que tenía.
-            self.headers_peer = None;
+        } else {
+            // Este par ya nos dio todo lo que tenía (salvo que haya anunciado algo después).
+            peer.headers_done = true;
+            if std::mem::take(&mut peer.reask) {
+                peer.headers_done = false;
+                return self.ask_headers(chain, addr, now);
+            }
+            if self.headers_peer == Some(addr) {
+                self.headers_peer = None;
+                return self.next_headers_peer(chain, now);
+            }
         }
         Vec::new()
     }
@@ -799,12 +863,29 @@ impl Sync {
                 slow.push(*addr);
             }
         }
+        // El par de encabezados de la sincronización inicial no contesta a tiempo: el turno
+        // pasa a otro. Sin castigo; si al final contesta, lo que mande se procesa igual (y el
+        // corte por `headers_timeout` de arriba sigue valiendo).
+        if self.ibd
+            && let Some(h) = self.headers_peer
+            && self.peers.get(&h).is_none_or(|p| {
+                p.headers_asked
+                    .is_some_and(|t| now.duration_since(t) > self.cfg.headers_switch)
+            })
+        {
+            debug!(addr = %h, "el par de encabezados no contesta; se pasa a otro");
+            if let Some(p) = self.peers.get_mut(&h) {
+                p.headers_done = true;
+            }
+            self.headers_peer = None;
+        }
         slow.sort();
         slow.dedup();
         for addr in slow {
             out.push(Action::Disconnect(addr, "lento o atascado".into()));
             self.on_disconnect(addr);
         }
+        out.extend(self.next_headers_peer(chain, now));
         out.extend(self.request_blocks(chain, now));
         out
     }
@@ -855,43 +936,55 @@ impl Sync {
         })
     }
 
-    /// Si la punta cambió y no estamos en IBD, la anuncia.
+    /// Fuera de IBD, anuncia a cada par la punta si todavía no sabe que la tenemos: con
+    /// `headers` si son ≤ 8 bloques y lo pidió, si no con `inv`. Se decide por par (lo que nos
+    /// dio y lo que le dimos), así que una punta que ya existía al arrancar, o al conectarse el
+    /// par, se anuncia igual.
     pub fn announce(&mut self, chain: &Chain, now_unix: u64) -> Vec<Action> {
         self.ibd = chain.is_ibd(now_unix);
         let Some(tip) = chain.tip() else {
             return Vec::new();
         };
-        if self.announced == Some(tip.id) {
+        if self.ibd {
             return Vec::new();
         }
-        let prev = self.announced.replace(tip.id);
-        if prev.is_none() || chain.is_ibd(now_unix) {
-            return Vec::new();
-        }
-        // Bloques nuevos desde la última punta anunciada (en la cadena activa).
-        let from = prev
-            .and_then(|p| chain.index().find_fork(&tip.id, &p).map(|f| f.height + 1))
-            .unwrap_or(tip.height);
-        let new: Vec<Hash48> = (from..=tip.height)
-            .filter_map(|h| chain.hash_at(h))
-            .collect();
         let mut out = Vec::new();
-        for (addr, p) in &self.peers {
-            let knows = p.best_known.is_some_and(|b| {
+        for (addr, p) in &mut self.peers {
+            // Lo de siempre: ya le dijimos esta punta, o nos la dio él.
+            if p.best_sent == Some(tip.id) || p.best_known == Some(tip.id) {
+                continue;
+            }
+            // Lo más alto que sabe que tenemos (o que tiene él), si está en nuestro índice.
+            let known = [p.best_known, p.best_sent]
+                .into_iter()
+                .flatten()
+                .filter_map(|id| chain.entry(&id))
+                .max_by_key(|e| e.chainwork);
+            let knows = known.is_some_and(|k| {
                 chain
                     .index()
-                    .ancestor(&b, tip.height)
+                    .ancestor(&k.id, tip.height)
                     .is_some_and(|a| a.id == tip.id)
             });
+            p.best_sent = Some(tip.id);
             if knows {
                 continue;
             }
-            if p.send_headers && new.len() <= MAX_ANNOUNCE_HEADERS {
-                let hs: Vec<HeaderEntry> = new
-                    .iter()
+            // Bloques de la cadena activa que no sabe que tenemos. Sin nada conocido, desde el
+            // génesis (lo comparten todos los nodos de la red).
+            let from = known
+                .and_then(|k| chain.index().find_fork(&tip.id, &k.id))
+                .map_or(1, |f| f.height + 1);
+            if from > tip.height {
+                continue;
+            }
+            let n = (tip.height - from + 1) as usize;
+            if p.send_headers && n <= MAX_ANNOUNCE_HEADERS {
+                let hs: Vec<HeaderEntry> = (from..=tip.height)
+                    .filter_map(|h| chain.hash_at(h))
                     .filter_map(|id| {
-                        let e = chain.entry(id)?;
-                        Some(entry(&e.header, chain.aux_pow(id).ok().flatten()))
+                        let e = chain.entry(&id)?;
+                        Some(entry(&e.header, chain.aux_pow(&id).ok().flatten()))
                     })
                     .collect();
                 out.push(Action::Send(*addr, Message::Headers(hs)));
@@ -1124,6 +1217,160 @@ mod tests {
 
     fn heights(c: &Chain, ids: &[Hash48]) -> Vec<u64> {
         ids.iter().map(|id| c.entry(id).unwrap().height).collect()
+    }
+
+    fn sends_to(acts: &[Action], to: SocketAddr) -> Vec<&Message> {
+        acts.iter()
+            .filter_map(|a| match a {
+                Action::Send(t, m) if *t == to => Some(m),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn asks_headers(acts: &[Action], to: SocketAddr) -> bool {
+        sends_to(acts, to)
+            .iter()
+            .any(|m| matches!(m, Message::GetHeaders(_)))
+    }
+
+    /// La carrera de la prueba de 3 nodos, sin azar: en la sincronización inicial, un par que
+    /// se conecta mientras esperamos a otro recibe el turno cuando el primero contesta vacío.
+    #[test]
+    fn ibd_pasa_el_turno_de_encabezados_cuando_el_par_contesta_vacio() {
+        let (_, blocks) = source(110);
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let (vacio, lleno) = (addr(1), addr(2));
+        assert!(asks_headers(&s.on_ready(&c, vacio, &info(), NOW, t), vacio));
+        // Llega el segundo mientras esperamos al primero: no se le pregunta todavía.
+        assert!(!asks_headers(
+            &s.on_ready(&c, lleno, &info(), NOW, t),
+            lleno
+        ));
+        assert!(!asks_headers(&s.tick(&c, t), lleno));
+        // El primero no tiene nada: el turno pasa al segundo.
+        let acts = s.on_message(&mut c, vacio, Message::Headers(vec![]), NOW, t);
+        assert!(
+            asks_headers(&acts, lleno),
+            "sin esto el nodo se queda parado"
+        );
+        s.on_message(&mut c, lleno, headers(&blocks), NOW, t);
+        assert_eq!(c.best_header().unwrap().height, 110);
+        // Al que contestó vacío no se le vuelve a preguntar en los ticks...
+        assert!(!asks_headers(&s.tick(&c, t), vacio));
+        // ...hasta que anuncia algo nuevo.
+        let nuevo = Hash48([0xee; 48]);
+        let acts = s.on_message(
+            &mut c,
+            vacio,
+            Message::Inv(vec![(InvKind::Block, nuevo)]),
+            NOW,
+            t,
+        );
+        assert!(asks_headers(&acts, vacio));
+    }
+
+    /// Un anuncio mientras esperamos encabezados de ese par no dispara otro `getheaders`: la
+    /// respuesta duplicada caería en la presincronización, no encadenaría y castigaría al par.
+    /// Se vuelve a pedir cuando llega la respuesta.
+    #[test]
+    fn un_solo_getheaders_en_curso_por_par() {
+        let (_, blocks) = source(5);
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let a = addr(1);
+        assert!(asks_headers(&s.on_ready(&c, a, &info(), NOW, t), a));
+        let inv = Message::Inv(vec![(InvKind::Block, ids::block_id(&blocks[4].header))]);
+        assert!(!asks_headers(&s.on_message(&mut c, a, inv, NOW, t), a));
+        // Llega la respuesta (vieja: 3 de 5): como anunció algo después, se le vuelve a pedir.
+        let acts = s.on_message(&mut c, a, headers(&blocks[..3]), NOW, t);
+        assert!(asks_headers(&acts, a));
+        let acts = s.on_message(&mut c, a, headers(&blocks[3..]), NOW, t);
+        assert!(!asks_headers(&acts, a));
+        assert_eq!(c.best_header().unwrap().height, 5);
+    }
+
+    #[test]
+    fn ibd_par_de_encabezados_que_no_contesta_se_reemplaza_sin_castigo() {
+        let (_, blocks) = source(20);
+        let mut c = chain();
+        let cfg = SyncConfig::default();
+        let mut s = Sync::new(cfg);
+        let t = Instant::now();
+        let (mudo, otro) = (addr(1), addr(2));
+        s.on_ready(&c, mudo, &info(), NOW, t);
+        s.on_ready(&c, otro, &info(), NOW, t);
+        // Antes del plazo, se espera.
+        assert!(!asks_headers(&s.tick(&c, t + cfg.headers_switch / 2), otro));
+        let acts = s.tick(&c, t + cfg.headers_switch + Duration::from_secs(1));
+        assert!(asks_headers(&acts, otro));
+        assert!(
+            !acts.iter().any(|a| matches!(a,
+                Action::Punish(x, _) | Action::Disconnect(x, _) if *x == mudo)),
+            "estar lento no es mala conducta: {acts:?}"
+        );
+        // Si al final contesta, se procesa igual.
+        s.on_message(&mut c, mudo, headers(&blocks), NOW, t);
+        assert_eq!(c.best_header().unwrap().height, 20);
+        // Sin otro par, el que se desconecta deja el turno libre para el siguiente que llegue.
+        s.on_disconnect(otro);
+        s.on_disconnect(mudo);
+        let tercero = addr(3);
+        assert!(asks_headers(
+            &s.on_ready(&c, tercero, &info(), NOW, t),
+            tercero
+        ));
+    }
+
+    /// Una punta que ya existía cuando arrancó la sincronización (o cuando se conectó el par)
+    /// se anuncia igual: antes se tomaba como punto de partida y no se anunciaba nunca.
+    #[test]
+    fn anuncia_por_par_lo_que_no_sabe_aunque_la_punta_sea_vieja() {
+        let mut c = chain();
+        let now = unix_now();
+        for i in 0..110u64 {
+            let b = c
+                .mine_regtest_block(Hash48([1; 48]), now - 110 + i)
+                .unwrap();
+            c.process_block(&b, now).unwrap();
+        }
+        assert!(!c.is_ibd(now));
+        let tip = c.tip().unwrap().id;
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let (nuevo, al_dia) = (addr(1), addr(2));
+        s.on_ready(&c, nuevo, &info(), now, t);
+        s.on_ready(&c, al_dia, &info(), now, t);
+        s.on_message(&mut c, al_dia, Message::SendHeaders, now, t);
+        // `al_dia` nos pide encabezados y le servimos todos: ya sabe que tenemos la punta.
+        let desde = c.index().locator(&c.hash_at(0).unwrap(), MAX_LOCATOR);
+        s.on_message(&mut c, al_dia, Message::GetHeaders(desde), now, t);
+        let acts = s.announce(&c, now);
+        assert_eq!(
+            sends_to(&acts, nuevo),
+            vec![&Message::Inv(vec![(InvKind::Block, tip)])],
+            "la punta de antes de arrancar se anuncia al par nuevo"
+        );
+        assert!(sends_to(&acts, al_dia).is_empty(), "{acts:?}");
+        // Una sola vez.
+        assert!(s.announce(&c, now).is_empty());
+        // Tres bloques más: a quien pidió `sendheaders`, los tres encabezados.
+        for i in 0..3u64 {
+            let b = c.mine_regtest_block(Hash48([1; 48]), now + i).unwrap();
+            c.process_block(&b, now + 3).unwrap();
+        }
+        let acts = s.announce(&c, now + 3);
+        match sends_to(&acts, al_dia).as_slice() {
+            [Message::Headers(v)] => assert_eq!(v.len(), 3),
+            other => panic!("se esperaban 3 encabezados: {other:?}"),
+        }
+        assert!(matches!(
+            sends_to(&acts, nuevo).as_slice(),
+            [Message::Inv(_)]
+        ));
     }
 
     #[test]
