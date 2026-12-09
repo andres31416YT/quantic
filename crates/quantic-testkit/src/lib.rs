@@ -11,6 +11,8 @@ use quantic_primitives::{
 };
 use quantic_wallet::{AccountKeys, Wallet};
 
+pub mod peor_bloque;
+
 /// Frase fija de prueba (NO usar con fondos reales).
 pub const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 

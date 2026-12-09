@@ -10,6 +10,10 @@ license.workspace = true
 quantic-primitives.workspace = true
 quantic-crypto.workspace = true
 thiserror.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+sha3.workspace = true
 
 [lints]
 workspace = true

@@ -36,3 +36,7 @@ dual-verify = ["quantic-crypto/dual-verify"]
 [[bench]]
 name = "bloque"
 harness = false
+
+[[bench]]
+name = "peor_bloque"
+harness = false

@@ -5,7 +5,61 @@
 //! * Zona libre `P = clamp(m, 4 MB, 8 MB)`. Un bloque de tamaño `s` con `P < s ≤ L`
 //!   pierde `subsidio · ((s − P)/P)²` (esa parte se quema). Llenar bloques con spam cuesta
 //!   recompensa, así el límite solo crece con demanda real.
+//!
+//! **Costo por firma (C23).** El límite duro y la penalización miden el **costo** del bloque: sus
+//! bytes, salvo que una tx verifique más firmas ML-DSA-87 de las que caben en sus bytes. Cada tx
+//! cuenta `max(bytes, firmas × MLDSA_SIG_COST)`. `MLDSA_SIG_COST` es lo que ocupa la entrada 0x01
+//! más chica posible, así que una tx de hojas 0x01 y 0x02 cuesta siempre sus bytes, y ninguna
+//! hoja mete más firmas por bloque que la 0x01. La mediana (C8) y la tarifa base (C10) siguen en
+//! bytes.
+use quantic_primitives::{Block, Encodable, Transaction};
+use quantic_script::leaf::mldsa_sig_count;
+
 use crate::params::ChainParams;
+
+/// Bytes de la entrada 0x01 más chica posible (hoja sola, prueba vacía): `prevout` (52) +
+/// `sequence` (4) + número de elementos (1) + hoja (3 + 2 625) + prueba (1) + firma (3 + 4 691).
+pub const MLDSA_SIG_COST: u64 = 52 + 4 + 1 + (3 + 2_625) + 1 + (3 + 4_691);
+
+/// Costo de una tx con `bytes` bytes y `sigs` firmas ML-DSA-87.
+pub fn cost(bytes: u64, sigs: u64) -> u64 {
+    bytes.max(sigs.saturating_mul(MLDSA_SIG_COST))
+}
+
+/// Costo de una tx: `max(bytes, firmas ML-DSA-87 × MLDSA_SIG_COST)`.
+pub fn tx_cost(tx: &Transaction) -> u64 {
+    cost(tx.to_bytes().len() as u64, tx_sigs(tx))
+}
+
+/// Firmas ML-DSA-87 que verifica una tx (suma de [`mldsa_sig_count`] de sus entradas).
+pub fn tx_sigs(tx: &Transaction) -> u64 {
+    tx.inputs
+        .iter()
+        .map(|i| mldsa_sig_count(i.witness.0.first().map(Vec::as_slice)))
+        .sum()
+}
+
+fn tx_sig_floor(tx: &Transaction) -> u64 {
+    tx_sigs(tx).saturating_mul(MLDSA_SIG_COST)
+}
+
+/// Costo de un bloque: sus bytes más lo que cada tx paga por encima de sus bytes por firmas.
+/// Igual a los bytes si ninguna tx pasa el mínimo por firma.
+pub fn block_cost(b: &Block) -> u64 {
+    block_cost_with_len(b, b.to_bytes().len() as u64)
+}
+
+/// [`block_cost`] con los bytes del bloque ya calculados.
+pub fn block_cost_with_len(b: &Block, bytes: u64) -> u64 {
+    b.txs.iter().fold(bytes, |acc, tx| {
+        let floor = tx_sig_floor(tx);
+        if floor == 0 {
+            return acc;
+        }
+        let tb = tx.to_bytes().len() as u64;
+        acc.saturating_add(floor.saturating_sub(tb))
+    })
+}
 
 fn median(v: &[u64]) -> u64 {
     if v.is_empty() {

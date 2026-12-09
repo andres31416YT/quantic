@@ -3,8 +3,10 @@
 //! aparte con vectores). La salida gastada compromete la hoja y la prueba del propio testigo
 //! cuando se pueden leer, para llegar más allá del compromiso.
 //!
-//! Invariantes (L2-2):
-//! - una hoja conocida (0x01, 0x02) que pasa tiene exactamente 3 elementos;
+//! Invariantes (L2-2 y L2-3):
+//! - una hoja 0x01 o 0x02 que pasa tiene exactamente 3 elementos;
+//! - una hoja 0x03 que pasa tiene exactamente `4 + k` elementos (con firmas reales: el fuzzer
+//!   casi nunca llega, pero recorre forma, compromiso, hashlock y bloqueos);
 //! - con la política (`discourage_unknown_leaf`) una hoja desconocida nunca pasa;
 //! - sin la política, una hoja desconocida comprometida pasa con cualquier forma (≤ 16).
 use libfuzzer_sys::fuzz_target;
@@ -54,6 +56,12 @@ fuzz_target!(|data: &[u8]| {
                         assert_eq!(r, Ok(()), "hoja desconocida comprometida rechazada");
                         assert_eq!(p, Err(ScriptError::NonStandardLeaf));
                     }
+                }
+                Some(Leaf::Policy(pl)) => {
+                    if r.is_ok() {
+                        assert_eq!(w.len(), 4 + usize::from(pl.k), "0x03 aceptada con otra forma");
+                    }
+                    assert_eq!(r, p, "la política cambió el resultado de la hoja 0x03");
                 }
                 Some(_) => {
                     if r.is_ok() {

@@ -204,3 +204,85 @@ fn vectores_de_versiones_de_hoja() {
         }
     }
 }
+
+/// L2-3: hoja de política 0x03 (codificación, forma, compromiso, hashes de llave, hashlock y
+/// bloqueos). Las firmas son de relleno: un caso que llega a ellas da `BadSignature`.
+#[test]
+fn vectores_de_la_hoja_de_politica() {
+    use quantic_primitives::{Amount, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+    use quantic_script::{ScriptFlags, verify_input};
+
+    let hex = |s: &str| hex::decode(s).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/policy_leaf.json")).unwrap();
+    let firmas: Vec<Vec<u8>> = v["firmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| hex(f.as_str().unwrap()))
+        .collect();
+    let cases = v["casos"].as_array().unwrap();
+    assert!(cases.len() >= 60);
+    for c in cases {
+        let items: Vec<Vec<u8>> = c["testigo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| match x.as_str() {
+                Some(s) => hex(s),
+                None => firmas[x["firma"].as_u64().unwrap() as usize].clone(),
+            })
+            .collect();
+        let u32_of = |k: &str| u32::try_from(c[k].as_u64().unwrap()).unwrap();
+        let tx = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: Hash48([1; 48]),
+                    vout: 0,
+                },
+                sequence: u32_of("sequence"),
+                witness: Witness(items),
+            }],
+            outputs: vec![TxOut::pay(Amount(1), Hash48([2; 48]))],
+            lock_time: u32_of("lock_time"),
+        };
+        let commitment = Hash48::from_slice(&hex(c["compromiso"].as_str().unwrap())).unwrap();
+        let spent = vec![TxOut::pay(Amount(2), commitment)];
+        let want = c["consenso"].as_str().unwrap();
+        for flags in [
+            ScriptFlags::default(),
+            ScriptFlags {
+                recovery_active: true,
+                discourage_unknown_leaf: true,
+            },
+        ] {
+            let got = match verify_input(&tx, 0, &spent, flags) {
+                Ok(()) => "ok".to_string(),
+                Err(e) => format!("{e:?}"),
+            };
+            assert_eq!(got, want, "{}", c["nombre"]);
+        }
+    }
+}
+
+/// L2-3: regla de costo por firma (C23).
+#[test]
+fn vectores_de_costo_por_firma() {
+    use quantic_consensus::blocksize::{MLDSA_SIG_COST, cost};
+    use quantic_script::leaf::mldsa_sig_count;
+
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/sig_cost.json")).unwrap();
+    assert_eq!(MLDSA_SIG_COST, v["costo_por_firma"].as_u64().unwrap());
+    for c in v["conteo"].as_array().unwrap() {
+        let h = hex::decode(c["hoja"].as_str().unwrap()).unwrap();
+        let leaf = (!h.is_empty()).then_some(h.as_slice());
+        assert_eq!(mldsa_sig_count(leaf), c["firmas"].as_u64().unwrap(), "{c}");
+    }
+    assert_eq!(mldsa_sig_count(None), 0);
+    for c in v["costo"].as_array().unwrap() {
+        let n = |k: &str| c[k].as_u64().unwrap();
+        assert_eq!(cost(n("bytes"), n("firmas")), n("costo"), "{c}");
+    }
+}

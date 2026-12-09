@@ -1,0 +1,97 @@
+{
+ "regla": "L2-3 (C23). Costo de una tx = max(bytes, firmas ML-DSA-87 \u00d7 7 380). 7 380 B = la entrada 0x01 m\u00e1s chica posible. Firmas por entrada, le\u00eddas del primer elemento del testigo: 0x01 \u2192 1; 0x03 \u2192 su tercer byte (k); otra cosa \u2192 0. El l\u00edmite duro y la penalizaci\u00f3n del bloque usan el costo; la mediana y la tarifa base, los bytes.",
+ "generado_por": "Python, a mano",
+ "costo_por_firma": 7380,
+ "conteo": [
+  {
+   "hoja": "010000000000000000",
+   "firmas": 1
+  },
+  {
+   "hoja": "01",
+   "firmas": 1
+  },
+  {
+   "hoja": "0200",
+   "firmas": 0
+  },
+  {
+   "hoja": "03000c0c",
+   "firmas": 12
+  },
+  {
+   "hoja": "03000203",
+   "firmas": 2
+  },
+  {
+   "hoja": "0300ff",
+   "firmas": 255
+  },
+  {
+   "hoja": "0300",
+   "firmas": 0
+  },
+  {
+   "hoja": "03",
+   "firmas": 0
+  },
+  {
+   "hoja": "0400000000",
+   "firmas": 0
+  },
+  {
+   "hoja": "00",
+   "firmas": 0
+  },
+  {
+   "hoja": "ff01",
+   "firmas": 0
+  },
+  {
+   "hoja": "",
+   "firmas": 0
+  }
+ ],
+ "costo": [
+  {
+   "bytes": 7500,
+   "firmas": 1,
+   "costo": 7500
+  },
+  {
+   "bytes": 88571,
+   "firmas": 12,
+   "costo": 88571
+  },
+  {
+   "bytes": 177032,
+   "firmas": 24,
+   "costo": 177120
+  },
+  {
+   "bytes": 177120,
+   "firmas": 24,
+   "costo": 177120
+  },
+  {
+   "bytes": 500,
+   "firmas": 0,
+   "costo": 500
+  },
+  {
+   "bytes": 14847,
+   "firmas": 2,
+   "costo": 14847
+  },
+  {
+   "bytes": 0,
+   "firmas": 0,
+   "costo": 0
+  },
+  {
+   "bytes": 100,
+   "firmas": 1,
+   "costo": 7380
+  }
+ ]
+}
