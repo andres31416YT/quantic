@@ -401,3 +401,235 @@ fn hoja_desconocida_no_estandar_y_sin_castigo() {
     assert_eq!(e, MempoolError::NonStandard("versión de hoja"));
     assert!(!e.is_consensus_invalid());
 }
+
+// ------------------------------------------- L2-4: padre por debajo de la base (TRUC 1+1)
+
+const BASE: u64 = 10;
+
+fn ctx_base(base: u64) -> AcceptCtx<'static> {
+    AcceptCtx {
+        base_fee: base,
+        ..ctx()
+    }
+}
+
+/// Padre de 1 entrada que no paga nada, y su vsize.
+fn zero_parent(i: u8) -> (Transaction, u64) {
+    let p = spend(&[(op(i), COIN)], 1, 0);
+    let vs = p.vsize() as u64;
+    (p, vs)
+}
+
+/// Hijo del padre `p` que paga `fee`.
+fn child_of(p: &Transaction, fee: u64) -> Transaction {
+    spend(&[out0(p)], 1, fee)
+}
+
+/// Tarifa de un hijo que paga su base, la del padre y `tip` por vbyte de los dos.
+fn sponsor_fee(parent_vs: u64, tip: u64) -> u64 {
+    (BASE + tip) * (parent_vs + VS + 10)
+}
+
+#[test]
+fn padre_por_debajo_de_la_base_solo_no_entra() {
+    let v = view(1);
+    let (p, _) = zero_parent(0);
+    let mut mp = Mempool::default();
+    let e = mp.accept(p, &v, &ctx_base(BASE)).unwrap_err();
+    assert_eq!(e, MempoolError::LowFee);
+    assert!(
+        !e.is_consensus_invalid(),
+        "válida en consenso si otra tx la cubre"
+    );
+}
+
+#[test]
+fn padre_en_cero_con_hijo_que_paga_los_dos() {
+    let v = view(1);
+    let (p, pvs) = zero_parent(0);
+    let c = child_of(&p, sponsor_fee(pvs, 2));
+    let mut mp = Mempool::default();
+    let (pid, cid) = mp
+        .accept_package(p.clone(), c.clone(), &v, &ctx_base(BASE))
+        .unwrap();
+    let (pe, ce) = (mp.get(&pid).unwrap(), mp.get(&cid).unwrap());
+    assert_eq!((pe.tip, pe.deficit), (0, BASE * pvs));
+    assert_eq!(ce.sponsor_of, Some(pid));
+    assert_eq!(ce.tip, ce.fee - BASE * ce.vsize - BASE * pvs);
+    // Van juntos a la plantilla, padre primero.
+    assert_eq!(mp.select(usize::MAX, BASE), vec![p.clone(), c.clone()]);
+    // Si solo cabe el padre, no va ninguno.
+    assert!(mp.select(pe.cost, BASE).is_empty());
+    // Si la base sube y entre los dos ya no la pagan, tampoco.
+    let total = pe.fee + ce.fee;
+    let too_high = total / (pe.vsize + ce.vsize) + 1;
+    assert!(mp.select(usize::MAX, too_high).is_empty());
+    assert_eq!(
+        mp.select(usize::MAX, total / (pe.vsize + ce.vsize)).len(),
+        2
+    );
+}
+
+#[test]
+fn el_hijo_tiene_que_cubrir_al_padre_y_dejar_propina() {
+    let v = view(1);
+    let (p, pvs) = zero_parent(0);
+    let mut mp = Mempool::default();
+    // Paga su base y menos de lo que le falta al padre.
+    let c = child_of(&p, BASE * (VS + 10) + BASE * pvs / 2);
+    assert_eq!(
+        mp.accept_package(p.clone(), c, &v, &ctx_base(BASE)),
+        Err(MempoolError::LowFee)
+    );
+    // Cubre todo pero sin propina.
+    let c = child_of(&p, sponsor_fee(pvs, 0));
+    assert_eq!(
+        mp.accept_package(p, c, &v, &ctx_base(BASE)),
+        Err(MempoolError::LowTip)
+    );
+    assert!(mp.is_empty());
+}
+
+#[test]
+fn reglas_truc_del_paquete() {
+    let ctx = ctx_base(BASE);
+    // Padre de más de 10 000 vbytes.
+    let v = view(8);
+    let ins: Vec<(OutPoint, u64)> = (0..6).map(|i| (op(i), COIN)).collect();
+    let big = spend(&ins, 1, 0);
+    assert!(big.vsize() as u64 > MAX_BELOW_BASE_PARENT_VSIZE);
+    let c = child_of(&big, sponsor_fee(big.vsize() as u64, 2));
+    let mut mp = Mempool::default();
+    assert!(matches!(
+        mp.accept_package(big, c, &v, &ctx),
+        Err(MempoolError::Package(_))
+    ));
+
+    // Padre por debajo de la base con un padre sin confirmar.
+    let v = view(3);
+    let mut mp = Mempool::default();
+    let g = spend(&[(op(0), COIN)], 1, fee(5) * BASE);
+    mp.accept(g.clone(), &v, &ctx).unwrap();
+    let p = spend(&[out0(&g)], 1, 0);
+    let c = child_of(&p, sponsor_fee(p.vsize() as u64, 2));
+    assert!(matches!(
+        mp.accept_package(p, c, &v, &ctx),
+        Err(MempoolError::Package(_))
+    ));
+
+    // Hijo con otro padre sin confirmar.
+    let (p, pvs) = zero_parent(1);
+    let other = spend(&[(op(2), COIN)], 1, fee(5) * BASE);
+    mp.accept(other.clone(), &v, &ctx).unwrap();
+    let c = spend(
+        &[out0(&p), out0(&other)],
+        1,
+        sponsor_fee(pvs, 3) + BASE * VS,
+    );
+    assert!(matches!(
+        mp.accept_package(p, c, &v, &ctx),
+        Err(MempoolError::Package(_))
+    ));
+}
+
+#[test]
+fn un_solo_hijo_y_sin_nietos() {
+    let ctx = ctx_base(BASE);
+    let v = view(2);
+    let p2 = spend(&[(op(0), COIN)], 2, 0);
+    let pvs2 = p2.vsize() as u64;
+    let c = spend(
+        &[(
+            OutPoint {
+                txid: ids::txid(&p2),
+                vout: 0,
+            },
+            p2.outputs[0].value.0,
+        )],
+        1,
+        sponsor_fee(pvs2, 2),
+    );
+    let mut mp = Mempool::default();
+    mp.accept_package(p2.clone(), c.clone(), &v, &ctx).unwrap();
+    // Otro hijo por la otra salida del padre.
+    let sib = spend(
+        &[(
+            OutPoint {
+                txid: ids::txid(&p2),
+                vout: 1,
+            },
+            p2.outputs[1].value.0,
+        )],
+        1,
+        fee(50) * BASE,
+    );
+    assert_eq!(
+        mp.accept(sib, &v, &ctx),
+        Err(MempoolError::Package(
+            "el padre por debajo de la base ya tiene hijo"
+        ))
+    );
+    // Un nieto.
+    let gc = spend(&[out0(&c)], 1, fee(50) * BASE);
+    assert_eq!(
+        mp.accept(gc, &v, &ctx),
+        Err(MempoolError::Package(
+            "el hijo de un padre por debajo de la base no puede tener hijos"
+        ))
+    );
+    assert_eq!(mp.len(), 2);
+}
+
+#[test]
+fn reemplazar_al_hijo_conserva_al_padre() {
+    let ctx = ctx_base(BASE);
+    let v = view(1);
+    let (p, pvs) = zero_parent(0);
+    let c1 = child_of(&p, sponsor_fee(pvs, 2));
+    let mut mp = Mempool::default();
+    let (pid, _) = mp.accept_package(p.clone(), c1.clone(), &v, &ctx).unwrap();
+    // Un hijo nuevo que paga más reemplaza al anterior; el padre sigue.
+    let c2 = child_of(&p, sponsor_fee(pvs, 10));
+    let c2id = mp.accept(c2.clone(), &v, &ctx).unwrap();
+    assert!(mp.get(&pid).is_some());
+    assert_eq!(mp.get(&c2id).unwrap().sponsor_of, Some(pid));
+    assert!(mp.get(&ids::txid(&c1)).is_none());
+    assert_eq!(mp.select(usize::MAX, BASE), vec![p.clone(), c2.clone()]);
+    // Un reemplazo que no cubre al padre no entra.
+    let c3 = child_of(&p, BASE * (VS + 10) + 1);
+    assert_eq!(mp.accept(c3, &v, &ctx), Err(MempoolError::LowFee));
+    // Si el hijo sale, el padre sale con él.
+    mp.remove(&c2id);
+    assert!(mp.is_empty());
+}
+
+#[test]
+fn padre_minado_solo_devuelve_la_propina_al_hijo() {
+    let ctx = ctx_base(BASE);
+    let v = view(1);
+    let (p, pvs) = zero_parent(0);
+    let c = child_of(&p, sponsor_fee(pvs, 2));
+    let mut mp = Mempool::default();
+    let (_, cid) = mp.accept_package(p.clone(), c.clone(), &v, &ctx).unwrap();
+    let before = mp.get(&cid).unwrap().tip;
+    // Un minero lo pagó de sus propinas: el padre se confirma sin el hijo.
+    let b = Block {
+        header: quantic_primitives::BlockHeader {
+            version: 1,
+            prev_block: Hash48::ZERO,
+            merkle_root: Hash48::ZERO,
+            witness_root: Hash48::ZERO,
+            time: 0,
+            bits: 0,
+            nonce: 0,
+        },
+        aux_pow: None,
+        txs: vec![p.clone(), p.clone()],
+    };
+    mp.remove_for_block(&b, 1_000);
+    let ce = mp.get(&cid).unwrap();
+    assert_eq!(ce.sponsor_of, None);
+    assert_eq!(ce.tip, before + BASE * pvs);
+    assert_eq!(ce.tip, ce.fee - BASE * ce.vsize);
+    assert_eq!(mp.select(usize::MAX, BASE), vec![c]);
+}

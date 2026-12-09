@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Quema de la tarifa base por bloque (L2-4, C10).** El consenso exige Σ tarifa ≥ base · Σ vsize
+  sobre todo el bloque; se quema `base · Σ vsize` exacto y el resto son propinas. Ninguna tx puede
+  tener tarifa negativa. Con todas las tx pagando su base, el resultado es idéntico al de antes
+  (prueba de propiedad). La mempool sigue exigiendo la base a cada tx suelta, pero acepta un
+  padre por debajo de ella en un paquete 1+1 (TRUC: padre ≤ 10 000 vbytes, un solo hijo, sin
+  otros padres sin confirmar) cuyo hijo pague la diferencia. La plantilla los toma juntos o no
+  toma ninguno, y la retransmisión guarda al padre (`LowFee`) hasta que llega el hijo. Después
+  de una reorganización vuelven como paquete. Vectores en `spec/vectors/base_fee.json`
+  (`quema_por_bloque`) con su generador en Python.
 - **Hoja de política 0x03 (L2-3).** Multifirma híbrida k-de-n (`n ≤ 16`, `k ≤ 12`) más `after`
   (como CLTV), `older` (como CSV) y hashlock de 32 bytes (SHA3-256 o SHA-256), todo con **Y**.
   La hoja guarda `key_hash = tagged("QTC-POLICY-KEY-v1", schnorr_pk ‖ mldsa_pk)`, no las
@@ -144,6 +153,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Doble gasto de una salida gastada en su mismo bloque.** `ChainState::apply_block` escribía
+  en el UTXO todas las salidas del bloque después de borrar las gastadas, así que una salida
+  creada y gastada en el mismo bloque seguía viva y se podía volver a gastar en el siguiente.
+  `undo_block` devolvía esa moneda al deshacer. Ahora no entra ni vuelve. Prueba
+  `tests/utxo_mismo_bloque.rs`.
+- `cargo deny`: serde 1.0.229, retirada de crates.io, pasa a 1.0.230.
 - La mempool trataba una hoja de versión desconocida (rechazo de política) como firma
   inválida, y castigaba al par que la retransmitía. Ahora es `NonStandard`, sin castigo.
 - Sincronización: un nodo en descarga inicial podía quedarse parado para siempre en una red sin

@@ -10,7 +10,7 @@
 //!   es más seguro que quedar con transacciones que ya no valen.
 use quantic_chainstate::{Chain, ChainEvent};
 use quantic_consensus::timelock::MtpLookup;
-use quantic_mempool::{AcceptCtx, Mempool};
+use quantic_mempool::{AcceptCtx, Mempool, MempoolError};
 use quantic_primitives::Transaction;
 use tracing::debug;
 
@@ -62,10 +62,32 @@ pub fn update_mempool(chain: &mut Chain, mp: &mut Mempool) -> usize {
     let mut n = 0;
     // Se deshicieron de la punta hacia atrás: se devuelven del más viejo al más nuevo, para que
     // un padre entre antes que su hijo.
+    // Un padre que no paga la base (L2-4) solo vuelve con su hijo: se guarda hasta verlo.
+    let mut below_base: std::collections::HashMap<quantic_primitives::Hash48, Transaction> =
+        std::collections::HashMap::new();
     for txs in returned.into_iter().rev() {
         for tx in txs {
-            if mp.accept(tx, chain.state(), &ctx).is_ok() {
-                n += 1;
+            match mp.accept(tx.clone(), chain.state(), &ctx) {
+                Ok(_) => n += 1,
+                Err(MempoolError::LowFee) => {
+                    below_base.insert(quantic_crypto::ids::txid(&tx), tx);
+                }
+                Err(MempoolError::MissingInput) => {
+                    let Some(pid) = tx
+                        .inputs
+                        .iter()
+                        .map(|i| i.prevout.txid)
+                        .find(|t| below_base.contains_key(t))
+                    else {
+                        continue;
+                    };
+                    if let Some(parent) = below_base.remove(&pid)
+                        && mp.accept_package(parent, tx, chain.state(), &ctx).is_ok()
+                    {
+                        n += 2;
+                    }
+                }
+                Err(_) => {}
             }
         }
     }

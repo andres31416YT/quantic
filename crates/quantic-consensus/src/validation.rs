@@ -17,7 +17,7 @@ use crate::{
     blocksize::{block_cost_with_len, penalized_subsidy},
     commit_reveal::{self, CommitIndex},
     emission::subsidy,
-    fees::split_fee,
+    fees::split_block_fees,
     params::ChainParams,
     pow::{meets_target, target_from_bits},
     timelock::{self, LockPoint, MtpLookup},
@@ -231,6 +231,8 @@ pub fn connect_block(
     let mut created: HashMap<OutPoint, Coin> = HashMap::new();
     let mut spent_in_block: HashSet<OutPoint> = HashSet::new();
     let mut summary = ConnectSummary::default();
+    // (tarifa, vsize) de cada tx no coinbase: la base se cobra al bloque entero (C10).
+    let mut fees: Vec<(u64, u64)> = Vec::with_capacity(b.txs.len());
     // (tx, entrada, salidas gastadas por la tx)
     let mut jobs: Vec<(usize, usize, std::sync::Arc<Vec<TxOut>>)> = Vec::new();
     let flags = ScriptFlags {
@@ -282,11 +284,9 @@ pub fn connect_block(
                 .iter()
                 .try_fold(Amount::ZERO, |a, o| a.checked_add(o.value))
                 .ok_or(BlockError::BadAmounts)?;
+            // Ninguna tx puede tener tarifa negativa.
             let fee = in_sum.checked_sub(out_sum).ok_or(BlockError::BadAmounts)?;
-            let (burn, tip) = split_fee(fee.0, tx.vsize() as u64, ctx.base_fee)
-                .ok_or(BlockError::FeeBelowBase)?;
-            summary.burned = summary.burned.saturating_add(burn);
-            summary.tips = summary.tips.saturating_add(tip);
+            fees.push((fee.0, tx.vsize() as u64));
 
             if ctx.emergency {
                 let idx = ctx.commits.ok_or(BlockError::MissingCommit)?;
@@ -338,6 +338,13 @@ pub fn connect_block(
             );
         }
     }
+
+    // C10 (L2-4): Σ tarifa ≥ base · Σ vsize. Se quema base · Σ vsize exacto, lo mismo que si
+    // cada tx pagara lo suyo; una que paga de menos la cubre otra del bloque (su hijo, o el
+    // minero con sus propinas).
+    let (burn, tips) = split_block_fees(fees, ctx.base_fee).ok_or(BlockError::FeeBelowBase)?;
+    summary.burned = burn;
+    summary.tips = tips;
 
     // Firmas en paralelo. Bloque de 8 MB: como mucho ~1 083 firmas ML-DSA-87 con cualquier hoja
     // (C23); 127 ms con 4 núcleos y verificación doble (`docs/benchmarks.md`).
