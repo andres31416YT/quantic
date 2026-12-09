@@ -17,6 +17,8 @@
 //! * **Huérfanas** (falta un padre): hasta 100, de ≤ 100 KB cada una, caducan en 20 min y, si
 //!   no hay lugar, sale una al azar. Entran solas cuando llega el padre; no se le piden los
 //!   padres al par (el `inv` es por wtxid y el padre se identifica por txid).
+//! * **CPFP**: un padre rechazado solo por propina baja se guarda (mismos topes que las
+//!   huérfanas); si llega un hijo que lo gasta, se prueban juntos como paquete 1+1.
 //! * Las tx rechazadas se recuerdan para no volver a pedirlas hasta el próximo bloque (la tarifa
 //!   base pudo bajar).
 use std::{
@@ -153,6 +155,7 @@ pub struct TxRelay {
     peers: HashMap<SocketAddr, Peer>,
     requested: HashMap<Hash48, Request>,
     orphans: HashMap<Hash48, Orphan>,
+    low_tip: HashMap<Hash48, (Transaction, Instant)>,
     rejects: Bounded,
 }
 
@@ -176,6 +179,7 @@ impl TxRelay {
             peers: HashMap::new(),
             requested: HashMap::new(),
             orphans: HashMap::new(),
+            low_tip: HashMap::new(),
             rejects: Bounded::default(),
         }
     }
@@ -394,11 +398,29 @@ impl TxRelay {
         now: Instant,
     ) -> Vec<Action> {
         let mut out = Vec::new();
-        let base = chain.next_block_base_fee().unwrap_or(1);
+        let ctx = crate::pool::accept_ctx(chain);
         let mut work = vec![(tx, from)];
         while let Some((tx, from)) = work.pop() {
             let w = ids::wtxid(&tx);
-            match mp.accept(tx.clone(), chain.state(), base) {
+            let mut res = mp.accept(tx.clone(), chain.state(), &ctx);
+            // CPFP 1+1: el padre se rechazó por propina baja y llega un hijo que lo paga.
+            if res == Err(MempoolError::MissingInput)
+                && let Some(pid) = tx
+                    .inputs
+                    .iter()
+                    .map(|i| i.prevout.txid)
+                    .find(|t| self.low_tip.contains_key(t))
+                && let Some((parent, _)) = self.low_tip.remove(&pid)
+            {
+                let pw = ids::wtxid(&parent);
+                res = mp
+                    .accept_package(parent, tx.clone(), chain.state(), &ctx)
+                    .map(|(_, cid)| {
+                        self.announce(pw, None);
+                        cid
+                    });
+            }
+            match res {
                 Ok(txid) => {
                     self.announce(w, from);
                     let ready: Vec<Hash48> = self
@@ -419,6 +441,26 @@ impl TxRelay {
                     }
                 }
                 Err(MempoolError::Duplicate) => {}
+                Err(MempoolError::LowTip) => {
+                    self.rejects.insert(w, self.cfg.max_known);
+                    if from.is_some() {
+                        // El hijo pudo llegar antes (quedó huérfano): se vuelve a probar y,
+                        // al no encontrar la entrada, toma a este padre como paquete.
+                        let txid = ids::txid(&tx);
+                        let waiting: Vec<Hash48> = self
+                            .orphans
+                            .iter()
+                            .filter(|(_, o)| o.tx.inputs.iter().any(|i| i.prevout.txid == txid))
+                            .map(|(k, _)| *k)
+                            .collect();
+                        self.add_low_tip(tx, now);
+                        for k in waiting {
+                            if let Some(o) = self.orphans.remove(&k) {
+                                work.push((o.tx, Some(o.from)));
+                            }
+                        }
+                    }
+                }
                 Err(e) => {
                     self.rejects.insert(w, self.cfg.max_known);
                     if e.is_consensus_invalid()
@@ -430,6 +472,23 @@ impl TxRelay {
             }
         }
         out
+    }
+
+    /// Guarda un padre de propina baja por si llega un hijo que lo pague (mismos topes que las
+    /// huérfanas).
+    fn add_low_tip(&mut self, tx: Transaction, now: Instant) {
+        if tx.to_bytes().len() > self.cfg.max_orphan_bytes {
+            return;
+        }
+        if self.low_tip.len() >= self.cfg.max_orphans {
+            let n = self.low_tip.len();
+            let pick = (unit() * n as f64) as usize % n.max(1);
+            if let Some(k) = self.low_tip.keys().nth(pick).copied() {
+                self.low_tip.remove(&k);
+            }
+        }
+        self.low_tip
+            .insert(ids::txid(&tx), (tx, now + self.cfg.orphan_ttl));
     }
 
     fn add_orphan(&mut self, tx: Transaction, wtxid: Hash48, from: SocketAddr, now: Instant) {
@@ -526,6 +585,7 @@ impl TxRelay {
             }
         }
         self.orphans.retain(|_, o| o.expires > now);
+        self.low_tip.retain(|_, (_, exp)| *exp > now);
         out
     }
 }

@@ -14,7 +14,7 @@ use quantic_p2p::{
 };
 use quantic_storage::{KvStore, MemoryStore};
 use tokio::{net::TcpListener, sync::mpsc};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 mod config;
 mod node;
@@ -144,6 +144,28 @@ fn open_store(_cfg: &config::Config) -> anyhow::Result<Arc<dyn KvStore>> {
     Ok(Arc::new(MemoryStore::default()))
 }
 
+/// Lee `fee_estimates.dat`. `None` si no existe; error si está dañado (se ignora con aviso).
+fn load_fee_estimates(path: &Path) -> anyhow::Result<Option<quantic_mempool::FeeEstimator>> {
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(_) => return Ok(None),
+    };
+    // Tope antes de leer: el archivo válido mide unos 10 KB.
+    if len > 1024 * 1024 {
+        anyhow::bail!("fee_estimates.dat demasiado grande");
+    }
+    let bytes = std::fs::read(path)?;
+    Ok(Some(quantic_mempool::FeeEstimator::decode(&bytes)?))
+}
+
+/// Guarda `fee_estimates.dat` de forma atómica (archivo temporal + rename).
+fn save_fee_estimates(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension("dat.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 /// Escribe el token RPC en `<datadir>/.cookie`; en Unix solo lo puede leer el usuario (0600).
 /// Se reemplaza en cada arranque, así un token viejo deja de servir.
 fn write_cookie(datadir: &Path, token: &str) -> anyhow::Result<PathBuf> {
@@ -251,9 +273,14 @@ async fn main() -> anyhow::Result<()> {
     retry_addnodes(connman.clone(), pending, port);
 
     let chain = Arc::new(parking_lot::Mutex::new(chain));
-    let mempool = Arc::new(parking_lot::Mutex::new(quantic_mempool::Mempool::new(
-        cfg.mempool_mb * 1024 * 1024,
-    )));
+    let mut mp = quantic_mempool::Mempool::new(cfg.mempool_mb * 1024 * 1024);
+    let fee_path = cfg.datadir.join("fee_estimates.dat");
+    match load_fee_estimates(&fee_path) {
+        Ok(Some(e)) => *mp.estimator_mut() = e,
+        Ok(None) => {}
+        Err(e) => warn!("{e}; se empieza sin estimaciones"),
+    }
+    let mempool = Arc::new(parking_lot::Mutex::new(mp));
     let (announce_tx, announce_rx) = mpsc::channel(4096);
     let node = node::Node::new(
         params.clone(),
@@ -279,7 +306,7 @@ async fn main() -> anyhow::Result<()> {
     let sync = tokio::spawn(quantic_node::sync::run(
         quantic_node::sync::Shared {
             chain: chain.clone(),
-            mempool,
+            mempool: mempool.clone(),
             connman: connman.clone(),
         },
         rx,
@@ -288,9 +315,12 @@ async fn main() -> anyhow::Result<()> {
         quantic_node::relay::RelayConfig::default(),
     ));
     shutdown_signal().await;
-    info!("apagando: se guardan peers.dat y anchors.dat");
+    info!("apagando: se guardan peers.dat, anchors.dat y fee_estimates.dat");
     sync.abort();
     connman.shutdown();
+    if let Err(e) = save_fee_estimates(&fee_path, &mempool.lock().estimator().encode()) {
+        warn!("no se pudo guardar fee_estimates.dat: {e}");
+    }
     Ok(())
 }
 

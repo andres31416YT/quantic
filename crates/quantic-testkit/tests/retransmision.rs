@@ -12,10 +12,10 @@ use parking_lot::Mutex;
 use quantic_chainstate::Chain;
 use quantic_consensus::{ChainParams, emission::subsidy};
 use quantic_crypto::ids;
-use quantic_mempool::Mempool;
+use quantic_mempool::{Mempool, MempoolError};
 use quantic_node::{
-    pool::update_mempool,
-    relay::RelayConfig,
+    pool::{accept_ctx, update_mempool},
+    relay::{RelayConfig, TxRelay},
     sync::{self, SyncConfig},
 };
 use quantic_p2p::{
@@ -183,7 +183,10 @@ async fn tx_cruza_tres_nodos_en_menos_de_10_s_y_no_llega_al_solo_bloques() {
     let w = ids::wtxid(&tx);
     {
         let chain = a.chain.lock();
-        a.mempool.lock().accept(tx, chain.state(), base).unwrap();
+        a.mempool
+            .lock()
+            .accept(tx, chain.state(), &accept_ctx(&chain))
+            .unwrap();
     }
     a.announce.send(w).await.unwrap();
     let t0 = Instant::now();
@@ -249,7 +252,7 @@ fn reorg_devuelve_la_tx_a_la_mempool_y_entra_en_el_siguiente_bloque() {
     let base = c.next_block_base_fee().unwrap();
     let tx = spend(&alice, &cbs[0], base);
     let txid = ids::txid(&tx);
-    mp.accept(tx, c.state(), base).unwrap();
+    mp.accept(tx, c.state(), &accept_ctx(&c)).unwrap();
     t += 1;
     let lose = c
         .mine_regtest_block_with(to, mp.select(1_000_000, base), t)
@@ -349,4 +352,142 @@ async fn inundacion_de_100000_anuncios_queda_acotada() {
     // El nodo sigue sano: no castigó (anunciar no es una falta) y la mempool sigue vacía.
     assert!(n.mempool.lock().is_empty());
     assert!(!sender.is_closed(), "anunciar de más no corta la conexión");
+}
+
+/// Gasta la salida 0 de `prev` hacia `keys` pagando `rate` quanta por vbyte en total (base +
+/// propina). Las firmas híbridas tienen tamaño fijo: el vsize del borrador es el final.
+fn spend_at(keys: &AccountKeys, prev: &Transaction, rate: u64) -> Transaction {
+    let out = prev.outputs[0].clone();
+    let build = |fee: u64| {
+        let mut tx = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: ids::txid(prev),
+                    vout: 0,
+                },
+                sequence: u32::MAX,
+                witness: Witness::default(),
+            }],
+            outputs: vec![TxOut::pay(Amount(out.value.0 - fee), commitment(keys))],
+            lock_time: 0,
+        };
+        sign_input(&mut tx, 0, std::slice::from_ref(&out), keys).unwrap();
+        tx
+    };
+    let vsize = build(0).vsize() as u64;
+    let tx = build(vsize * rate);
+    assert_eq!(tx.vsize() as u64, vsize);
+    tx
+}
+
+/// Padre que paga solo la base (propina 0: no entra solo) y un hijo con 50 quanta/vB de propina.
+fn cpfp_pair(keys: &AccountKeys, coin: &Transaction, base: u64) -> (Transaction, Transaction) {
+    let parent = spend_at(keys, coin, base);
+    let child = spend_at(keys, &parent, base + 50);
+    (parent, child)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cpfp_por_la_red_el_hijo_arrastra_al_padre_de_propina_baja() {
+    // A → B, nodos reales con transporte cifrado.
+    let b = node(vec![], true, fast_relay()).await;
+    let a = node(vec![b.addr], true, fast_relay()).await;
+    let alice = test_keys(0);
+    let cbs = mine(&a.chain, 110, commitment(&alice));
+    assert!(
+        wait_for(Duration::from_secs(60), || height(&b.chain) == 110).await,
+        "sincronizan los bloques"
+    );
+
+    let base = a.chain.lock().next_block_base_fee().unwrap();
+    let (parent, child) = cpfp_pair(&alice, &cbs[0], base);
+    let (pw, cw) = (ids::wtxid(&parent), ids::wtxid(&child));
+    {
+        let chain = a.chain.lock();
+        let ctx = accept_ctx(&chain);
+        let mut mp = a.mempool.lock();
+        assert_eq!(
+            mp.accept(parent.clone(), chain.state(), &ctx),
+            Err(MempoolError::LowTip),
+            "el padre solo no entra"
+        );
+        mp.accept_package(parent.clone(), child.clone(), chain.state(), &ctx)
+            .unwrap();
+    }
+    a.announce.send(pw).await.unwrap();
+    a.announce.send(cw).await.unwrap();
+    assert!(
+        wait_for(Duration::from_secs(15), || {
+            let mp = b.mempool.lock();
+            mp.contains_wtxid(&pw) && mp.contains_wtxid(&cw)
+        })
+        .await,
+        "el paquete no llegó a B"
+    );
+
+    // B lo mina: el padre antes que el hijo.
+    let txs = b.mempool.lock().select(1_000_000, base);
+    let ids_sel: Vec<Hash48> = txs.iter().map(ids::txid).collect();
+    assert_eq!(ids_sel, vec![ids::txid(&parent), ids::txid(&child)]);
+    let id = {
+        let mut ch = b.chain.lock();
+        let now = unix_now();
+        let blk = ch
+            .mine_regtest_block_with(Hash48([9; 48]), txs, now)
+            .unwrap();
+        ch.process_block(&blk, now).unwrap();
+        ids::block_id(&blk.header)
+    };
+    assert!(
+        wait_for(Duration::from_secs(30), || [&a, &b].iter().all(|n| {
+            n.chain.lock().tip().map(|t| t.id) == Some(id) && n.mempool.lock().is_empty()
+        }))
+        .await,
+        "el bloque con el paquete no vació las mempool"
+    );
+}
+
+#[test]
+fn cpfp_por_retransmision_en_los_dos_ordenes_de_llegada() {
+    let params = ChainParams::regtest();
+    let mut c = Chain::open(Arc::new(MemoryStore::default()), params).unwrap();
+    let alice = test_keys(0);
+    let now = unix_now();
+    let mut cbs = Vec::new();
+    for i in 0..110u64 {
+        let b = c
+            .mine_regtest_block_with(commitment(&alice), Vec::new(), now - 1_000 + i)
+            .unwrap();
+        c.process_block(&b, now).unwrap();
+        cbs.push(b.txs[0].clone());
+    }
+    let base = c.next_block_base_fee().unwrap();
+    let (parent, child) = cpfp_pair(&alice, &cbs[0], base);
+    let peer = SocketAddr::from(([10, 0, 0, 1], 8333));
+    for child_first in [false, true] {
+        let mut mp = Mempool::default();
+        let mut r = TxRelay::new(RelayConfig::default());
+        let t = Instant::now();
+        r.on_ready(peer, true, true, t);
+        let items = [
+            (InvKind::Tx, ids::wtxid(&parent)),
+            (InvKind::Tx, ids::wtxid(&child)),
+        ];
+        r.on_inv(peer, &items, &mp, t);
+        let order = if child_first {
+            [child.clone(), parent.clone()]
+        } else {
+            [parent.clone(), child.clone()]
+        };
+        for tx in order {
+            let acts = r.on_tx(peer, tx, &c, &mut mp, t);
+            assert!(acts.is_empty(), "nada que castigar: {child_first}");
+        }
+        assert!(
+            mp.get(&ids::txid(&parent)).is_some() && mp.get(&ids::txid(&child)).is_some(),
+            "el paquete entra (hijo primero: {child_first})"
+        );
+        assert_eq!(r.orphans(), 0);
+    }
 }

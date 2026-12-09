@@ -136,7 +136,9 @@ pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockEr
     Ok(id)
 }
 
-fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
+/// Comprobaciones de una tx sin estado: entradas y salidas no vacías, salidas bien formadas,
+/// montos sin desborde y sin entradas repetidas. La usa también la mempool.
+pub fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
     if tx.inputs.is_empty() || tx.outputs.is_empty() {
         return Err(BlockError::BadAmounts);
     }
