@@ -9,7 +9,10 @@ pub mod index;
 
 pub use chain::{Chain, ChainError, ChainEvent};
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use quantic_consensus::{
     UtxoView,
@@ -145,7 +148,20 @@ impl ChainState {
     ) -> Result<(), ChainStateError> {
         let mut batch = Vec::new();
         let mut undo = Vec::new();
+        // Salidas creadas y gastadas en este mismo bloque: no entran al UTXO ni al deshacer.
+        // (Antes se escribían después del borrado y quedaban vivas: doble gasto en el bloque
+        // siguiente.)
+        let created: HashSet<Hash48> = b.txs.iter().map(ids::txid).collect();
+        let spent_here: HashSet<OutPoint> = s
+            .spent
+            .iter()
+            .map(|(op, _)| *op)
+            .filter(|op| created.contains(&op.txid))
+            .collect();
         for (op, coin) in &s.spent {
+            if spent_here.contains(op) {
+                continue;
+            }
             batch.push(Op::Delete(Column::Utxo, key(op)));
             op.encode(&mut undo);
             undo.extend_from_slice(&encode_coin(coin));
@@ -180,6 +196,9 @@ impl ChainState {
                             c: o.reveal.unwrap_or(Hash48::ZERO),
                         });
                     }
+                    continue;
+                }
+                if spent_here.contains(&op) {
                     continue;
                 }
                 let coin = Coin {
@@ -255,12 +274,18 @@ impl ChainState {
             }
         }
         let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+        let created: HashSet<Hash48> = b.txs.iter().map(ids::txid).collect();
         let mut r = Reader::new(&undo);
         while !r.is_empty() {
             let op = OutPoint::decode(&mut r)?;
             let out = TxOut::decode(&mut r)?;
             let height = u64::decode(&mut r)?;
             let cb = u8::decode(&mut r)? == 1;
+            // Una moneda que creó este mismo bloque no vuelve (datos de deshacer anteriores a la
+            // corrección la incluían).
+            if created.contains(&op.txid) {
+                continue;
+            }
             batch.push(Op::Put(
                 Column::Utxo,
                 key(&op),
