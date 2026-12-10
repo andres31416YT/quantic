@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- `docs/ceremonia-genesis.md` (borrador): ceremonia que cierra S4. Cubre:
+  - custodios, llaves generadas sin conexión y prueba de posesión 7 de 7;
+  - verificación independiente del hash, el mensaje y las llaves;
+  - qué hacer si se pierde o se compromete una llave, antes y después del génesis.
+  No crea ningún génesis.
+- `docs/testnet.md` (borrador): parámetros y lo que falta antes del lanzamiento, qué se
+  monitorea, política de reinicio y criterios de salida de la fase 1. No crea ningún génesis.
 - `docs/audit-scope.md`: alcance de la auditoría externa. Cubre `quantic-crypto`,
   `quantic-script`, `quantic-consensus`, `quantic-chainstate` y la serie L2, con el modelo de
   amenazas, preguntas para el equipo auditor y la lista de vectores y fuzzers.
