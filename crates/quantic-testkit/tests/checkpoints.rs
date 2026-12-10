@@ -32,6 +32,9 @@ use tokio::{
 };
 
 /// Regtest con 7 custodios y umbral 5.
+mod comun;
+use comun::{SIN_DIRECCION, esperar_enlaces, registro};
+
 fn ceremony() -> (ChainParams, Vec<CustodianKey>) {
     let keys: Vec<CustodianKey> = (0..7u8)
         .map(|i| CustodianKey::from_seed(&[i + 1; 128]))
@@ -65,7 +68,7 @@ async fn node(params: &ChainParams, connect: Vec<SocketAddr>) -> Node {
     let ctx = PeerContext {
         params: params.clone(),
         height: Arc::new(AtomicU64::new(0)),
-        addr_from: addr,
+        addr_from: SIN_DIRECCION,
         relay: true,
         nonces: Arc::new(LocalNonces::default()),
         banman: Arc::new(BanMan::in_memory()),
@@ -77,7 +80,7 @@ async fn node(params: &ChainParams, connect: Vec<SocketAddr>) -> Node {
         ctx,
         ConnManConfig {
             connect,
-            advertise: Some(addr),
+            advertise: None,
             ..ConnManConfig::default()
         },
         tx,
@@ -127,9 +130,13 @@ fn mine(c: &Arc<Mutex<Chain>>, n: u64) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn checkpoint_se_difunde_y_llega_a_quien_se_conecta_despues() {
+    let log = registro();
     let (p, keys) = ceremony();
     let b = node(&p, vec![]).await;
     let a = node(&p, vec![b.addr]).await;
+    log.nodo("A", a.addr);
+    log.nodo("B", b.addr);
+    esperar_enlaces(&[("A", &a._cm, 1), ("B", &b._cm, 1)]).await;
     mine(&a.chain, 40);
     assert!(
         wait_for(Duration::from_secs(60), || b.chain.lock().height() == 40).await,
@@ -151,6 +158,8 @@ async fn checkpoint_se_difunde_y_llega_a_quien_se_conecta_despues() {
 
     // C se conecta después a B y lo recibe igual.
     let c = node(&p, vec![b.addr]).await;
+    log.nodo("C", c.addr);
+    esperar_enlaces(&[("A", &a._cm, 1), ("B", &b._cm, 2), ("C", &c._cm, 1)]).await;
     assert!(
         wait_for(Duration::from_secs(15), || c
             .chain
@@ -189,8 +198,10 @@ fn checkpoint_firmado_sobrevive_al_reinicio() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn checkpoint_falsificado_castiga_y_no_se_guarda() {
+    let log = registro();
     let (p, _) = ceremony();
     let n = node(&p, vec![]).await;
+    log.nodo("N", n.addr);
     mine(&n.chain, 35);
     let id = n.chain.lock().hash_at(30).unwrap();
     // Cinco "custodios" con llaves que no son las de la red.
