@@ -31,6 +31,11 @@ fn fast() -> Timing {
 /// Arranca un nodo P2P (sin cadena) y devuelve su gestor y su dirección.
 async fn node(cfg: ConnManConfig) -> (Arc<ConnMan>, SocketAddr) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    node_on(l, cfg, fast())
+}
+
+/// Igual que [`node`], escuchando en `l` y con los plazos `timing`.
+fn node_on(l: TcpListener, cfg: ConnManConfig, timing: Timing) -> (Arc<ConnMan>, SocketAddr) {
     let addr = l.local_addr().unwrap();
     let ctx = PeerContext {
         params: ChainParams::regtest(),
@@ -49,7 +54,7 @@ async fn node(cfg: ConnManConfig) -> (Arc<ConnMan>, SocketAddr) {
         ctx,
         ConnManConfig {
             advertise: Some(addr),
-            timing: fast(),
+            timing,
             ..cfg
         },
         tx,
@@ -154,4 +159,47 @@ async fn entrantes_llenas_rechazan_si_todas_estan_protegidas() {
         .map(|(c, _)| c.ready_count(ConnType::Manual))
         .sum();
     assert_eq!(connected, 2);
+}
+
+/// Un nodo en modo `connect` cuyo único par todavía no escucha vuelve a intentar a los 5 s, no a
+/// los 60 (#55). Con la espera fija de antes, esta prueba no llega a conectar en 20 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connect_reintenta_a_los_5_s_si_el_par_aun_no_escucha() {
+    // Se reserva un puerto y se libera: B escuchará ahí más tarde.
+    let b_addr = {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap()
+    };
+    let backoff = Timing {
+        manual_retry: Duration::from_secs(60),
+        manual_retry_min: Duration::from_secs(5),
+        ..fast()
+    };
+    let a_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (a, _) = node_on(
+        a_l,
+        ConnManConfig {
+            connect: vec![b_addr],
+            ..ConnManConfig::default()
+        },
+        backoff,
+    );
+    // El primer intento falla: nadie escucha todavía.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(a.ready_count(ConnType::Manual), 0);
+
+    let b_l = TcpListener::bind(b_addr).await.unwrap();
+    let (_b, _) = node_on(b_l, ConnManConfig::default(), fast());
+    let start = Instant::now();
+    while a.ready_count(ConnType::Manual) != 1 {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "A no volvió a intentar con B en 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!(
+        "A conectó con B {:?} después de que B escuchara",
+        start.elapsed()
+    );
 }

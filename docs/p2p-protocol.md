@@ -91,6 +91,11 @@ minuto; el cupo se libera al llegar a `Listo`.
 - **Anclas** (`anchors.dat`): al apagar se guardan las 2 solo-bloques; al arrancar se prueban
   primero y el archivo se borra.
 - **Reintentos**: una dirección que falló espera 10 min, y el doble con cada fallo (hasta 64×).
+- **Enlaces manuales** (`connect`, `addnode`): el primer intento es inmediato; después se espera
+  5 s y el doble en cada intento, hasta 60 s. Solo un enlace que estuvo listo al menos 60 s
+  vuelve a empezar en 5 s: un par que acepta y corta enseguida se sigue reintentando cada 60 s,
+  igual que antes. Con `connect` el nodo no tiene otra fuente, así que un corte al arrancar ya no
+  lo deja aislado un minuto entero.
 - **Desalojo de entrantes** (al llegar a 117): se protege a 4 grupos de red, a los 8 de menor
   latencia, a 4 que dieron transacciones y 4 que dieron bloques hace poco, y a la mitad más
   antigua del resto. Se desaloja la conexión más nueva del grupo de red más representado. Si
@@ -98,8 +103,9 @@ minuto; el cupo se libera al llegar a `Listo`.
 - **Rotación anti-eclipse**: si en 30 min la punta no avanza y algún par anunció más altura, se
   abre una saliente extra; cuando la punta avanza, se cierra la más nueva.
 - **Regtest** (`allow_same_netgroup`): permite varias salientes al mismo /16, direcciones locales
-  y muchas entrantes desde la misma IP, para probar varios nodos en `127.0.0.1`. En mainnet y
-  testnet es `false` (hay una prueba que lo exige).
+  y muchas entrantes desde la misma IP, para probar varios nodos en `127.0.0.1`: así un nodo
+  aprende por gossip las direcciones locales de los demás sin `addnode`. En mainnet y testnet es
+  `false` y la libreta descarta `127.0.0.1` recibida por `addr` (hay pruebas que lo exigen).
 
 ## Arranque sin pares
 
