@@ -27,6 +27,7 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C21 | Bloqueo relativo (BIP-68, todas las versiones de tx): cada entrada cumple su `sequence`; si no, `SequenceLock`. Vector: `spec/vectors/timelocks.json` | `timelock.rs`, `validation.rs`, `quantic-chainstate/src/index.rs` |
 | C22 | Hoja 0x03 (política): k-de-n híbrida + `after` + `older` + hashlock, todo con **Y** (ver "Hoja de política"). Vector: `spec/vectors/policy_leaf.json` | `quantic-script/src/leaf.rs`, `quantic-script/src/verify.rs` |
 | C23 | Costo por firma: cada tx cuesta `max(bytes, firmas ML-DSA-87 × 7 380)`; el costo del bloque no pasa del límite duro (ver "Costo por firma"). Vector: `spec/vectors/sig_cost.json` | `blocksize.rs`, `validation.rs` |
+| C24 | Extensiones de transacción: con `version ≥ 2`, `≤ 8`, `kind ≠ 0` estrictamente creciente, `≤ 4 096` B de datos; con versión 1, ninguna. Van en el txid y en el sighash (etiqueta `QTC-SH-EXT-v1`); las clases desconocidas se ignoran pero pesan completas. Ver [Extensiones](#extensiones-de-transacción-c24). Vectores: `spec/vectors/tx_extensions.json`, `spec/vectors/sighash_ext.json` | `quantic-primitives/src/tx.rs`, `quantic-script/src/sighash.rs`, `validation.rs` |
 
 ## Bloqueos por tiempo
 
@@ -179,3 +180,26 @@ un hijo paga lo que le falta al padre.
   sobre los dos, no tiene otros padres sin confirmar ni hijos propios. La plantilla toma padre e
   hijo juntos o ninguno. Si sale el hijo, sale el padre; un reemplazo del hijo que lo sigue
   pagando lo conserva.
+
+## Extensiones de transacción (C24)
+
+Formato y registro de clases: [QIP-0002](qip/0002-extensiones.md).
+
+- **Codificación:** con `version ≥ 2`, después de `lock_time` y antes de los testigos, va
+  `varint n` y luego, por extensión, `kind u16 LE ‖ varint len ‖ data`. Con versión 1 no se
+  escribe nada: la codificación, el txid y el sighash de siempre.
+- **Topes:** `n ≤ 8`, `kind ≠ 0` y estrictamente creciente, `Σ len ≤ 4 096`. El decodificador
+  los exige (`DecodeError`). El consenso los vuelve a mirar en `check_tx_basic`
+  (`BadExtensions`) para las tx armadas en memoria, incluida una tx de versión 1 con
+  extensiones (su codificación las perdería).
+- **Peso:** van en los bytes base. Cuentan completas en vsize, en el tamaño del bloque y en
+  su costo (C8/C23), sin descuento.
+- **Firma:** con `version ≥ 2`, el sighash usa su propia etiqueta, `QTC-SH-EXT-v1`, sobre los
+  mismos campos más la codificación de las extensiones (`n ‖ (kind ‖ len ‖ datos)*`). Con
+  versión 1 sigue siendo `Quantic/sighash`, sin cambios. Los dominios separados hacen que una
+  firma de versión 1 nunca valga en una tx de versión ≥ 2, ni al revés. Vectores:
+  `spec/vectors/sighash_ext.json`.
+- **Semántica:** hoy ninguna clase tiene reglas; todas se ignoran. `0x0001` queda reservada para
+  activos nativos (borrador, no activo).
+- **Mempool (política):** `version ≠ 1` o cualquier extensión → `NonStandard`. No se
+  retransmite ni va a plantillas.

@@ -1127,6 +1127,7 @@ impl Chain {
                 reveal: None,
             }],
             lock_time: u32::try_from(d.height).map_err(|_| ChainError::RegtestOnly)?,
+            extensions: Vec::new(),
         };
         let mut b = Block {
             header: BlockHeader {
@@ -1185,6 +1186,7 @@ mod tests {
                 reveal: None,
             }],
             lock_time: h as u32,
+            extensions: Vec::new(),
         };
         let mut b = Block {
             header: BlockHeader {

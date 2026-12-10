@@ -91,6 +91,7 @@ fn spend(inputs: &[(OutPoint, u64)], outs: usize, fee: u64) -> Transaction {
             .map(|i| TxOut::pay(Amount(each + if i == 0 { rest } else { 0 }), to))
             .collect(),
         lock_time: 0,
+        extensions: Vec::new(),
     };
     let spent: Vec<TxOut> = inputs
         .iter()
@@ -349,6 +350,7 @@ fn bloque_saca_minadas_y_conflictos_y_alimenta_al_estimador() {
         }],
         outputs: vec![TxOut::pay(Amount(1), Hash48::ZERO)],
         lock_time: 1_000,
+        extensions: Vec::new(),
     };
     let blk = Block {
         header: quantic_primitives::BlockHeader {
@@ -395,6 +397,7 @@ fn hoja_desconocida_no_estandar_y_sin_castigo() {
         }],
         outputs: vec![TxOut::pay(Amount(COIN - 100_000), commitment(keys()))],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     let mut mp = Mempool::new(10_000_000);
     let e = mp.accept(tx, &v, &ctx()).unwrap_err();

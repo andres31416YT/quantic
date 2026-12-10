@@ -5,6 +5,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Extensiones de transacción (L2-5, C24).** `Transaction::extensions: Vec<Extension { kind:
+  u16, data }>`, serializadas solo con `version ≥ 2`, entre `lock_time` y los testigos, dentro
+  del txid y del sighash. El sighash de `version ≥ 2` usa la etiqueta nueva `QTC-SH-EXT-v1`; el
+  de versión 1 no cambia, y una firma de un dominio no vale en el otro. Como mucho 8, `kind ≠ 0` estrictamente creciente y ≤ 4 096 B de datos.
+  Las clases desconocidas se ignoran pero pesan completas (sin descuento) en vsize y en el
+  bloque. La versión 1 no cambia: `spec/vectors/hashes.json` sigue igual. La política no
+  retransmite ni mete en plantillas `version ≥ 2` ni extensiones. Registro de clases en
+  `docs/qip/0002-extensiones.md` (`0x0001`: activos nativos, borrador, no activo, con un esbozo
+  de una página). Vectores `spec/vectors/tx_extensions.json` y
+  `spec/vectors/sighash_ext.json`, con sus generadores. El objetivo de fuzzing `decode_tx`
+  comprueba los topes.
 - **Quema de la tarifa base por bloque (L2-4, C10).** El consenso exige Σ tarifa ≥ base · Σ vsize
   sobre todo el bloque; se quema `base · Σ vsize` exacto y el resto son propinas. Ninguna tx puede
   tener tarifa negativa. Con todas las tx pagando su base, el resultado es idéntico al de antes

@@ -303,6 +303,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         let mut cb = CompactBlock {
             header: header(),

@@ -40,6 +40,7 @@ fn tx(keys: &AccountKeys, coin: &Coin, outputs: Vec<TxOut>) -> Transaction {
         }],
         outputs,
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut t, 0, std::slice::from_ref(&coin.out), keys).unwrap();
     t
@@ -258,6 +259,7 @@ fn la_hoja_de_politica_tambien_exige_commit() {
             }],
             outputs: vec![TxOut::pay(Amount(v - FEE), address(&test_keys(1)))],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         let part = sign_part(&t, 0, std::slice::from_ref(&out), &p, &k).unwrap();
         t.inputs[0].witness = combine(&p, &[], None, &[(0, part)]).unwrap();

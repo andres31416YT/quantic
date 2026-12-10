@@ -49,6 +49,7 @@ fn build(p: &ChainParams, time: u64, note: &[u8]) -> Block {
             reveal: None,
         }],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     let mut b = Block {
         header: BlockHeader {

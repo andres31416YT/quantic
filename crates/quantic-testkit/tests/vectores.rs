@@ -86,6 +86,133 @@ fn vectores_de_quema_por_bloque() {
     }
 }
 
+/// C24 (L2-5): extensiones de transacción. Decodificar, volver a codificar, txid, wtxid y vsize.
+#[test]
+fn vectores_de_extensiones() {
+    use quantic_crypto::ids;
+    use quantic_primitives::{Decodable, Encodable, Transaction};
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/tx_extensions.json")).unwrap();
+    let casos = v["casos"].as_array().unwrap();
+    assert!(casos.len() >= 16);
+    for c in casos {
+        let nombre = c["nombre"].as_str().unwrap();
+        let b = hex::decode(c["hex"].as_str().unwrap()).unwrap();
+        let r = Transaction::from_bytes(&b);
+        if c["esperado"] == "error" {
+            assert!(r.is_err(), "{nombre}");
+            continue;
+        }
+        let t = r.unwrap_or_else(|e| panic!("{nombre}: {e:?}"));
+        let e = &c["esperado"];
+        assert_eq!(t.to_bytes(), b, "{nombre}: codificación canónica");
+        assert_eq!(
+            ids::txid(&t).to_string(),
+            e["txid"].as_str().unwrap(),
+            "{nombre}"
+        );
+        assert_eq!(
+            ids::wtxid(&t).to_string(),
+            e["wtxid"].as_str().unwrap(),
+            "{nombre}"
+        );
+        assert_eq!(t.vsize() as u64, e["vsize"].as_u64().unwrap(), "{nombre}");
+        assert_eq!(
+            t.extensions.len() as u64,
+            e["extensiones"].as_u64().unwrap(),
+            "{nombre}"
+        );
+        assert!(
+            quantic_consensus::validation::check_tx_basic(&t).is_ok(),
+            "{nombre}"
+        );
+    }
+}
+
+/// C24 (L2-5): sighash de versión 1 (`Quantic/sighash`) y ≥ 2 (`QTC-SH-EXT-v1`, con las
+/// extensiones), y firmas reales que no valen en el otro dominio.
+#[test]
+fn vectores_de_sighash_con_extensiones() {
+    use quantic_primitives::{
+        Amount, Decodable, Extension, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness,
+    };
+    use quantic_script::{ScriptError, ScriptFlags, sighash::sighash, verify_input};
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/sighash_ext.json")).unwrap();
+    let h48 = |x: &serde_json::Value| {
+        Hash48(
+            hex::decode(x.as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        )
+    };
+    let out = |x: &serde_json::Value| {
+        TxOut::pay(Amount(x["valor"].as_u64().unwrap()), h48(&x["compromiso"]))
+    };
+    let casos = v["sighash"].as_array().unwrap();
+    assert_eq!(casos.len(), 5);
+    for c in casos {
+        let tx = Transaction {
+            version: c["version"].as_u64().unwrap() as u32,
+            inputs: c["entradas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| TxIn {
+                    prevout: OutPoint {
+                        txid: h48(&i["txid"]),
+                        vout: i["vout"].as_u64().unwrap() as u32,
+                    },
+                    sequence: i["secuencia"].as_u64().unwrap() as u32,
+                    witness: Witness::default(),
+                })
+                .collect(),
+            outputs: c["salidas"].as_array().unwrap().iter().map(out).collect(),
+            lock_time: c["lock_time"].as_u64().unwrap() as u32,
+            extensions: c["extensiones"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| Extension {
+                    kind: e["kind"].as_u64().unwrap() as u16,
+                    data: hex::decode(e["datos"].as_str().unwrap()).unwrap(),
+                })
+                .collect(),
+        };
+        let spent: Vec<TxOut> = c["gastadas"].as_array().unwrap().iter().map(out).collect();
+        let got = sighash(
+            &tx,
+            c["indice"].as_u64().unwrap() as u32,
+            &spent,
+            &h48(&c["hoja"]),
+        );
+        assert_eq!(
+            got.to_string(),
+            c["sighash"].as_str().unwrap(),
+            "{}",
+            c["nombre"]
+        );
+    }
+    let firmas = v["firmas"].as_array().unwrap();
+    assert_eq!(firmas.len(), 7);
+    for c in firmas {
+        let n = c["nombre"].as_str().unwrap();
+        let tx = Transaction::from_bytes(&hex::decode(c["tx"].as_str().unwrap()).unwrap()).unwrap();
+        let spent: Vec<TxOut> = c["gastadas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| TxOut::from_bytes(&hex::decode(o.as_str().unwrap()).unwrap()).unwrap())
+            .collect();
+        let r = verify_input(&tx, 0, &spent, ScriptFlags::default());
+        match c["esperado"].as_str().unwrap() {
+            "ok" => assert_eq!(r, Ok(()), "{n}"),
+            _ => assert_eq!(r, Err(ScriptError::BadSignature), "{n}"),
+        }
+    }
+}
+
 /// C13: clave, C y codificación de la salida de commit.
 #[test]
 fn vectores_de_commit_reveal() {
@@ -149,6 +276,7 @@ fn vectores_de_bloqueos_por_tiempo() {
             .collect(),
         outputs: Vec::new(),
         lock_time: u32::try_from(lock_time).unwrap(),
+        extensions: Vec::new(),
     };
     let v: serde_json::Value =
         serde_json::from_str(include_str!("../../../spec/vectors/timelocks.json")).unwrap();
@@ -216,6 +344,7 @@ fn vectores_de_versiones_de_hoja() {
             }],
             outputs: vec![TxOut::pay(Amount(1), Hash48([2; 48]))],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         let commitment = Hash48::from_slice(&hex(c["compromiso"].as_str().unwrap())).unwrap();
         let spent = vec![TxOut::pay(Amount(2), commitment)];
@@ -284,6 +413,7 @@ fn vectores_de_la_hoja_de_politica() {
             }],
             outputs: vec![TxOut::pay(Amount(1), Hash48([2; 48]))],
             lock_time: u32_of("lock_time"),
+            extensions: Vec::new(),
         };
         let commitment = Hash48::from_slice(&hex(c["compromiso"].as_str().unwrap())).unwrap();
         let spent = vec![TxOut::pay(Amount(2), commitment)];

@@ -176,6 +176,7 @@ pub fn peor_bloque(
                 .collect(),
             outputs: vec![TxOut::pay(Amount(prev_val * n as u64 - 10_000_000), to)],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         if commit {
             next += n as u32;

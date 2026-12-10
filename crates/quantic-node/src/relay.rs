@@ -713,6 +713,7 @@ mod tests {
             }],
             outputs: vec![TxOut::pay(Amount(1), Hash48([1; 48]))],
             lock_time: 0,
+            extensions: Vec::new(),
         }
     }
 

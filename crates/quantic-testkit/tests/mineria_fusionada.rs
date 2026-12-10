@@ -54,6 +54,7 @@ fn spend(c: &Chain, prev: &Transaction) -> Transaction {
             commitment(&alice),
         )],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut tx, 0, &[out], &alice).unwrap();
     tx

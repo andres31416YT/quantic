@@ -72,6 +72,7 @@ fn gasto_hibrido_de_punta_a_punta() {
             reveal: None,
         }],
         lock_time: 0,
+        extensions: Vec::new(),
     };
     sign_input(&mut tx, 0, &spent, &alice).unwrap();
     let base_fee = 10; // 100 000 quanta de tarifa cubren base 10/vB sobre ~1 750 vB

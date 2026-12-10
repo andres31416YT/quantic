@@ -114,6 +114,10 @@ pub enum BlockError {
     /// Falta el commit previo exigido por la válvula.
     #[error("falta commit previo")]
     MissingCommit,
+    /// Extensiones fuera de los topes (C24): más de 8, `kind` 0 o no estrictamente creciente,
+    /// más de 4 096 B de datos, o alguna en una tx de versión 1.
+    #[error("extensiones de transacción inválidas")]
+    BadExtensions,
     /// Salida de commit mal formada (valor 0 sin `C`, o `C` en una salida con valor).
     #[error("salida de commit mal formada")]
     BadCommitOutput,
@@ -152,6 +156,10 @@ pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockEr
 pub fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
     if tx.inputs.is_empty() || tx.outputs.is_empty() {
         return Err(BlockError::BadAmounts);
+    }
+    // C24: el decodificador ya lo exige; esto cubre las tx armadas en memoria.
+    if !tx.extensions_well_formed() {
+        return Err(BlockError::BadExtensions);
     }
     let mut total = Amount::ZERO;
     for o in &tx.outputs {

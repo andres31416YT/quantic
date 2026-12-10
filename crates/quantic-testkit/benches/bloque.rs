@@ -56,6 +56,7 @@ fn full_block(params: &ChainParams, max_bytes: u64) -> (Block, Utxos, usize) {
             }],
             outputs: vec![TxOut::pay(Amount(1_000_000_000 - 20_000), to)],
             lock_time: 0,
+            extensions: Vec::new(),
         };
         sign_input(&mut tx, 0, std::slice::from_ref(&prev), &keys).unwrap();
         let len = tx.to_bytes().len() as u64;
