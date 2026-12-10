@@ -5,6 +5,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Hoja de política 0x03 (L2-3).** Multifirma híbrida k-de-n (`n ≤ 16`, `k ≤ 12`) más `after`
+  (como CLTV), `older` (como CSV) y hashlock de 32 bytes (SHA3-256 o SHA-256), todo con **Y**.
+  La hoja guarda `key_hash = tagged("QTC-POLICY-KEY-v1", schnorr_pk ‖ mldsa_pk)`, no las
+  llaves. Testigo exacto de `4 + k` elementos. Reutiliza `hybrid::verify` y `QTC-HYB-v1`. Exige
+  commit-reveal bajo la válvula. Cartera: `policy::multisig`, `htlc`, `channel_to_self`,
+  `tree2`, `sign_part` (firma parcial) y `combine` (arma el testigo). Regla C22, vectores
+  `spec/vectors/policy_leaf.json` con su generador en Python y objetivo de fuzzing
+  `decode_policy_leaf`. Las `k` firmas de una entrada se verifican en paralelo.
+- **Costo por firma (C23).** Cada tx cuesta `max(bytes, firmas ML-DSA-87 × 7 380)`, y el límite
+  duro y la penalización del bloque miden el costo. 7 380 B es la entrada 0x01 más chica, así
+  que nada cambia para las hojas 0x01 y 0x02. Sin la regla, un bloque con entradas 0x03 12-de-12
+  metía 1 085 firmas contra 1 083 de la 0x01; con la regla, 1 083. La plantilla de la mempool
+  suma el costo. Vectores `spec/vectors/sig_cost.json`, benchmark `benches/peor_bloque.rs` y
+  prueba `tests/peor_bloque.rs`.
+- `quantic_crypto::hash::{sha3_256, sha256}` (SHA-256 simple, no doble).
 - **Versiones de hoja extensibles (L2-2).** `verify_input` decodifica la hoja antes de exigir una
   forma. `0x01` y `0x02` siguen exigiendo exactamente 3 elementos. Una versión desconocida es
   válida en consenso con cualquier número de elementos (≤ 16) si está en el compromiso, y la
@@ -116,6 +131,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- `spec/vectors/leaf_versions.json`: los 5 casos de la versión `0x03` con datos que no forman
+  una hoja de política pasan de "válida en consenso" a `BadWitness`. Es el efecto de asignar
+  la versión.
 - Parámetros S1–S13 fijados antes del génesis (S4 sigue abierto hasta la ceremonia): vida media de
   ASERT 12 h (antes 2 días), espera del commit 21 bloques (antes 12), hoja de recuperación
   SLH-DSA-SHA2-256s (antes 192s), objetivo de la tarifa base = límite duro vigente / 2 en bytes del

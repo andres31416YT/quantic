@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::{
     auxpow::{AuxPowError, check_auxpow},
-    blocksize::penalized_subsidy,
+    blocksize::{block_cost_with_len, penalized_subsidy},
     commit_reveal::{self, CommitIndex},
     emission::subsidy,
     fees::split_fee,
@@ -171,7 +171,9 @@ pub fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
 
 /// Comprobaciones sin estado.
 pub fn check_block(b: &Block, ctx: &BlockContext<'_>) -> Result<(), BlockError> {
-    if b.to_bytes().len() as u64 > ctx.size_limits.0 {
+    // C8 + C23: el costo (bytes, con el mínimo por firma ML-DSA-87) no pasa del límite duro.
+    let bytes = b.to_bytes().len() as u64;
+    if bytes > ctx.size_limits.0 || block_cost_with_len(b, bytes) > ctx.size_limits.0 {
         return Err(BlockError::TooLarge);
     }
     let Some((cb, rest)) = b.txs.split_first() else {
@@ -337,15 +339,15 @@ pub fn connect_block(
         }
     }
 
-    // Firmas en paralelo. Estimación: bloque de 8 MB ≈ 1 100 entradas × ~0,5 ms (verificación
-    // doble) / 4 núcleos ≈ 140 ms. Medir con `cargo bench` antes de fijar límites.
+    // Firmas en paralelo. Bloque de 8 MB: como mucho ~1 083 firmas ML-DSA-87 con cualquier hoja
+    // (C23); 127 ms con 4 núcleos y verificación doble (`docs/benchmarks.md`).
     jobs.par_iter().try_for_each(|(ti, ii, spent)| {
         let tx = b.txs.get(*ti).ok_or(BlockError::Script(*ti, *ii))?;
         verify_input(tx, *ii, spent, flags).map_err(|_| BlockError::Script(*ti, *ii))
     })?;
 
-    // Coinbase: subsidio penalizado por tamaño + propinas. La penalización se quema.
-    let size = b.to_bytes().len() as u64;
+    // Coinbase: subsidio penalizado por costo (C23) + propinas. La penalización se quema.
+    let size = block_cost_with_len(b, b.to_bytes().len() as u64);
     let base_sub = subsidy(ctx.height);
     let sub = penalized_subsidy(base_sub, size, ctx.size_limits.0, ctx.size_limits.1)
         .ok_or(BlockError::TooLarge)?;

@@ -1,5 +1,5 @@
 {
- "regla": "L2-2 (C14). El testigo es [hoja, prueba, ...]. La hoja se decodifica antes de exigir forma. 0x01 y 0x02 exigen exactamente 3 elementos. Una versi\u00f3n desconocida es v\u00e1lida en consenso con cualquier n\u00famero de elementos (<= 16; sin segundo elemento, la prueba es vac\u00eda) si la hoja est\u00e1 en el compromiso; la pol\u00edtica la rechaza (NonStandardLeaf). Hoja = SHA3-384 etiquetado 'Quantic/leaf'; rama = 'Quantic/branch' con hijos ordenados.",
+ "regla": "L2-2 (C14). El testigo es [hoja, prueba, ...]. La hoja se decodifica antes de exigir forma. 0x01 y 0x02 exigen exactamente 3 elementos. Una versi\u00f3n desconocida (desde L2-3, la 0x03 es la hoja de pol\u00edtica: una 0x03 que no decodifica es inv\u00e1lida) es v\u00e1lida en consenso con cualquier n\u00famero de elementos (<= 16; sin segundo elemento, la prueba es vac\u00eda) si la hoja est\u00e1 en el compromiso; la pol\u00edtica la rechaza (NonStandardLeaf). Hoja = SHA3-384 etiquetado 'Quantic/leaf'; rama = 'Quantic/branch' con hijos ordenados.",
  "generado_por": "Python hashlib, implementaci\u00f3n independiente",
  "casos": [
   {
@@ -70,37 +70,37 @@
    "politica": "NonStandardLeaf"
   },
   {
-   "nombre": "desconocida 0x03 con 1",
+   "nombre": "0x03 mal formada (asignada en L2-3) con 1",
    "testigo": [
     "03514950"
    ],
    "compromiso": "3acfb3f7fd2ab0110538f723ab9de5a9ae691b2a817033c787a3224f2bf438acbc3b0a90ee9fafa192ceef8b53bf50ea",
-   "consenso": "ok",
-   "politica": "NonStandardLeaf"
+   "consenso": "BadWitness",
+   "politica": "BadWitness"
   },
   {
-   "nombre": "desconocida 0x03 con 2",
+   "nombre": "0x03 mal formada (asignada en L2-3) con 2",
    "testigo": [
     "03514950",
     ""
    ],
    "compromiso": "3acfb3f7fd2ab0110538f723ab9de5a9ae691b2a817033c787a3224f2bf438acbc3b0a90ee9fafa192ceef8b53bf50ea",
-   "consenso": "ok",
-   "politica": "NonStandardLeaf"
+   "consenso": "BadWitness",
+   "politica": "BadWitness"
   },
   {
-   "nombre": "desconocida 0x03 con 3",
+   "nombre": "0x03 mal formada (asignada en L2-3) con 3",
    "testigo": [
     "03514950",
     "",
     "0202"
    ],
    "compromiso": "3acfb3f7fd2ab0110538f723ab9de5a9ae691b2a817033c787a3224f2bf438acbc3b0a90ee9fafa192ceef8b53bf50ea",
-   "consenso": "ok",
-   "politica": "NonStandardLeaf"
+   "consenso": "BadWitness",
+   "politica": "BadWitness"
   },
   {
-   "nombre": "desconocida 0x03 con 5",
+   "nombre": "0x03 mal formada (asignada en L2-3) con 5",
    "testigo": [
     "03514950",
     "",
@@ -109,11 +109,11 @@
     "04040404"
    ],
    "compromiso": "3acfb3f7fd2ab0110538f723ab9de5a9ae691b2a817033c787a3224f2bf438acbc3b0a90ee9fafa192ceef8b53bf50ea",
-   "consenso": "ok",
-   "politica": "NonStandardLeaf"
+   "consenso": "BadWitness",
+   "politica": "BadWitness"
   },
   {
-   "nombre": "desconocida 0x03 con 16",
+   "nombre": "0x03 mal formada (asignada en L2-3) con 16",
    "testigo": [
     "03514950",
     "",
@@ -133,8 +133,8 @@
     "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
    ],
    "compromiso": "3acfb3f7fd2ab0110538f723ab9de5a9ae691b2a817033c787a3224f2bf438acbc3b0a90ee9fafa192ceef8b53bf50ea",
-   "consenso": "ok",
-   "politica": "NonStandardLeaf"
+   "consenso": "BadWitness",
+   "politica": "BadWitness"
   },
   {
    "nombre": "desconocida 0x04 con 1",

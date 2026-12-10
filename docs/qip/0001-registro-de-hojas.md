@@ -26,11 +26,12 @@ La hoja se decodifica **antes** de exigir una forma.
 | `0x00` | Reservada | — | No se asigna nunca. Hoy es "desconocida": válida en consenso, no estándar |
 | `0x01` | Híbrida: Schnorr + ML-DSA-87 (C11) | exactamente `[hoja, prueba, σ_schnorr ‖ σ_mldsa]` | Activa |
 | `0x02` | Recuperación SLH-DSA (C12) | exactamente `[hoja, prueba, σ_slh]` | Activa solo con la válvula de emergencia |
-| `0x03` | Política: multifirma híbrida k-de-n + bloqueos + hashlock | `[hoja, prueba, preimagen_o_vacío, selector, firma_1 … firma_k]` | Asignada al PR L2-3 |
+| `0x03` | Política: multifirma híbrida k-de-n + bloqueos + hashlock (C22) | exactamente `[hoja, prueba, preimagen_o_vacío, selector, firma_1 … firma_k]` | Activa (L2-3) |
 | `0x04`–`0xFE` | Libres | Los define su QIP | Se asignan por QIP, en orden |
 | `0xFF` | Versión extendida | El siguiente byte de la hoja es la versión real | Reservada para cuando se acaben las de un byte |
 
-**Versión desconocida (hoy `0x00`, `0x04`–`0xFF`).**
+**Versión desconocida (hoy `0x00`, `0x04`–`0xFF`).** La `0x03` era desconocida hasta L2-3. Desde
+ahí, una `0x03` que no decodifica es inválida.
 - En consenso es válida con cualquier número de elementos de testigo, siempre que la hoja esté
   en el compromiso de la salida.
 - Los topes **no cambian**: `MAX_WITNESS_ITEMS` = 16 y `MAX_WITNESS_ITEM_BYTES` = 32 KiB, que
@@ -47,7 +48,9 @@ La hoja se decodifica **antes** de exigir una forma.
 3. el sighash: hoy solo existe el modo "todo" (`sighash.rs`), que ya incluye el hash de la hoja.
    Un modo nuevo (ANYONECANPAY, ANYPREVOUT…) solo entra con una versión de hoja nueva;
 4. el costo de verificación por byte de testigo, comparado con la hoja `0x01`, para que el
-   presupuesto de firmas por bloque no crezca;
+   presupuesto de firmas por bloque no crezca. Si verifica firmas ML-DSA-87, tiene que
+   contarlas en `mldsa_sig_count` (regla de costo por firma, C23); si verifica otro tipo de
+   firma, su QIP define el costo equivalente;
 5. si la hoja publica llaves híbridas al gastarse: entonces `Leaf::needs_commit_reveal()` tiene
    que devolver `true` para ella, y queda sujeta al commit-reveal bajo la válvula de emergencia
    (C13) igual que la `0x01`;
@@ -65,10 +68,20 @@ llaves híbridas se lo salte.
 
 No activa reglas: es un registro. Cada versión nueva se activa con su propio QIP.
 
+## Hoja `0x03` (L2-3)
+
+Testigo, sighash y commit-reveal: `docs/consensus-rules.md`, "Hoja de política (C22)".
+**Costo:** cada `firma_i` trae su llave y su firma (7 315 B), pero una entrada 12-de-12 repartía
+el resto del testigo entre 12 firmas y quedaba un 0,11 % más densa que la `0x01`. La regla de
+costo por firma (C23) cuenta cada firma como mínimo 7 380 B, así que la `0x03` no puede meter
+más firmas por bloque que la `0x01`. **Commit-reveal:** sí (`needs_commit_reveal()` = `true`).
+
 ## Vectores de prueba
 
 `spec/vectors/leaf_versions.json`: formas válidas e inválidas de hojas desconocidas y conocidas,
-con el resultado en consenso y en política.
+con el resultado en consenso y en política. `spec/vectors/policy_leaf.json`: hoja `0x03`
+(generador en `spec/vectors/generadores/policy_leaf.py`). `spec/vectors/sig_cost.json`: costo
+por firma.
 
 ## Implementación de referencia
 

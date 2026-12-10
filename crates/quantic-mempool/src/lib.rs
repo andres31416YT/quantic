@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use quantic_consensus::{
     UtxoView,
+    blocksize::tx_cost,
     fees::split_fee,
     timelock::{self, LockPoint, MtpLookup},
     validation::{Coin, check_tx_basic},
@@ -169,6 +170,8 @@ pub struct Entry {
     pub tx: Transaction,
     /// Bytes reales.
     pub size: usize,
+    /// Costo en el bloque (C23): los bytes, o firmas ML-DSA-87 × `MLDSA_SIG_COST` si es más.
+    pub cost: usize,
     /// vbytes.
     pub vsize: u64,
     /// Propina total (tarifa − base · vsize al aceptarla).
@@ -215,6 +218,7 @@ struct Checked {
     tx: Transaction,
     id: Hash48,
     size: usize,
+    cost: usize,
     vsize: u64,
     fee: u64,
     tip: u64,
@@ -458,6 +462,7 @@ impl Mempool {
         let (_, tip) = split_fee(fee.0, vsize, ctx.base_fee).ok_or(MempoolError::LowFee)?;
         Ok(Checked {
             size: tx.to_bytes().len(),
+            cost: usize::try_from(tx_cost(&tx)).unwrap_or(usize::MAX),
             fee: fee.0,
             tip,
             vsize,
@@ -687,6 +692,7 @@ impl Mempool {
         let rate_now = c.tip / c.vsize.max(1);
         let e = Entry {
             size: c.size,
+            cost: c.cost,
             vsize: c.vsize,
             tip: c.tip,
             fee: c.fee,
@@ -830,7 +836,8 @@ impl Mempool {
 
     /// Elige transacciones para una plantilla de bloque por **propina de paquete**: la tx con
     /// sus ancestros todavía no elegidos, mayor propina por vbyte primero (así un hijo con
-    /// propina alta arrastra a su padre: CPFP). Sin pasar de `max_bytes` y solo tx que pagan la
+    /// propina alta arrastra a su padre: CPFP). Sin pasar de `max_bytes` **de costo** (C23: los
+    /// bytes, con el mínimo por firma ML-DSA-87, igual que el consenso) y solo tx que pagan la
     /// base `base_fee` vigente (pudo subir después de aceptarlas): una que no la paga se queda
     /// afuera con todos sus descendientes. Salen en orden: cada padre antes que sus hijos.
     pub fn select(&self, max_bytes: usize, base_fee: u64) -> Vec<Transaction> {
@@ -877,7 +884,7 @@ impl Mempool {
             let size: usize = pkg
                 .iter()
                 .filter_map(|x| self.entries.get(x))
-                .map(|e| e.size)
+                .map(|e| e.cost)
                 .sum();
             if used + size > max_bytes {
                 continue;

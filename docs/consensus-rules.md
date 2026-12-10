@@ -11,13 +11,13 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C5 | PoW: SHA-256d(encabezado) ≤ objetivo, o AuxPoW válido | `quantic-consensus/src/validation.rs`, `auxpow.rs` |
 | C6 | AuxPoW: etiqueta `QNTCBLK:` + id exactamente una vez en la coinbase de BTC | `auxpow.rs` |
 | C7 | Tiempo > mediana de 11 anteriores y ≤ reloj + 10 min | `validation.rs` |
-| C8 | Tamaño ≤ clamp(1,25 · mediana 720, 4 MB, 8 MB); penalización cuadrática sobre la mediana | `blocksize.rs` |
+| C8 | Tamaño ≤ clamp(1,25 · mediana 720, 4 MB, 8 MB); penalización cuadrática sobre la mediana. El límite y la penalización miden el **costo** del bloque (C23); la mediana, los bytes | `blocksize.rs` |
 | C9 | Coinbase: primera y única; `lock_time` = altura; madurez 100 bloques | `validation.rs` |
 | C10 | Tarifa ≥ base · vsize; la base se quema. base' = base + Δ, Δ = base·(B − O)/O/8 con divisiones enteras truncadas hacia cero, B = **bytes** del bloque padre (no vbytes), O = límite duro vigente para el bloque hijo / 2 (bytes). Si B > O, Δ ≥ +1; si B < O, Δ ≤ −1; la base nunca baja de 1 quanta/vB. El bloque 1 usa la base mínima. Vector: `spec/vectors/base_fee.json` | `fees.rs`, `quantic-chainstate/src/chain.rs` |
 | C11 | Hoja 0x01: Schnorr y ML-DSA-87 válidas con el combinador no separable | `quantic-crypto/src/hybrid.rs`, `quantic-script/src/verify.rs` |
 | C12 | Hoja 0x02 (SLH-DSA): solo con la válvula de emergencia activa | `quantic-script/src/verify.rs` |
-| C13 | Commit = salida de valor 0 con `commitment` = clave `H("Quantic/commit-key" ‖ hash_hoja)` y, solo en esas salidas, 48 B más con `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`; no entra al UTXO. Con la válvula activa (`emergency_from_height`, hoy `None` en todas las redes), cada tx que gasta una hoja con llaves híbridas (`Leaf::needs_commit_reveal()`: hoy la hoja A) exige que el commit pendiente **más antiguo** de su clave (altura, luego posición en el bloque) sea su `C` y tenga ≥ 21 bloques. Lo consume (uno por tx; una segunda tx de la misma hoja en el bloque se rechaza). Hasta 8 pendientes por clave; los siguientes se ignoran. Se deshace con el bloque. Vector: `spec/vectors/commit_reveal.json` | `commit_reveal.rs`, `validation.rs`, `quantic-chainstate/src/lib.rs` |
-| C14 | Versiones de hoja: el testigo es `[hoja, prueba, …]` y la hoja se decodifica antes de exigir forma. `0x01` y `0x02` exigen exactamente 3 elementos. Una versión desconocida es válida en consenso con cualquier número de elementos (≤ 16; sin prueba, la prueba es vacía) si la hoja está en el compromiso; la política la rechaza. Registro: `docs/qip/0001-registro-de-hojas.md`. Vector: `spec/vectors/leaf_versions.json` | `quantic-script/src/verify.rs` |
+| C13 | Commit = salida de valor 0 con `commitment` = clave `H("Quantic/commit-key" ‖ hash_hoja)` y, solo en esas salidas, 48 B más con `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`; no entra al UTXO. Con la válvula activa (`emergency_from_height`, hoy `None` en todas las redes), cada tx que gasta una hoja con llaves híbridas (`Leaf::needs_commit_reveal()`: la hoja A y la 0x03) exige que el commit pendiente **más antiguo** de su clave (altura, luego posición en el bloque) sea su `C` y tenga ≥ 21 bloques. Lo consume (uno por tx; una segunda tx de la misma hoja en el bloque se rechaza). Hasta 8 pendientes por clave; los siguientes se ignoran. Se deshace con el bloque. Vector: `spec/vectors/commit_reveal.json` | `commit_reveal.rs`, `validation.rs`, `quantic-chainstate/src/lib.rs` |
+| C14 | Versiones de hoja: el testigo es `[hoja, prueba, …]` y la hoja se decodifica antes de exigir forma. `0x01` y `0x02` exigen exactamente 3 elementos; `0x03`, los de C22. Una versión desconocida es válida en consenso con cualquier número de elementos (≤ 16; sin prueba, la prueba es vacía) si la hoja está en el compromiso; la política la rechaza. Registro: `docs/qip/0001-registro-de-hojas.md`. Vector: `spec/vectors/leaf_versions.json` | `quantic-script/src/verify.rs` |
 | C15 | Checkpoint 5 de 7 (ML-DSA-87 y SLH-DSA-256s) vigente por 262 800 bloques | `checkpoint.rs` |
 | C16 | Reorg máx. 20; rama oculta necesita 2× trabajo; si no, modo seguro. Se aplica en cada cambio de rama de `activate_best_chain` | `reorg.rs`, `quantic-chainstate/src/chain.rs` |
 | C17 | Subsidio: reducción cada 1 051 200 bloques, cola permanente | `emission.rs` |
@@ -25,6 +25,8 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C19 | Un bloque inválido y todos sus descendientes quedan inválidos para siempre (salvo cuerpo que no coincide con la raíz Merkle, que solo se descarta) | `quantic-chainstate/src/chain.rs` |
 | C20 | Bloqueo absoluto: toda tx no coinbase del bloque es final (ver "Bloqueos por tiempo"); si no, `NonFinal`. Vector: `spec/vectors/timelocks.json` | `timelock.rs`, `validation.rs` |
 | C21 | Bloqueo relativo (BIP-68, todas las versiones de tx): cada entrada cumple su `sequence`; si no, `SequenceLock`. Vector: `spec/vectors/timelocks.json` | `timelock.rs`, `validation.rs`, `quantic-chainstate/src/index.rs` |
+| C22 | Hoja 0x03 (política): k-de-n híbrida + `after` + `older` + hashlock, todo con **Y** (ver "Hoja de política"). Vector: `spec/vectors/policy_leaf.json` | `quantic-script/src/leaf.rs`, `quantic-script/src/verify.rs` |
+| C23 | Costo por firma: cada tx cuesta `max(bytes, firmas ML-DSA-87 × 7 380)`; el costo del bloque no pasa del límite duro (ver "Costo por firma"). Vector: `spec/vectors/sig_cost.json` | `blocksize.rs`, `validation.rs` |
 
 ## Bloqueos por tiempo
 
@@ -80,3 +82,75 @@ Propiedad probada (`quantic-chainstate/tests/utxo_propiedad.rs`): después de cu
 secuencia de bloques conectados y desconectados, con reorgs de hasta 20, el UTXO es igual al
 recalculado desde cero con la cadena activa.
 
+## Hoja de política (C22)
+
+Una sola hoja tipada, **sin lenguaje**. Todas sus condiciones se combinan con **Y**; el **O** se
+hace con varias hojas en el árbol de la salida.
+
+**Codificación (exacta, canónica).**
+
+```
+0x03 ‖ flags:u8 ‖ k:u8 ‖ n:u8 ‖ n × key_hash:48
+     ‖ [after:u32 LE]                  si flags & 0x01
+     ‖ [older:u32 LE]                  si flags & 0x02
+     ‖ [hash_kind:u8 ‖ hash_lock:32]   si flags & 0x04
+```
+
+- `key_hash = SHA3-384(len ‖ "QTC-POLICY-KEY-v1" ‖ schnorr_pk ‖ mldsa_pk)` (el `tagged` de
+  siempre). La hoja guarda hashes, no llaves: las llaves de quien no firma nunca se publican.
+- `1 ≤ k ≤ n ≤ 16` y `k ≤ 12` (el testigo tiene `4 + k` elementos y el tope es 16). Hashes de
+  llave sin repetir.
+- `older`: solo puede tener a 1 los bits 22 y 0–15 (el 31 tiene que ir a 0).
+- `hash_kind`: `0x01` = SHA3-256, `0x02` = SHA-256 simple (para intercambios atómicos con
+  Bitcoin).
+- Banderas desconocidas, largo que no cuadra, `k`/`n` fuera de rango, llaves repetidas, bits de
+  más en `older` o `hash_kind` desconocido: la hoja es **inválida** (`BadWitness`), no
+  "desconocida": la versión 0x03 es conocida.
+
+**Testigo (exacto).** `[hoja, prueba, preimagen_o_vacío, selector:u16 LE, firma_1 … firma_k]`.
+
+- `preimagen_o_vacío`: exactamente 32 bytes si hay hashlock; vacía si no.
+- `selector`: mapa de bits de los `n` firmantes, exactamente `k` bits a 1 y ninguno ≥ `n`.
+- `firma_i`, en orden creciente de índice: `schnorr_pk(32) ‖ mldsa_pk(2592) ‖ σ_schnorr(64) ‖
+  σ_mldsa(4627)`. Su `key_hash` tiene que ser el de la posición `i`; la firma se verifica con
+  `hybrid::verify` (contexto `QTC-HYB-v1`) sobre el sighash de siempre, que ya incluye el hash de
+  la hoja.
+
+**Orden de comprobación (barato primero).** Forma → compromiso → hashes de llave → hashlock →
+`after` → `older` → firmas. Errores: `BadWitness`, `CommitmentMismatch`, `BadSignature` (llave o
+firma), `BadPreimage`, `LockNotMet`.
+
+**Bloqueos.** Se comprueban contra la propia tx; que el bloqueo se cumpla en la cadena lo
+exigen C20 y C21.
+
+- `after` (como CLTV): `lock_time` del mismo tipo que `after` (los dos < 500 000 000 o los dos
+  ≥), `lock_time ≥ after` y `sequence` de la entrada ≠ `0xFFFF_FFFF`.
+- `older` (como CSV): bit 31 de la `sequence` de la entrada a 0, mismo bit 22 que `older` y
+  `sequence & 0xFFFF ≥ older & 0xFFFF`.
+
+**Sighash.** Solo el modo actual (equivale a SIGHASH_ALL). Otros modos entran como versiones de
+hoja nuevas.
+
+**Emergencia.** `needs_commit_reveal()` es `true`: con la válvula activa, el gasto exige su
+commit igual que la hoja 0x01 (C13).
+
+## Costo por firma (C23)
+
+Ninguna hoja puede meter más firmas ML-DSA-87 por bloque que la 0x01.
+
+- **Firmas de una entrada**, leídas del primer elemento del testigo sin decodificar la hoja:
+  `0x01` → 1; `0x03` → su tercer byte (`k`); cualquier otra cosa → 0. Una hoja mal formada da
+  un número que no importa: la entrada es inválida de todos modos.
+- **Costo de una tx** = `max(bytes, firmas × 7 380)`. 7 380 bytes es la entrada 0x01 más chica
+  posible (hoja sola, prueba vacía): `prevout` 52 + `sequence` 4 + número de elementos 1 + hoja
+  3 + 2 625 + prueba 1 + firma 3 + 4 691. Por eso una tx de hojas 0x01 y 0x02 cuesta **siempre**
+  sus bytes, y la regla no cambia nada para ellas.
+- **Costo del bloque** = bytes del bloque + Σ (costo de cada tx − sus bytes). Tiene que ser
+  ≤ límite duro (C8; si no, `TooLarge`), y la penalización cuadrática se calcula sobre el costo.
+- La mediana de 720 bloques (C8) y la tarifa base (C10) siguen midiendo **bytes**.
+- **Mempool (política, igual regla):** la plantilla de bloque suma el costo de cada tx, no sus
+  bytes.
+
+Medido (`crates/quantic-testkit/tests/peor_bloque.rs`): el peor bloque de 8 MB con hojas 0x01
+verifica 1 083 firmas. Sin esta regla, uno con entradas 0x03 12-de-12 y el hueco final lleno de
+0x01 verificaba 1 085; con la regla, como mucho 1 083.

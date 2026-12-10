@@ -218,3 +218,64 @@ fn con_la_valvula_apagada_no_hace_falta_commit() {
     assert!(ChainParams::testnet().emergency_from_height.is_none());
     assert!(ChainParams::regtest().emergency_from_height.is_none());
 }
+
+#[test]
+fn la_hoja_de_politica_tambien_exige_commit() {
+    // L2-3: un gasto de la hoja 0x03 publica llaves híbridas, así que con la válvula activa
+    // necesita su commit, igual que la hoja A.
+    use quantic_crypto::{hybrid, mldsa, schnorr};
+    use quantic_script::{Leaf, leaf::single_commitment};
+    use quantic_wallet::policy::{combine, multisig, sign_part};
+    let mut w = World::new(140);
+    let k = hybrid::SecretKey {
+        schnorr: schnorr::SecretKey::from_bytes(&[3; 32]).unwrap(),
+        mldsa: mldsa::SecretKey::from_seed(&[4; 32]),
+    };
+    let p = multisig(1, &[k.public()]).unwrap();
+    let leaf = Leaf::Policy(p.clone());
+    let lh = leaf.hash();
+    let v = w.cbs[0].out.value.0 / 2 - FEE;
+    let fund = tx(
+        &w.alice,
+        &w.cbs[0],
+        vec![
+            TxOut::pay(Amount(v), single_commitment(&leaf)),
+            TxOut::pay(Amount(v), single_commitment(&leaf)),
+        ],
+    );
+    w.block(vec![fund.clone()]).unwrap();
+    let reveal = |vout: u32| {
+        let out = fund.outputs[vout as usize].clone();
+        let mut t = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: ids::txid(&fund),
+                    vout,
+                },
+                sequence: u32::MAX,
+                witness: Witness::default(),
+            }],
+            outputs: vec![TxOut::pay(Amount(v - FEE), address(&test_keys(1)))],
+            lock_time: 0,
+        };
+        let part = sign_part(&t, 0, std::slice::from_ref(&out), &p, &k).unwrap();
+        t.inputs[0].witness = combine(&p, &[], None, &[(0, part)]).unwrap();
+        t
+    };
+    let (with, without) = (reveal(0), reveal(1));
+    // Commit de la hoja 0x03 para `with`, antes de la válvula.
+    let c = tx(
+        &w.alice,
+        &w.cbs[1],
+        vec![
+            TxOut::commit(commit_key(&lh), commitment(&ids::txid(&with), &lh)),
+            TxOut::pay(Amount(w.cbs[1].out.value.0 - FEE), address(&w.alice)),
+        ],
+    );
+    w.block(vec![c]).unwrap();
+    // Válvula activa (desde 140) y commit con profundidad de sobra.
+    w.empty(30);
+    assert!(w.block(vec![without]).is_none(), "sin commit propio");
+    assert!(w.block(vec![with]).is_some());
+}

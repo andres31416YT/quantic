@@ -5,13 +5,24 @@
 //! * SHA-256d solo para la prueba de trabajo (compatibilidad con mineros de Bitcoin).
 use quantic_primitives::{Hash32, Hash48};
 use sha2::Sha256;
-use sha3::{Digest, Sha3_384};
+use sha3::{Digest, Sha3_256, Sha3_384};
 
 /// SHA3-384 de `data`.
 pub fn sha3_384(data: &[u8]) -> Hash48 {
     let mut h = [0u8; 48];
     h.copy_from_slice(&Sha3_384::digest(data));
     Hash48(h)
+}
+
+/// SHA3-256 de `data` (hashlock `0x01` de la hoja de política).
+pub fn sha3_256(data: &[u8]) -> [u8; 32] {
+    Sha3_256::digest(data).into()
+}
+
+/// SHA-256 simple de `data` (hashlock `0x02` de la hoja de política: el mismo que usa un HTLC de
+/// Bitcoin con `OP_SHA256`, para intercambios atómicos entre las dos cadenas).
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
 }
 
 /// Hash con separación de dominio: SHA3-384( len(tag) ‖ tag ‖ partes… ).
@@ -59,6 +70,9 @@ pub mod tags {
     pub const COMMIT: &str = "Quantic/commit";
     /// Clave de commit-reveal: identifica la hoja sin revelarla.
     pub const COMMIT_KEY: &str = "Quantic/commit-key";
+    /// Hash de una llave híbrida dentro de la hoja de política (0x03): la hoja guarda el hash,
+    /// no la llave, y las llaves de quien no firma nunca se publican.
+    pub const POLICY_KEY: &str = "QTC-POLICY-KEY-v1";
 }
 
 /// Raíz Merkle con separación de dominio y sin la ambigüedad de duplicar el último
@@ -92,6 +106,19 @@ mod tests {
         assert_eq!(
             sha3_384(b"").to_string(),
             "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004"
+        );
+    }
+
+    #[test]
+    fn sha3_256_y_sha256_vacios() {
+        // FIPS 202 SHA3-256("") y FIPS 180-4 SHA-256("").
+        assert_eq!(
+            hex::encode(sha3_256(b"")),
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+        );
+        assert_eq!(
+            hex::encode(sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
     }
 

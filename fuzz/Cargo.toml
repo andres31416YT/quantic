@@ -87,3 +87,9 @@ name = "mldsa_differential"
 path = "fuzz_targets/mldsa_differential.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_policy_leaf"
+path = "fuzz_targets/decode_policy_leaf.rs"
+test = false
+doc = false

@@ -85,7 +85,7 @@ fn hojas_ida_y_vuelta() {
             data: vec![1, 2, 3],
         },
         Leaf::Unknown {
-            version: 0x03,
+            version: 0x04,
             data: vec![],
         },
     ] {
