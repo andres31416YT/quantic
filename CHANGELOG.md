@@ -176,3 +176,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   reconexión (60 s para `addnode`, 10 min o más para salientes). Ahora solo se corta al lento
   si otro par con cupo tiene ese bloque en su cadena conocida. Prueba de regresión
   `no_se_corta_a_la_unica_fuente_util_aunque_la_ventana_este_llena`.
+- `ecdsa` 0.17.0 (retirada de crates.io el 2026-12-09) → 0.17.1: conversión errónea del
+  prehash en P-521 al firmar, verificar y recuperar llaves (RustCrypto/signatures#1451). Entra
+  por `k256` (Schnorr sobre secp256k1); Quantic no usa P-521, pero `cargo deny` rechaza la
+  versión retirada.
