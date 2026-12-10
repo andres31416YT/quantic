@@ -5,6 +5,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Documento L2 y prueba de canal en regtest (L2-6).** `docs/l2.md` explica:
+  - el canal LN-penalty con hojas 0x03 y revocación por hashlock;
+  - HTLC, y por qué no PTLC;
+  - el intercambio atómico;
+  - la federación 11-de-15 con salida de emergencia a un año;
+  - las anclas (valor > 0);
+  - la válvula de emergencia y lo que queda para QIP.
+
+  `tests/canal_l2.rs` corre de punta a punta: compromiso firmado antes de fondear, base
+  subida, cierre unilateral con ancla + hijo, `to_self_delay`, revocación, HTLC con éxito y con
+  vencimiento, e intercambio atómico con SHA-256 entre dos cadenas. Sección L2 en
+  `docs/architecture.md` y tareas L2 en `docs/especificacion-repositorio.md`.
 - **Extensiones de transacción (L2-5, C24).** `Transaction::extensions: Vec<Extension { kind:
   u16, data }>`, serializadas solo con `version ≥ 2`, entre `lock_time` y los testigos, dentro
   del txid y del sighash. El sighash de `version ≥ 2` usa la etiqueta nueva `QTC-SH-EXT-v1`; el

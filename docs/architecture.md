@@ -13,6 +13,25 @@ Reglas de dependencia (las hace cumplir la revisión de PR; `cargo tree -i <crat
 3. `quantic-primitives` no depende de ningún otro crate interno.
 4. El estado persistente cambia solo en `ChainState::apply_block` y `undo_block`, en lotes atómicos.
 
+## Capas 2
+
+Lo que usan las capas 2 vive en las capas de consenso y en la cartera. Diseño completo en
+[l2.md](l2.md).
+
+- `quantic-primitives`: `Transaction::extensions` (C24, vacías al lanzamiento) y los campos
+  `lock_time`/`sequence`.
+- `quantic-consensus`: bloqueos por tiempo (`timelock.rs`, C20 y C21), tarifa base cobrada al
+  bloque (`fees::split_block_fees`, C10) y costo por firma (`blocksize.rs`, C23).
+- `quantic-script`: hoja de política 0x03 (`leaf.rs`, `verify.rs`, C22) y sighash con dominio
+  propio para la versión ≥ 2 (`sighash.rs`).
+- `quantic-mempool`: paquetes 1+1 por debajo de la base (TRUC), CPFP y full-RBF. Los compromisos
+  se publican con un hijo que gasta el ancla.
+- `quantic-wallet::policy`: `multisig`, `htlc`, `channel_to_self`, `tree2`, `sign_part` y
+  `combine`.
+
+No hay estado de canal en el nodo: los canales, la federación y los HTLC son lógica de la
+cartera o de un daemon L2 aparte, sobre las mismas tx de la L1.
+
 ## Flujo de un bloque
 
 1. `quantic-p2p` recibe `cmpctblock` y `quantic-node` lo arma con la mempool; lo que falta se pide con `getblocktxn` (95 % de acierto esperado).

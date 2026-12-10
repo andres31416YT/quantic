@@ -551,6 +551,19 @@ Los identificadores M0-n son los que citan los comentarios del código.
 - [x] **M0-11** Red regtest de 4 nodos en Docker con pruebas de reorganización, partición y modo seguro.
 - [x] **M0-12** Benchmarks reales de verificación por bloque; ajustar la estimación de \~140 ms.
 
+### Tareas L2: la L1 lista para capas 2 sin hard fork
+
+Ver [l2.md](l2.md). Todo lo que no entra acá queda para QIP, por soft fork.
+
+- [x] **L2-1** Bloqueos por tiempo absolutos y relativos en consenso (C20, C21).
+- [x] **L2-2** Versiones de hoja extensibles: una versión desconocida acepta cualquier testigo ([QIP-0001](qip/0001-registro-de-hojas.md)).
+- [x] **L2-3** Hoja de política 0x03 (k-de-n híbrida, `after`, `older`, hashlock; C22) y costo por firma (C23).
+- [x] **L2-4** Tarifa base cobrada al bloque (C10) y paquetes 1+1 por debajo de la base.
+- [x] **L2-5** Extensiones de transacción (C24) y sighash `QTC-SH-EXT-v1` ([QIP-0002](qip/0002-extensiones.md)).
+- [x] **L2-6** Documento [l2.md](l2.md) y prueba de canal, HTLC e intercambio atómico en regtest.
+- [ ] QIP de tokens nativos (clase `0x0001`, borrador).
+- [ ] QIP de PTLC post-cuántico, cuando haya un esquema revisado.
+
 ### Cómo empezar con el repositorio
 
 ```bash
