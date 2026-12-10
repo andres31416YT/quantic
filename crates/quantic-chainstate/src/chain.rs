@@ -596,6 +596,7 @@ impl Chain {
                 .emergency_from_height
                 .is_some_and(|h| d.height >= h),
             commits: Some(&self.state),
+            mtp: Some(&self.index),
         }
     }
 

@@ -79,3 +79,71 @@ fn vectores_de_commit_reveal() {
     let truncated = &out.to_bytes()[..56];
     assert!(TxOut::from_bytes(truncated).is_err());
 }
+
+/// L2-1: bloqueos por tiempo absolutos y relativos.
+#[test]
+fn vectores_de_bloqueos_por_tiempo() {
+    use quantic_consensus::timelock::{LockPoint, MtpLookup, is_final, sequence_locks_ok};
+    use quantic_primitives::{Hash48, OutPoint, Transaction, TxIn, Witness};
+
+    struct Lineal;
+    impl MtpLookup for Lineal {
+        fn median_time_past(&self, _: &Hash48, h: u64) -> Option<u64> {
+            Some(1_800_000_000 + 300 * h)
+        }
+    }
+    let u = |x: &serde_json::Value| x.as_u64().unwrap();
+    let tx = |lock_time: u64, seqs: &serde_json::Value| Transaction {
+        version: 1,
+        inputs: seqs
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(n, s)| TxIn {
+                prevout: OutPoint {
+                    txid: Hash48([n as u8; 48]),
+                    vout: 0,
+                },
+                sequence: u32::try_from(u(s)).unwrap(),
+                witness: Witness::default(),
+            })
+            .collect(),
+        outputs: Vec::new(),
+        lock_time: u32::try_from(lock_time).unwrap(),
+    };
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/timelocks.json")).unwrap();
+    let abs = v["absolutos"].as_array().unwrap();
+    assert!(abs.len() >= 50);
+    for c in abs {
+        let t = tx(u(&c["lock_time"]), &c["sequences"]);
+        assert_eq!(
+            is_final(&t, u(&c["height"]), u(&c["mtp"])),
+            c["final"].as_bool().unwrap(),
+            "{c}"
+        );
+    }
+    let rel = v["relativos"]["casos"].as_array().unwrap();
+    assert!(rel.len() >= 50);
+    for c in rel {
+        let t = tx(0, &c["sequences"]);
+        let heights: Vec<u64> = c["coin_heights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(u)
+            .collect();
+        let at = LockPoint {
+            prev: Hash48::ZERO,
+            height: u(&c["height"]),
+            mtp: u(&c["mtp"]),
+            lookup: Some(&Lineal),
+        };
+        assert_eq!(
+            sequence_locks_ok(&t, &heights, &at),
+            c["ok"].as_bool().unwrap(),
+            "{c}"
+        );
+    }
+}

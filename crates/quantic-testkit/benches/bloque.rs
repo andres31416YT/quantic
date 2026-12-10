@@ -103,6 +103,7 @@ fn ctx(params: &ChainParams) -> BlockContext<'_> {
         size_limits: (params.max_block_bytes, params.max_block_bytes),
         emergency: false,
         commits: None,
+        mtp: None,
     }
 }
 

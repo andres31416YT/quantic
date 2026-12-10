@@ -1,0 +1,1423 @@
+{
+ "regla": "L2-1. Absoluto (IsFinalTx + BIP-113): final si lock_time == 0, o lock_time < (altura si lock_time < 500 000 000, si no MTP), o todas las sequence == 0xFFFFFFFF. Relativo (BIP-68, todas las versiones): por entrada con el bit 31 a 0, bit 22 = tiempo (unidades de 512 s) o bloques, bits 0-15 = valor; bloques: altura >= altura_moneda + valor; tiempo: MTP >= MTP(altura_moneda - 1) + valor*512, con el MTP del bloque que se valida si altura_moneda - 1 es su padre. 'mtp' es el MTP del bloque que se valida (el de su padre).",
+ "generado_por": "Python, implementaci\u00f3n independiente (semilla 20261207)",
+ "absolutos": [
+  {
+   "lock_time": 0,
+   "sequences": [
+    0
+   ],
+   "height": 1,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 100,
+   "sequences": [
+    0
+   ],
+   "height": 99,
+   "mtp": 0,
+   "final": false
+  },
+  {
+   "lock_time": 100,
+   "sequences": [
+    0
+   ],
+   "height": 100,
+   "mtp": 0,
+   "final": false
+  },
+  {
+   "lock_time": 100,
+   "sequences": [
+    0
+   ],
+   "height": 101,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 499999999,
+   "sequences": [
+    0
+   ],
+   "height": 499999999,
+   "mtp": 1099511627776,
+   "final": false
+  },
+  {
+   "lock_time": 499999999,
+   "sequences": [
+    0
+   ],
+   "height": 500000000,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 500000000,
+   "sequences": [
+    0
+   ],
+   "height": 1099511627776,
+   "mtp": 500000000,
+   "final": false
+  },
+  {
+   "lock_time": 500000000,
+   "sequences": [
+    0
+   ],
+   "height": 0,
+   "mtp": 500000001,
+   "final": true
+  },
+  {
+   "lock_time": 1900000000,
+   "sequences": [
+    0
+   ],
+   "height": 10,
+   "mtp": 1899999999,
+   "final": false
+  },
+  {
+   "lock_time": 1900000000,
+   "sequences": [
+    0
+   ],
+   "height": 10,
+   "mtp": 1900000000,
+   "final": false
+  },
+  {
+   "lock_time": 1900000000,
+   "sequences": [
+    0
+   ],
+   "height": 10,
+   "mtp": 1900000001,
+   "final": true
+  },
+  {
+   "lock_time": 1000,
+   "sequences": [
+    4294967295,
+    4294967295
+   ],
+   "height": 1,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 1000,
+   "sequences": [
+    4294967295,
+    4294967294
+   ],
+   "height": 1,
+   "mtp": 0,
+   "final": false
+  },
+  {
+   "lock_time": 1000,
+   "sequences": [],
+   "height": 1,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 4294967295,
+   "sequences": [
+    0
+   ],
+   "height": 1099511627776,
+   "mtp": 1099511627776,
+   "final": true
+  },
+  {
+   "lock_time": 4294967295,
+   "sequences": [
+    4294967295
+   ],
+   "height": 0,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 1958,
+   "sequences": [
+    4294967294
+   ],
+   "height": 1958,
+   "mtp": 1958,
+   "final": false
+  },
+  {
+   "lock_time": 500000004,
+   "sequences": [
+    0,
+    859265986,
+    0
+   ],
+   "height": 488,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 1800000033,
+   "sequences": [
+    0
+   ],
+   "height": 1800000033,
+   "mtp": 1800000034,
+   "final": true
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295,
+    4294967294,
+    2111636331
+   ],
+   "height": 1,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 499999995,
+   "sequences": [
+    4294967295,
+    4294967294,
+    0
+   ],
+   "height": 1262,
+   "mtp": 499999995,
+   "final": false
+  },
+  {
+   "lock_time": 983,
+   "sequences": [
+    4294967295,
+    4294967295
+   ],
+   "height": 1459,
+   "mtp": 984,
+   "final": true
+  },
+  {
+   "lock_time": 499999997,
+   "sequences": [
+    4294967294,
+    3876026681,
+    3406678185
+   ],
+   "height": 499999997,
+   "mtp": 499999997,
+   "final": false
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967294,
+    1106059630,
+    3177929577
+   ],
+   "height": 1,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 1300,
+   "sequences": [
+    0
+   ],
+   "height": 1301,
+   "mtp": 1300,
+   "final": true
+  },
+  {
+   "lock_time": 500000001,
+   "sequences": [
+    0
+   ],
+   "height": 500000000,
+   "mtp": 500000001,
+   "final": false
+  },
+  {
+   "lock_time": 500000000,
+   "sequences": [
+    4294967295,
+    4294967295
+   ],
+   "height": 500000000,
+   "mtp": 500000000,
+   "final": true
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295
+   ],
+   "height": 1703,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 1800000073,
+   "sequences": [
+    4294967294,
+    4294967295,
+    4294967294
+   ],
+   "height": 1800000072,
+   "mtp": 1800000073,
+   "final": false
+  },
+  {
+   "lock_time": 739,
+   "sequences": [
+    4215544761,
+    2767725794
+   ],
+   "height": 739,
+   "mtp": 1800000050,
+   "final": false
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295,
+    0,
+    4294967294
+   ],
+   "height": 0,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 1800000058,
+   "sequences": [
+    4294967294,
+    4035342704
+   ],
+   "height": 1800000059,
+   "mtp": 1800000057,
+   "final": false
+  },
+  {
+   "lock_time": 1800000061,
+   "sequences": [
+    4294967294,
+    4294967295
+   ],
+   "height": 1800000061,
+   "mtp": 1800000061,
+   "final": false
+  },
+  {
+   "lock_time": 470,
+   "sequences": [
+    4294967294,
+    4294967295,
+    0
+   ],
+   "height": 469,
+   "mtp": 470,
+   "final": false
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295
+   ],
+   "height": 1,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 1800000025,
+   "sequences": [
+    0,
+    4294967294,
+    4294967294
+   ],
+   "height": 1800000026,
+   "mtp": 1800000026,
+   "final": true
+  },
+  {
+   "lock_time": 317,
+   "sequences": [
+    4294967295,
+    2574209089
+   ],
+   "height": 317,
+   "mtp": 1800000050,
+   "final": false
+  },
+  {
+   "lock_time": 500000002,
+   "sequences": [
+    3735692330,
+    4294967294
+   ],
+   "height": 981,
+   "mtp": 500000003,
+   "final": true
+  },
+  {
+   "lock_time": 1555,
+   "sequences": [
+    4294967295,
+    4294967294
+   ],
+   "height": 1556,
+   "mtp": 1555,
+   "final": true
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    1064501825,
+    4294967295,
+    2887100056
+   ],
+   "height": 0,
+   "mtp": 1,
+   "final": true
+  },
+  {
+   "lock_time": 1800000019,
+   "sequences": [
+    4294967294,
+    4294967295
+   ],
+   "height": 1800000019,
+   "mtp": 1800000018,
+   "final": false
+  },
+  {
+   "lock_time": 1742,
+   "sequences": [
+    4294967295,
+    0
+   ],
+   "height": 1741,
+   "mtp": 1743,
+   "final": false
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    0
+   ],
+   "height": 164,
+   "mtp": 0,
+   "final": true
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295
+   ],
+   "height": 0,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 617,
+   "sequences": [
+    4294967295
+   ],
+   "height": 616,
+   "mtp": 618,
+   "final": true
+  },
+  {
+   "lock_time": 1800000090,
+   "sequences": [
+    0,
+    4294967294,
+    4294967294
+   ],
+   "height": 1525,
+   "mtp": 1800000089,
+   "final": false
+  },
+  {
+   "lock_time": 1044,
+   "sequences": [
+    3926078264
+   ],
+   "height": 1044,
+   "mtp": 1043,
+   "final": false
+  },
+  {
+   "lock_time": 737,
+   "sequences": [
+    2651672167
+   ],
+   "height": 737,
+   "mtp": 738,
+   "final": false
+  },
+  {
+   "lock_time": 0,
+   "sequences": [
+    4294967295,
+    4184244004,
+    0
+   ],
+   "height": 470,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 711,
+   "sequences": [
+    3874126776
+   ],
+   "height": 710,
+   "mtp": 710,
+   "final": false
+  },
+  {
+   "lock_time": 1800000042,
+   "sequences": [
+    0,
+    4294967294,
+    0
+   ],
+   "height": 1870,
+   "mtp": 1800000050,
+   "final": true
+  },
+  {
+   "lock_time": 499999998,
+   "sequences": [
+    0,
+    998949561,
+    4294967295
+   ],
+   "height": 541,
+   "mtp": 1800000050,
+   "final": false
+  },
+  {
+   "lock_time": 1800000063,
+   "sequences": [
+    0
+   ],
+   "height": 218,
+   "mtp": 1800000050,
+   "final": false
+  },
+  {
+   "lock_time": 1800000071,
+   "sequences": [
+    4294967295
+   ],
+   "height": 1800000071,
+   "mtp": 1800000071,
+   "final": true
+  },
+  {
+   "lock_time": 1071,
+   "sequences": [
+    2921543495
+   ],
+   "height": 736,
+   "mtp": 1800000050,
+   "final": false
+  },
+  {
+   "lock_time": 499999999,
+   "sequences": [
+    0
+   ],
+   "height": 499999998,
+   "mtp": 500000000,
+   "final": false
+  }
+ ],
+ "relativos": {
+  "mtp_por_altura": "1800000000 + 300 * altura",
+  "casos": [
+   {
+    "sequences": [
+     10
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 109,
+    "mtp": 1800032400,
+    "ok": false
+   },
+   {
+    "sequences": [
+     10
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 110,
+    "mtp": 1800032700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     0
+    ],
+    "coin_heights": [
+     150
+    ],
+    "height": 150,
+    "mtp": 1800044700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     1
+    ],
+    "coin_heights": [
+     150
+    ],
+    "height": 150,
+    "mtp": 1800044700,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147549183
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 100,
+    "mtp": 1800029700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2143223810
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 101,
+    "mtp": 1800030000,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2143223810
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 102,
+    "mtp": 1800030300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4294967295
+    ],
+    "coin_heights": [
+     199
+    ],
+    "height": 199,
+    "mtp": 1800059400,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194304
+    ],
+    "coin_heights": [
+     150
+    ],
+    "height": 150,
+    "mtp": 1800044700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     150
+    ],
+    "height": 150,
+    "mtp": 1800044700,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 101,
+    "mtp": 1800030000,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 102,
+    "mtp": 1800030300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 103,
+    "mtp": 1800030600,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194306
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 103,
+    "mtp": 1800030600,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194306
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 104,
+    "mtp": 1800030900,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194306
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 105,
+    "mtp": 1800031200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194307
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 105,
+    "mtp": 1800031200,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194307
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 106,
+    "mtp": 1800031500,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194307
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 107,
+    "mtp": 1800031800,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194309
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 108,
+    "mtp": 1800032100,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194309
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 109,
+    "mtp": 1800032400,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194309
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 110,
+    "mtp": 1800032700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194311
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 111,
+    "mtp": 1800033000,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194311
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 112,
+    "mtp": 1800033300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194311
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 113,
+    "mtp": 1800033600,
+    "ok": true
+   },
+   {
+    "sequences": [
+     5,
+     4194305,
+     2147483648
+    ],
+    "coin_heights": [
+     10,
+     10,
+     10
+    ],
+    "height": 15,
+    "mtp": 1800004200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     5,
+     4194305,
+     2147483648
+    ],
+    "coin_heights": [
+     10,
+     10,
+     10
+    ],
+    "height": 14,
+    "mtp": 1800003900,
+    "ok": false
+   },
+   {
+    "sequences": [
+     0,
+     0
+    ],
+    "coin_heights": [
+     0,
+     0
+    ],
+    "height": 1,
+    "mtp": 1800000000,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     0
+    ],
+    "height": 3,
+    "mtp": 1800000600,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194305
+    ],
+    "coin_heights": [
+     0
+    ],
+    "height": 4,
+    "mtp": 1800000900,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147508544,
+     16,
+     4194307
+    ],
+    "coin_heights": [
+     58,
+     58,
+     67
+    ],
+    "height": 82,
+    "mtp": 1800024300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194314
+    ],
+    "coin_heights": [
+     77
+    ],
+    "height": 88,
+    "mtp": 1800026100,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194311,
+     2147508219,
+     1106414364
+    ],
+    "coin_heights": [
+     105,
+     102,
+     88
+    ],
+    "height": 113,
+    "mtp": 1800033600,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147501363,
+     12
+    ],
+    "coin_heights": [
+     145,
+     145
+    ],
+    "height": 153,
+    "mtp": 1800045600,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147524778
+    ],
+    "coin_heights": [
+     119
+    ],
+    "height": 135,
+    "mtp": 1800040200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2897910593,
+     2147496754,
+     2116669983
+    ],
+    "coin_heights": [
+     138,
+     139,
+     123
+    ],
+    "height": 143,
+    "mtp": 1800042600,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147484378,
+     2132492850
+    ],
+    "coin_heights": [
+     94,
+     89
+    ],
+    "height": 94,
+    "mtp": 1800027900,
+    "ok": false
+   },
+   {
+    "sequences": [
+     1497937731
+    ],
+    "coin_heights": [
+     60
+    ],
+    "height": 79,
+    "mtp": 1800023400,
+    "ok": false
+   },
+   {
+    "sequences": [
+     1942552416,
+     2,
+     3495828354
+    ],
+    "coin_heights": [
+     136,
+     132,
+     123
+    ],
+    "height": 141,
+    "mtp": 1800042000,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147488772,
+     4194304
+    ],
+    "coin_heights": [
+     172,
+     184
+    ],
+    "height": 185,
+    "mtp": 1800055200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147507431
+    ],
+    "coin_heights": [
+     50
+    ],
+    "height": 67,
+    "mtp": 1800019800,
+    "ok": true
+   },
+   {
+    "sequences": [
+     0
+    ],
+    "coin_heights": [
+     89
+    ],
+    "height": 90,
+    "mtp": 1800026700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     1505852350,
+     4194308,
+     4194315
+    ],
+    "coin_heights": [
+     69,
+     66,
+     60
+    ],
+    "height": 82,
+    "mtp": 1800024300,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147499058,
+     2147546018
+    ],
+    "coin_heights": [
+     81,
+     95
+    ],
+    "height": 95,
+    "mtp": 1800028200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147515310,
+     4112163663
+    ],
+    "coin_heights": [
+     66,
+     52
+    ],
+    "height": 75,
+    "mtp": 1800022200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2756759869,
+     11,
+     2147541387
+    ],
+    "coin_heights": [
+     124,
+     141,
+     141
+    ],
+    "height": 149,
+    "mtp": 1800044400,
+    "ok": false
+   },
+   {
+    "sequences": [
+     9,
+     4229302480,
+     3
+    ],
+    "coin_heights": [
+     46,
+     56,
+     53
+    ],
+    "height": 57,
+    "mtp": 1800016800,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194309,
+     14
+    ],
+    "coin_heights": [
+     124,
+     138
+    ],
+    "height": 138,
+    "mtp": 1800041100,
+    "ok": false
+   },
+   {
+    "sequences": [
+     2147544303,
+     2147534302,
+     11
+    ],
+    "coin_heights": [
+     28,
+     11,
+     12
+    ],
+    "height": 36,
+    "mtp": 1800010500,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147498864,
+     2147546538
+    ],
+    "coin_heights": [
+     113,
+     97
+    ],
+    "height": 116,
+    "mtp": 1800034500,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147530127,
+     4194305
+    ],
+    "coin_heights": [
+     68,
+     80
+    ],
+    "height": 93,
+    "mtp": 1800027600,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147513212,
+     2205076364
+    ],
+    "coin_heights": [
+     54,
+     46
+    ],
+    "height": 68,
+    "mtp": 1800020100,
+    "ok": true
+   },
+   {
+    "sequences": [
+     9
+    ],
+    "coin_heights": [
+     81
+    ],
+    "height": 104,
+    "mtp": 1800030900,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147485919,
+     17,
+     3139721760
+    ],
+    "coin_heights": [
+     119,
+     138,
+     123
+    ],
+    "height": 144,
+    "mtp": 1800042900,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194315,
+     4194305
+    ],
+    "coin_heights": [
+     17,
+     26
+    ],
+    "height": 42,
+    "mtp": 1800012300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147510263,
+     2513793956
+    ],
+    "coin_heights": [
+     94,
+     115
+    ],
+    "height": 118,
+    "mtp": 1800035100,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194304,
+     4,
+     2147487382
+    ],
+    "coin_heights": [
+     102,
+     90,
+     86
+    ],
+    "height": 111,
+    "mtp": 1800033000,
+    "ok": true
+   },
+   {
+    "sequences": [
+     13
+    ],
+    "coin_heights": [
+     88
+    ],
+    "height": 111,
+    "mtp": 1800033000,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194306
+    ],
+    "coin_heights": [
+     155
+    ],
+    "height": 161,
+    "mtp": 1800048000,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2147509761
+    ],
+    "coin_heights": [
+     136
+    ],
+    "height": 152,
+    "mtp": 1800045300,
+    "ok": true
+   },
+   {
+    "sequences": [
+     3807358495,
+     4194315,
+     2147503144
+    ],
+    "coin_heights": [
+     165,
+     169,
+     151
+    ],
+    "height": 170,
+    "mtp": 1800050700,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194305,
+     3146668181
+    ],
+    "coin_heights": [
+     196,
+     197
+    ],
+    "height": 199,
+    "mtp": 1800059400,
+    "ok": true
+   },
+   {
+    "sequences": [
+     12,
+     4194307,
+     9
+    ],
+    "coin_heights": [
+     92,
+     86,
+     94
+    ],
+    "height": 106,
+    "mtp": 1800031500,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2629968672
+    ],
+    "coin_heights": [
+     100
+    ],
+    "height": 100,
+    "mtp": 1800029700,
+    "ok": true
+   },
+   {
+    "sequences": [
+     10,
+     4194313
+    ],
+    "coin_heights": [
+     30,
+     30
+    ],
+    "height": 46,
+    "mtp": 1800013500,
+    "ok": true
+   },
+   {
+    "sequences": [
+     299922079,
+     4194312,
+     4194304
+    ],
+    "coin_heights": [
+     27,
+     19,
+     31
+    ],
+    "height": 36,
+    "mtp": 1800010500,
+    "ok": false
+   },
+   {
+    "sequences": [
+     14,
+     2147498727,
+     1382434510
+    ],
+    "coin_heights": [
+     38,
+     27,
+     45
+    ],
+    "height": 48,
+    "mtp": 1800014100,
+    "ok": false
+   },
+   {
+    "sequences": [
+     4194310
+    ],
+    "coin_heights": [
+     135
+    ],
+    "height": 147,
+    "mtp": 1800043800,
+    "ok": true
+   },
+   {
+    "sequences": [
+     4194310,
+     15,
+     3465102228
+    ],
+    "coin_heights": [
+     58,
+     54,
+     70
+    ],
+    "height": 75,
+    "mtp": 1800022200,
+    "ok": true
+   },
+   {
+    "sequences": [
+     2184686539,
+     3837603225,
+     4194315
+    ],
+    "coin_heights": [
+     97,
+     103,
+     104
+    ],
+    "height": 112,
+    "mtp": 1800033300,
+    "ok": false
+   }
+  ]
+ }
+}
