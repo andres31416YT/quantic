@@ -177,6 +177,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Cartera: ruta estilo BIP-44, todo endurecido (`docs/cartera.md`).** Las llaves salen de
+  `m/44'/moneda'/cuenta'/cambio'/índice'`: un paso KMAC256 por nivel, sin BIP-32 ni secp256k1, y
+  sin derivación pública ni xpub.
+  - Moneda: 9733 (QTIC) en mainnet, pendiente del registro en SLIP-0044 (#15); 1 en testnet y
+    regtest (`ChainParams::bip44_coin_type`).
+  - Etiquetas nuevas, registradas: `QTC-WALLET-MASTER-v1`, `QTC-WALLET-CKD-v1` y
+    `QTC-WALLET-KEY-v1`. Reemplazan a `Quantic wallet v1`, que era la última fuera del formato.
+  - `Wallet::keys` recibe un `Bip44Path`. `quantic-cli address` suma `--account` y toma la
+    moneda de la red del `--hrp`; un `hrp` desconocido ahora es un error.
+  - **Cambian todas las direcciones derivadas de una frase.** Todavía no hay génesis, así que no
+    hay fondos afectados. No es consenso.
+  - Vectores en `spec/vectors/cartera.json`, con un generador Python independiente (Keccak y
+    KMAC256 propios, comprobados contra la muestra del NIST).
 - **Etiquetas de dominio en un solo formato, `QTC-<NOMBRE>-v1`** (hard fork, antes del génesis).
   - Las 17 `Quantic/*` cambian: `Quantic/txid` → `QTC-TXID-v1`, `Quantic/sighash` →
     `QTC-SIGHASH-v1`, `Quantic/hybrid-v1` → `QTC-HYB-MSG-v1`, `Quantic/checkpoint` →

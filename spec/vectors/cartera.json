@@ -1,0 +1,112 @@
+{
+  "descripcion": "Ruta de la cartera m/44'/moneda'/cuenta'/cambio'/índice', todo endurecido, con KMAC256 (docs/cartera.md). Frases de prueba: no usar con fondos reales.",
+  "etiquetas": {
+    "raiz": "QTC-WALLET-MASTER-v1",
+    "hijo": "QTC-WALLET-CKD-v1",
+    "llave": "QTC-WALLET-KEY-v1"
+  },
+  "semillas": [
+    {
+      "frase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+      "contrasena": "",
+      "semilla_bip39": "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
+      "raiz": "a58df89046fc5703ae4c6b7165fdd62024d889a77cccc02bc5997fbfbcbefd887f59aa1766ef28c02af2f1b3cc64556baa9fb0bb00d756e16a1e3d1fd1786332",
+      "casos": [
+        {
+          "ruta": "m/44'/9733'/0'/0'/0'",
+          "nodos": [
+            "c1bc43be7d3d3b3c71f352615d63e1a5f7be2bfdf35ebe946ae52faf07d8e1b4f3b013fdfe45d21b0a6798314763e3b65c4437beee690b80c77d1361fb4f8c0c",
+            "25ea3dca0581aa4e3c7432a98fad8d2b2cc9deeb48a7780d264a9c0f2edb68eb1169938c9bfc171a4ce7138ef3302ba2f3e10920a038c0bbb1fa6456212d5bfe",
+            "605540afd5299880d7698cebde2ab5ae0f46a213d815537a19f3f59bbd283c03ac36c7e0583f7fb4f8d14a08330bedc90af3c7c4c1c6828e58c54b0a81d01791",
+            "9169b099a3d69f1299ca567182caaceedd0f42b30f00c316370a43d175641cc360ac5772743a94396d822fea0af41f215b1aa19d2e1f9411f15490eec43c4671",
+            "8ebd8e1012fe2952db1833b68d3da2220ef6eeabb41063e0064270f0232af8ec04f3fa11056d2081788ede8788e0614f20e57b450780c651196a15f8a936b6e6"
+          ],
+          "schnorr": "c258925c00473bbe803f416219bf58edb7a2da64e88becf28938422bdbe87aaa",
+          "mldsa": "64e1679aaed8781e5dc9cc36b63cfc3124ef6be68284ff440b8ebb2650ad775e",
+          "slhdsa": "6327dcc47a18602c33e103ea950baac2a0d064ecb8f6251c61cabf5eb3f9cb74845a0fd92a653a528973aac5c71fe0aa402c2b28e6d60bf73c5f51b868319792903a1494711157c96f1d70675a71037021886825a813c0ba11dcf31a39fdb8e3"
+        },
+        {
+          "ruta": "m/44'/9733'/0'/0'/1'",
+          "schnorr": "06cb09ef015cbb2f12d4edee850b714310ed9d368f7d1c707d9bde3b2ebe38fa",
+          "mldsa": "471d2c808ee4caef335c45a24573447dae3b0d213d7fe0096bf3ce58a2404e08",
+          "slhdsa": "a01c7d63bcb0da66f5e6b2304d4bb925e28fae80fe1a29a0e25338b4237fd2c98f6a08b4a2b72dfc4385ff9b4a16658bbe562c3a9dbbeeb867d080d3fefeee871f2b9dbf6ab619f494acb008cfc2716c09729690534142c3a304ed970a0ad206"
+        },
+        {
+          "ruta": "m/44'/9733'/0'/1'/0'",
+          "schnorr": "ee4af8c0bc35d11e8bb26a5b8fa6267bac41dd3802c3d81864186c6cf30da57b",
+          "mldsa": "ac81e49550ec3657507057a12385dd928dac4edfeb0a38273665191e586fc6bb",
+          "slhdsa": "f7d03279b14c99558798a521ea05a1eb1555a4e45754e74c53732e00155fd756fd7dc51d17954b35702f65b5ba5ca9074053b525705c773b1a1dba23df48e98e21e95cf2aea363e8e1625621f05f591572b168899aec6c458264899b6bf4e3fc"
+        },
+        {
+          "ruta": "m/44'/9733'/1'/0'/0'",
+          "schnorr": "74fbf778fd33becd935c25eede8df0f42a2c5b13aaaa74e8380b7f4d1271a816",
+          "mldsa": "520d119bf96d7a565b47d6dd7390b594aecb7ebfbdba0819597172aa1b88bab0",
+          "slhdsa": "5a542b3e47535a4885fdb9d5f9cac24bd72aa766c8f70eac33765f7d8d3515496902b2d287ec32b5632ff495ad4d58def67f9ae84d5477b0a770da564b097d78bf42b4b9323b2e5db95c8f6ebecc19d982e7002107ebe6cd65218d09f3c24b45"
+        },
+        {
+          "ruta": "m/44'/9733'/2147483647'/1'/2147483647'",
+          "schnorr": "140b96153b8bc5b4613aca141d534b6e446b9a9adebcde2517993f1940104075",
+          "mldsa": "4bd5da4ea73bfcc384d7f8e2b002b8f1e4e6502084ddbf25de8567ee79b2c790",
+          "slhdsa": "ad3f425e38dde6d26492ce65d116852c15409408c31c452bf421ff469d4c57e822a9ffac58a3b247cc2f1fdf1c75516640dc0ae03696ae09c7e0795342deaf9ba8b11d490a6f4852cc45af3fa97a7c918dd152894137b95b56d0bb9238c80a83"
+        },
+        {
+          "ruta": "m/44'/1'/0'/0'/0'",
+          "schnorr": "c3c81468ffded592150001b938ccb7059469909ec5cb790d2238eb1d660e8e22",
+          "mldsa": "1cbda4450865998af3ee9b74c8569a1ee2bfb341137944afdad8df68ca43fd49",
+          "slhdsa": "7ee9d1db1472a8857c2a17d69340098c829ddd33cd4a9125067d1055d6fd68831cf582bd6f168858124a601bcbf01b347fd9eeab5dbc0dc1bb8da7fa819151d87486ed984b6688d5f97e776cc30f7b12a38d6060c8e089449f98cbb47f4a0aeb"
+        }
+      ]
+    },
+    {
+      "frase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+      "contrasena": "QTC",
+      "semilla_bip39": "297a407a8f015a3e5a47bb7560f0c726e6cc101397926dc16cb5cd35472341ad9fbbba0fe0a04882a932138ff497c51a9b9c3a2772b899acadbfb51eefc9b933",
+      "raiz": "fadc8953bc51a3463fcf91c48f4325a06d3ae04c702d005209606d2e0c8b42b9b09a5045f53f547d5e0a94144aff03779afb0df6d92e2813fdcf205033c31884",
+      "casos": [
+        {
+          "ruta": "m/44'/9733'/0'/0'/0'",
+          "nodos": [
+            "febbad270623674f1300de18932d3a507878e2aaa9462b7363b247dc7d83c68f9e9a4de2d79d6e8985fdd50c1f152983587d09dd61bb160105fd241fb6618844",
+            "c43ad1bf5e605432e84395b897b62ee3e79eb3f405d3d046078f82d27f67a19947918521739a8e4dba113fae7384656b874d4f30eb6cc4645e093ed026aa483a",
+            "23b4fdd0afd3d2269660ad016cca06ad89d37026fad10a706163a38488809952d4c5c76af5e8fc1e8412568771b714a1af73b5b29bd6f247def8891f9deccd06",
+            "a79a1b34b766241c4244cc97b7e8eed87ae071495e11dd61f9ef2aa9db79ba7e0af600667d1b6427574c408977de953bbaa5e7b6121ea850a8b536a954fb9314",
+            "45c5c6e89f38cd86bf1a8e2dc811df2edb4ac8c0e12f05ac0f90358e23ae6fb773b2ff79137552864297576f1303f3d6d6118d2fcce221526f3d383dc5ab18e7"
+          ],
+          "schnorr": "ffd6be5d3782077d6f4f15febcadab6f6bf0c18a302dbe41a4ecf0cf3224b3a5",
+          "mldsa": "0b00c7508fdb907c4a19b8a5752f171b6e1592885b37fe20d4eb9f2714e3af30",
+          "slhdsa": "7ae91b805d190f61747e8dc2839b753e489879c7fec643ce65af2bf650919f6bb7de68ca5e95a228630f2afdba3ea5030600b2cc3e9ef6540954156d977f5fe8fa47fb5d70acbcae8545906e7c4f2a0758afee7c0a91416e65222a0c7021fec5"
+        },
+        {
+          "ruta": "m/44'/9733'/0'/0'/1'",
+          "schnorr": "9ecf0ea987f58c472d8419a82505040d36e3cebe4c70c3a21a8155fd347129d3",
+          "mldsa": "fb039cd49be29dcfb3a0ddf91bae8f50a121deafeaa984ac58d068a1f3320589",
+          "slhdsa": "d9b98d6149171f87b1bc645bf3ad0248e0ee27c766ace8c952d81d346aa94bbd74fa1d0596fb5d2ce17c1eca82fd9cab5e14edea49f13059a2d1731ff07b127418d257f8de6102e086c848c3475b7409b7bc4093b0afde295580877c62f6affe"
+        },
+        {
+          "ruta": "m/44'/9733'/0'/1'/0'",
+          "schnorr": "c843f81ff36a3cd769f958da29a0599bc15b1d458191d3e5da04dce3dc0ac076",
+          "mldsa": "39ced86a5e8aee1edfac34795bebe75f504170afbd126f3a8d50cbacfa61836d",
+          "slhdsa": "9c1d023fde0ee25d565896c116eeb0515454e0cca36d6c5addc5571487b0cad2c05e4a2b2ecf66151b77c4738bc75262b150e4790bd05502e61d935b3666e43b5d60141061255c4f269c74ce76fda0962059e36a15fcfbe904ddccbf3b673c74"
+        },
+        {
+          "ruta": "m/44'/9733'/1'/0'/0'",
+          "schnorr": "61c4e1a80e7ea84718f05ee7c52792c6b421243bdaf20afb2ee40ff7e35e61d8",
+          "mldsa": "401b35385c2c9a0cfc642e773f3c5020ce095725259525155a83bed32d9e2e0d",
+          "slhdsa": "83cb0a8554060f777bf089ed6eef8dfb7d52ade31a549d5b1a22db940a35494eb44277e15c399f3ccb868c6d4d2faf29d54242b09be916bce5cfc5151b4ac5959c04ad9c9fde23cd66b3927e8ce44db115d86fc99683b1fe4f7645186bb894b4"
+        },
+        {
+          "ruta": "m/44'/9733'/2147483647'/1'/2147483647'",
+          "schnorr": "7be92f43135233fd34206d2e3127f5cae528bb0751d76cfe35cdaec7fdee405a",
+          "mldsa": "5ceee3ae94581d4c22daa014d31fbf856854cce016d5304e525bc9cc31c71e5f",
+          "slhdsa": "008716377e4e7e48ea5e780e5964e68723c77042bb343ad088c1d7ced1b1b1ffb9050ecb4b6dd9798cc21efb409372a5ec80d300aea5cb08e40d0b50e3fdfd1d2f96a9fe87ff2602e62b8b235d0a7f5594e6f1933215b58f598500221476aa8d"
+        },
+        {
+          "ruta": "m/44'/1'/0'/0'/0'",
+          "schnorr": "01f1c1b685931909bc5426a1510b2780bb9e8c7d8feb8ae1b0faeec3963b2332",
+          "mldsa": "3d3e6a0f6698052c29581746e9f25284355721bf7a539afab07e87dc82337126",
+          "slhdsa": "260eb0b1bced9f4cbac4b87a3bc11344537723e75bec237ecb4aac26b2a525d4ad5c63a627b90e342deebe28bfb4848a113ae48847d841ae2c08e04e6f46912facccc261c72605072ee8417bfa897667be2aa424f10ec58710b24a248810cb9b"
+        }
+      ]
+    }
+  ]
+}

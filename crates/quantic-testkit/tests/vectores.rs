@@ -454,3 +454,60 @@ fn vectores_de_costo_por_firma() {
         assert_eq!(cost(n("bytes"), n("firmas")), n("costo"), "{c}");
     }
 }
+
+/// Cartera: ruta `m/44'/moneda'/cuenta'/cambio'/índice'`, todo endurecido, con KMAC256. Los
+/// valores salen de un generador Python independiente (`spec/vectors/generadores/cartera.py`).
+/// No es consenso: si cambian, cambian todas las direcciones de todas las carteras.
+#[test]
+fn vectores_de_cartera() {
+    use quantic_crypto::{kdf, mldsa, schnorr, slhdsa};
+    use quantic_wallet::{Bip44Path, Wallet};
+
+    fn h<const N: usize>(s: &serde_json::Value) -> [u8; N] {
+        hex::decode(s.as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    }
+
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/cartera.json")).unwrap();
+    assert_eq!(v["etiquetas"]["raiz"], "QTC-WALLET-MASTER-v1");
+    assert_eq!(v["etiquetas"]["hijo"], "QTC-WALLET-CKD-v1");
+    assert_eq!(v["etiquetas"]["llave"], "QTC-WALLET-KEY-v1");
+    let semillas = v["semillas"].as_array().unwrap();
+    assert_eq!(semillas.len(), 2);
+    let mut casos_vistos = 0;
+    for s in semillas {
+        let frase = s["frase"].as_str().unwrap();
+        let clave = s["contrasena"].as_str().unwrap();
+        let seed = bip39::Mnemonic::parse_in(bip39::Language::English, frase)
+            .unwrap()
+            .to_seed(clave);
+        assert_eq!(seed, h::<64>(&s["semilla_bip39"]));
+        let raiz = kdf::wallet_master(&seed);
+        assert_eq!(*raiz, h::<64>(&s["raiz"]));
+        let w = Wallet::from_mnemonic(frase, clave).unwrap();
+        for c in s["casos"].as_array().unwrap() {
+            let ruta: Bip44Path = c["ruta"].as_str().unwrap().parse().unwrap();
+            assert_eq!(ruta.to_string(), c["ruta"].as_str().unwrap());
+            // Nodos intermedios, nivel por nivel, cuando el vector los trae.
+            if let Some(nodos) = c.get("nodos") {
+                let mut n = raiz.clone();
+                for (nivel, esperado) in ruta.levels().iter().zip(nodos.as_array().unwrap()) {
+                    n = kdf::child(&n, *nivel).unwrap();
+                    assert_eq!(*n, h::<64>(esperado), "{ruta}: nivel {nivel:#x}");
+                }
+            }
+            // La cartera produce exactamente esas llaves.
+            let k = w.keys(&ruta, slhdsa::Params::Sha2_256s).unwrap();
+            let sk = schnorr::SecretKey::from_bytes(&h::<32>(&c["schnorr"])).unwrap();
+            assert_eq!(k.hybrid.schnorr.public(), sk.public(), "{ruta}: schnorr");
+            let mk = mldsa::SecretKey::from_seed(&h::<32>(&c["mldsa"]));
+            assert_eq!(k.hybrid.mldsa.public(), mk.public(), "{ruta}: mldsa");
+            assert_eq!(*k.slh_seed, h::<96>(&c["slhdsa"]), "{ruta}: slhdsa");
+            casos_vistos += 1;
+        }
+    }
+    assert_eq!(casos_vistos, 12);
+}

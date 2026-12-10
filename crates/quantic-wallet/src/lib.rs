@@ -5,6 +5,8 @@
 pub mod address;
 pub mod builder;
 pub mod keys;
+pub mod path;
 pub mod policy;
 
-pub use keys::{AccountKeys, Wallet};
+pub use keys::{AccountKeys, Wallet, WalletError};
+pub use path::{Bip44Path, PathError};

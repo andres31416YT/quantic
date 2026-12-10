@@ -252,6 +252,9 @@ etiqueta tal cual.
 | `QTC-P2P-REKEY-v1` | renovación de la llave del transporte | no (P2P) | `QTC-P2P-rekey` |
 | `QTC-CMPCT-v1` | ids cortos de los bloques compactos | no (P2P) | sin cambio |
 | `QTC-PRESYNC-v1` | muestreo de encabezados en la presincronización | no (nodo) | `Quantic/presync` |
+| `QTC-WALLET-MASTER-v1` | raíz de la cartera desde la semilla BIP-39 (`docs/cartera.md`) | no (cartera) | `Quantic wallet v1` |
+| `QTC-WALLET-CKD-v1` | hijo endurecido de la cartera, un nivel de la ruta por paso | no (cartera) | (nueva) |
+| `QTC-WALLET-KEY-v1` | material de llave de un nodo hoja (Schnorr, ML-DSA, SLH-DSA) | no (cartera) | `Quantic wallet v1` |
 
 `QNTCBLK:` no es una etiqueta de hash: es el marcador AuxPoW que va una vez en la coinbase de
 Bitcoin (S3, C6), y no cambia.

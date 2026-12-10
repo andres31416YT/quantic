@@ -84,6 +84,8 @@ pub struct ChainParams {
     pub emergency_from_height: Option<u64>,
     /// Conjunto SLH-DSA de la hoja de recuperación estándar (S6).
     pub recovery_params: slhdsa::Params,
+    /// Tipo de moneda de la ruta de la cartera `m/44'/moneda'/…` (SLIP-0044). No es consenso.
+    pub bip44_coin_type: u32,
 }
 
 impl ChainParams {
@@ -124,6 +126,9 @@ impl ChainParams {
             emergency_from_height: None,
             // S6: categoría 5, igual que la hoja A y los checkpoints.
             recovery_params: slhdsa::Params::Sha2_256s,
+            // QTIC. Registro en SLIP-0044 pedido (issue #15); si el registro asigna otro número,
+            // se cambia aquí antes del génesis.
+            bip44_coin_type: 9733,
         }
     }
     /// Red de pruebas.
@@ -133,6 +138,8 @@ impl ChainParams {
             magic: *b"QTI\x02",
             default_port: 19733,
             hrp: "tqt",
+            // Como en BIP-44: todas las redes de prueba usan 1.
+            bip44_coin_type: 1,
             ..Self::mainnet()
         }
     }
@@ -149,6 +156,7 @@ impl ChainParams {
             allow_same_netgroup: true,
             dns_seeds: &[],
             fixed_seeds: &[],
+            bip44_coin_type: 1,
             ..Self::mainnet()
         }
     }

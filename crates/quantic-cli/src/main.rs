@@ -1,7 +1,7 @@
 //! quantic-cli — llama al RPC de quanticd y opera la cartera local.
 use clap::{Parser, Subcommand};
-use quantic_crypto::slhdsa;
-use quantic_wallet::{Wallet, address, builder::commitment};
+use quantic_consensus::ChainParams;
+use quantic_wallet::{Bip44Path, Wallet, address, builder::commitment};
 use serde_json::{Value, json};
 
 #[derive(Parser)]
@@ -25,9 +25,13 @@ enum Cmd {
     /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
     NewWallet,
     /// Muestra la dirección `index` de una frase (lee la frase de QUANTIC_MNEMONIC).
+    /// Ruta `m/44'/moneda'/cuenta'/0'/índice'`; la moneda sale de la red del `hrp` (QTIC en
+    /// mainnet, 1 en testnet y regtest).
     Address {
         #[arg(long, default_value_t = 0)]
         index: u32,
+        #[arg(long, default_value_t = 0)]
+        account: u32,
         #[arg(long, default_value = "qt")]
         hrp: String,
     },
@@ -74,11 +78,24 @@ async fn main() -> anyhow::Result<()> {
             let (_, phrase) = Wallet::generate()?;
             println!("{phrase}");
         }
-        Cmd::Address { index, hrp } => {
+        Cmd::Address {
+            index,
+            account,
+            hrp,
+        } => {
+            let params = [
+                ChainParams::mainnet(),
+                ChainParams::testnet(),
+                ChainParams::regtest(),
+            ]
+            .into_iter()
+            .find(|p| p.hrp == hrp)
+            .ok_or_else(|| anyhow::anyhow!("hrp desconocido: use qt, tqt o rqt"))?;
             let phrase = std::env::var("QUANTIC_MNEMONIC")?;
             let w = Wallet::from_mnemonic(&phrase, "")?;
-            // Hoja de recuperación estándar (S6).
-            let k = w.keys(0, index, slhdsa::Params::Sha2_256s)?;
+            let path = Bip44Path::receive(params.bip44_coin_type, account, index)?;
+            // Hoja de recuperación estándar de la red (S6).
+            let k = w.keys(&path, params.recovery_params)?;
             let a = address::encode(&hrp, &commitment(&k))
                 .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
             println!("{a}");

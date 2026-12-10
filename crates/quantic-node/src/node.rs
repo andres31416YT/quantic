@@ -734,7 +734,11 @@ mod tests {
     fn keys() -> AccountKeys {
         Wallet::from_mnemonic(MNEMONIC, "")
             .unwrap()
-            .keys(0, 0, ChainParams::regtest().recovery_params)
+            .keys(
+                &quantic_wallet::Bip44Path::receive(ChainParams::regtest().bip44_coin_type, 0, 0)
+                    .unwrap(),
+                ChainParams::regtest().recovery_params,
+            )
             .unwrap()
     }
 
