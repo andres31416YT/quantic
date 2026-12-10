@@ -50,8 +50,8 @@ def caso(nombre, version, exts, raw_ext=None, forzar_error=None):
     c = {"nombre": nombre, "hex": full.hex()}
     if valido:
         c["esperado"] = {
-            "txid": tagged("Quantic/txid", b),
-            "wtxid": tagged("Quantic/wtxid", full),
+            "txid": tagged("QTC-TXID-v1", b),
+            "wtxid": tagged("QTC-WTXID-v1", full),
             "vsize": len(b) + (len(WIT) + 3) // 4,
             "extensiones": len(exts) if version >= 2 else 0,
         }

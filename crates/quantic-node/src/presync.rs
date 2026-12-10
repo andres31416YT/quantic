@@ -77,7 +77,7 @@ pub struct Presync {
 }
 
 fn commit(salt: &[u8; 32], id: &Hash48) -> u64 {
-    let h = tagged("Quantic/presync", &[salt, &id.0]);
+    let h = tagged(quantic_crypto::hash::tags::PRESYNC, &[salt, &id.0]);
     let mut b = [0u8; 8];
     b.copy_from_slice(&h.0[..8]);
     u64::from_le_bytes(b)

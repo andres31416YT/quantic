@@ -16,7 +16,7 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C10 | Por bloque (L2-4): Σ tarifa ≥ base · Σ vsize sobre las tx no coinbase; se quema exactamente base · Σ vsize y el resto son propinas. Ninguna tx puede tener tarifa negativa. Ver [Quema por bloque](#quema-por-bloque-c10). base' = base + Δ, Δ = base·(B − O)/O/8 con divisiones enteras truncadas hacia cero, B = **bytes** del bloque padre (no vbytes), O = límite duro vigente para el bloque hijo / 2 (bytes). Si B > O, Δ ≥ +1; si B < O, Δ ≤ −1; la base nunca baja de 1 quanta/vB. El bloque 1 usa la base mínima. Vectores: `spec/vectors/base_fee.json` (`bloques` y `quema_por_bloque`) | `fees.rs`, `validation.rs`, `quantic-chainstate/src/chain.rs` |
 | C11 | Hoja 0x01: Schnorr y ML-DSA-87 válidas con el combinador no separable | `quantic-crypto/src/hybrid.rs`, `quantic-script/src/verify.rs` |
 | C12 | Hoja 0x02 (SLH-DSA): solo con la válvula de emergencia activa | `quantic-script/src/verify.rs` |
-| C13 | Commit = salida de valor 0 con `commitment` = clave `H("Quantic/commit-key" ‖ hash_hoja)` y, solo en esas salidas, 48 B más con `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`; no entra al UTXO. Con la válvula activa (`emergency_from_height`, hoy `None` en todas las redes), cada tx que gasta una hoja con llaves híbridas (`Leaf::needs_commit_reveal()`: la hoja A y la 0x03) exige que el commit pendiente **más antiguo** de su clave (altura, luego posición en el bloque) sea su `C` y tenga ≥ 21 bloques. Lo consume (uno por tx; una segunda tx de la misma hoja en el bloque se rechaza). Hasta 8 pendientes por clave; los siguientes se ignoran. Se deshace con el bloque. Vector: `spec/vectors/commit_reveal.json` | `commit_reveal.rs`, `validation.rs`, `quantic-chainstate/src/lib.rs` |
+| C13 | Commit = salida de valor 0 con `commitment` = clave `H("QTC-COMMIT-KEY-v1" ‖ hash_hoja)` y, solo en esas salidas, 48 B más con `C = H("QTC-COMMIT-v1" ‖ txid_reveal ‖ hash_hoja)`; no entra al UTXO. Con la válvula activa (`emergency_from_height`, hoy `None` en todas las redes), cada tx que gasta una hoja con llaves híbridas (`Leaf::needs_commit_reveal()`: la hoja A y la 0x03) exige que el commit pendiente **más antiguo** de su clave (altura, luego posición en el bloque) sea su `C` y tenga ≥ 21 bloques. Lo consume (uno por tx; una segunda tx de la misma hoja en el bloque se rechaza). Hasta 8 pendientes por clave; los siguientes se ignoran. Se deshace con el bloque. Vector: `spec/vectors/commit_reveal.json` | `commit_reveal.rs`, `validation.rs`, `quantic-chainstate/src/lib.rs` |
 | C14 | Versiones de hoja: el testigo es `[hoja, prueba, …]` y la hoja se decodifica antes de exigir forma. `0x01` y `0x02` exigen exactamente 3 elementos; `0x03`, los de C22. Una versión desconocida es válida en consenso con cualquier número de elementos (≤ 16; sin prueba, la prueba es vacía) si la hoja está en el compromiso; la política la rechaza. Registro: `docs/qip/0001-registro-de-hojas.md`. Vector: `spec/vectors/leaf_versions.json` | `quantic-script/src/verify.rs` |
 | C15 | Checkpoint 5 de 7 (ML-DSA-87 y SLH-DSA-256s) vigente por 262 800 bloques | `checkpoint.rs` |
 | C16 | Reorg máx. 20; rama oculta necesita 2× trabajo; si no, modo seguro. Se aplica en cada cambio de rama de `activate_best_chain` | `reorg.rs`, `quantic-chainstate/src/chain.rs` |
@@ -201,10 +201,58 @@ Formato y registro de clases: [QIP-0002](qip/0002-extensiones.md).
   su costo (C8/C23), sin descuento.
 - **Firma:** con `version ≥ 2`, el sighash usa su propia etiqueta, `QTC-SH-EXT-v1`, sobre los
   mismos campos más la codificación de las extensiones (`n ‖ (kind ‖ len ‖ datos)*`). Con
-  versión 1 sigue siendo `Quantic/sighash`, sin cambios. Los dominios separados hacen que una
+  versión 1 sigue siendo `QTC-SIGHASH-v1`, sin cambios. Los dominios separados hacen que una
   firma de versión 1 nunca valga en una tx de versión ≥ 2, ni al revés. Vectores:
   `spec/vectors/sighash_ext.json`.
 - **Semántica:** hoy ninguna clase tiene reglas; todas se ignoran. `0x0001` queda reservada para
   activos nativos (borrador, no activo).
 - **Mempool (política):** `version ≠ 1` o cualquier extensión → `NonStandard`. No se
   retransmite ni va a plantillas.
+
+## Etiquetas de dominio
+
+Todas tienen el formato `QTC-<NOMBRE>-v1` y ninguna se repite. Están registradas en
+`quantic_crypto::hash::tags::ALL`. Dos pruebas lo comprueban:
+`tags_tienen_formato_y_no_se_repiten` y `quantic-testkit/tests/etiquetas.rs`. Esta última
+recorre todo el código y falla si aparece una etiqueta fuera del registro o con otro formato,
+o si a esta tabla le falta una fila.
+
+**Cambiar una etiqueta de consenso es un hard fork.** Esta unificación se hizo antes del
+génesis.
+
+Un hash etiquetado es `SHA3-384(largo de la etiqueta en 1 byte ‖ etiqueta ‖ datos)`. Los
+contextos de firma (`ctx` de ML-DSA y SLH-DSA) y las derivaciones KMAC/SHA3-256 usan la
+etiqueta tal cual.
+
+| Etiqueta | Uso | Consenso | Antes |
+|---|---|---|---|
+| `QTC-TXID-v1` | txid: tx sin testigos (C2) | sí | `Quantic/txid` |
+| `QTC-WTXID-v1` | wtxid: tx con testigos (C2) | sí | `Quantic/wtxid` |
+| `QTC-BLOCK-v1` | id de bloque: encabezado | sí | `Quantic/block` |
+| `QTC-MERKLE-v1` | nodo interno del árbol Merkle de tx (C3) | sí | `Quantic/merkle` |
+| `QTC-LEAF-v1` | hash de una hoja de gasto | sí | `Quantic/leaf` |
+| `QTC-BRANCH-v1` | nodo interno del árbol de hojas | sí | `Quantic/branch` |
+| `QTC-SIGHASH-v1` | mensaje firmado por una entrada de una tx versión 1 | sí | `Quantic/sighash` |
+| `QTC-SH-EXT-v1` | mensaje firmado por una entrada de una tx versión ≥ 2, con extensiones (C24) | sí | (nueva en L2-5) |
+| `QTC-SH-PREVOUTS-v1` | parte del sighash: outpoints de las entradas | sí | `Quantic/sh-prevouts` |
+| `QTC-SH-SEQUENCES-v1` | parte del sighash: `sequence` de las entradas | sí | `Quantic/sh-sequences` |
+| `QTC-SH-SPENT-v1` | parte del sighash: salidas gastadas | sí | `Quantic/sh-spent` |
+| `QTC-SH-OUTPUTS-v1` | parte del sighash: salidas de la tx | sí | `Quantic/sh-outputs` |
+| `QTC-HYB-MSG-v1` | resumen `d` que firma la firma híbrida (pk Schnorr, pk ML-DSA, mensaje) | sí | `Quantic/hybrid-v1` |
+| `QTC-HYB-v1` | contexto ML-DSA-87 de la firma híbrida | sí | sin cambio |
+| `QTC-REC-v1` | contexto SLH-DSA de la hoja de recuperación 0x02 | sí | sin cambio |
+| `QTC-POLICY-KEY-v1` | hash de una llave híbrida en la hoja de política 0x03 (C22) | sí | sin cambio |
+| `QTC-COMMIT-v1` | `C` de commit-reveal (C13) | sí | `Quantic/commit` |
+| `QTC-COMMIT-KEY-v1` | clave de commit-reveal (C13) | sí | `Quantic/commit-key` |
+| `QTC-GENESIS-v1` | compromiso de la coinbase del génesis | sí | `Quantic/genesis` |
+| `QTC-CKP-MSG-v1` | mensaje que firman los custodios de checkpoints | sí | `Quantic/checkpoint` |
+| `QTC-CKP-v1` | contexto de las firmas de los custodios | sí | sin cambio |
+| `QTC-KEM-v1` | secreto compartido híbrido ML-KEM-1024 + X25519 | no (P2P) | sin cambio |
+| `QTC-P2P-v1` | derivación de llaves del transporte cifrado | no (P2P) | sin cambio |
+| `QTC-P2P-REKEY-v1` | renovación de la llave del transporte | no (P2P) | `QTC-P2P-rekey` |
+| `QTC-CMPCT-v1` | ids cortos de los bloques compactos | no (P2P) | sin cambio |
+| `QTC-PRESYNC-v1` | muestreo de encabezados en la presincronización | no (nodo) | `Quantic/presync` |
+
+`QNTCBLK:` no es una etiqueta de hash: es el marcador AuxPoW que va una vez en la coinbase de
+Bitcoin (S3, C6), y no cambia.
+

@@ -6,7 +6,7 @@ en `crates/quantic-consensus/src/checkpoint.rs`:
 
 - **5 de 7 custodios**, cada uno con **dos** firmas: ML-DSA-87 y SLH-DSA-SHA2-256s (categoría 5).
   Si una de las dos familias se rompe, la otra sigue protegiendo.
-- Lo que se firma es `SHA3-384(largo ‖ "Quantic/checkpoint" ‖ magia de la red ‖ altura ‖ id)`, con
+- Lo que se firma es `SHA3-384(largo ‖ "QTC-CKP-MSG-v1" ‖ magia de la red ‖ altura ‖ id)`, con
   contexto `QTC-CKP-v1`. Una firma de testnet no vale en mainnet, ni la de una altura en otra.
 - Caducan a los 262.800 bloques (~1 año): no pueden congelar la cadena para siempre.
 - Se emiten cada 30 bloques (~1 hora). El retiro programado (minería fusionada > 30 % de BTC y

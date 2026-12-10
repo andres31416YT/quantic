@@ -28,10 +28,10 @@ pub fn sighash(tx: &Transaction, index: u32, spent: &[TxOut], leaf_hash: &Hash48
     let mut outs = Vec::new();
     tx.outputs.encode(&mut outs);
     let version = tx.version.to_le_bytes();
-    let prevouts = tagged("Quantic/sh-prevouts", &[&prevouts]).0;
-    let seqs = tagged("Quantic/sh-sequences", &[&seqs]).0;
-    let spent_b = tagged("Quantic/sh-spent", &[&spent_b]).0;
-    let outs = tagged("Quantic/sh-outputs", &[&outs]).0;
+    let prevouts = tagged(tags::SH_PREVOUTS, &[&prevouts]).0;
+    let seqs = tagged(tags::SH_SEQUENCES, &[&seqs]).0;
+    let spent_b = tagged(tags::SH_SPENT, &[&spent_b]).0;
+    let outs = tagged(tags::SH_OUTPUTS, &[&outs]).0;
     let lock_time = tx.lock_time.to_le_bytes();
     let index = index.to_le_bytes();
     let common: [&[u8]; 8] = [
