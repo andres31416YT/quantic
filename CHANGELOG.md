@@ -163,6 +163,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Reintento de enlaces manuales con espera exponencial (#55).** `connect` y `addnode` ya no
+  esperan siempre 60 s: reintentan a los 5 s y duplican la espera hasta 60 s
+  (`Timing::manual_retry_min` / `manual_retry`). Solo vuelve a 5 s un enlace que estuvo listo al
+  menos 60 s, así que un par que nos acepta y corta no recibe más intentos que antes. Una prueba
+  nueva confirma que `127.0.0.1` por gossip solo entra en la libreta de regtest.
 - `spec/vectors/leaf_versions.json`: los 5 casos de la versión `0x03` con datos que no forman
   una hoja de política pasan de "válida en consenso" a `BadWitness`. Es el efecto de asignar
   la versión.

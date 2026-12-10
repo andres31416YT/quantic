@@ -42,6 +42,7 @@ fn timing(fixed_delay: Duration) -> Timing {
         stale_tip: Duration::from_secs(3600),
         connect_timeout: Duration::from_secs(2),
         manual_retry: Duration::from_secs(1),
+        manual_retry_min: Duration::from_secs(1),
         dns_delay: Duration::from_secs(11),
         fixed_delay,
     }

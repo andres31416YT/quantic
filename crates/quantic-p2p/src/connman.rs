@@ -102,8 +102,11 @@ pub struct Timing {
     pub stale_tip: Duration,
     /// Plazo para abrir el socket TCP.
     pub connect_timeout: Duration,
-    /// Cada cuánto se reintenta un `addnode`.
+    /// Espera máxima entre reintentos de un enlace manual (`connect` / `addnode`).
     pub manual_retry: Duration,
+    /// Espera mínima entre reintentos de un enlace manual. Se duplica en cada intento hasta
+    /// `manual_retry` y solo vuelve al mínimo cuando un enlace listo duró al menos `manual_retry`.
+    pub manual_retry_min: Duration,
     /// Sin salientes a este tiempo del arranque: se consultan las semillas DNS.
     pub dns_delay: Duration,
     /// Sin salientes a este tiempo del arranque: se usa la lista fija.
@@ -120,6 +123,7 @@ impl Default for Timing {
             stale_tip: Duration::from_secs(30 * 60),
             connect_timeout: Duration::from_secs(5),
             manual_retry: Duration::from_secs(60),
+            manual_retry_min: Duration::from_secs(5),
             dns_delay: Duration::from_secs(11),
             fixed_delay: Duration::from_secs(60),
         }
@@ -236,6 +240,8 @@ struct PeerEntry {
     connected_at: u64,
     started: Instant,
     ready: bool,
+    /// Hora (unix, s) en que quedó lista; 0 si todavía no.
+    ready_at: u64,
     evicting: bool,
     info: Option<PeerInfo>,
     sender: Option<mpsc::Sender<Message>>,
@@ -310,12 +316,59 @@ pub fn select_eviction(mut v: Vec<EvictionCandidate>) -> Option<SocketAddr> {
         .map(|c| c.addr)
 }
 
+/// Reintento de un enlace manual (`connect` / `addnode`): espera exponencial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ManualRetry {
+    /// Antes de esta hora (unix, s) no se vuelve a intentar.
+    next: u64,
+    /// Espera que se aplicará después del próximo intento, s.
+    wait: u64,
+}
+
+impl ManualRetry {
+    /// Límites en segundos `(mínimo, máximo)`, con el mínimo nunca por encima del máximo ni en 0.
+    fn bounds(t: &Timing) -> (u64, u64) {
+        let max = t.manual_retry.as_secs().max(1);
+        (t.manual_retry_min.as_secs().clamp(1, max), max)
+    }
+    /// ¿Toca intentar? Sin intentos previos, sí.
+    fn due(prev: Option<&Self>, now: u64) -> bool {
+        prev.is_none_or(|r| now >= r.next)
+    }
+    /// Estado tras un intento en `now`: espera la actual y duplica la siguiente, con tope.
+    fn after_attempt(prev: Option<Self>, now: u64, (min, max): (u64, u64)) -> Self {
+        let wait = prev.map_or(min, |r| r.wait).clamp(min, max);
+        Self {
+            next: now.saturating_add(wait),
+            wait: wait.saturating_mul(2).min(max),
+        }
+    }
+    /// Estado tras cerrarse un enlace que estuvo listo `lived` segundos. Solo un enlace que
+    /// aguantó al menos el máximo vuelve al mínimo: un par que acepta y corta enseguida no
+    /// consigue que lo reintentemos más seguido.
+    fn after_close(
+        prev: Option<Self>,
+        lived: u64,
+        now: u64,
+        (min, max): (u64, u64),
+    ) -> Option<Self> {
+        if lived >= max {
+            Some(Self {
+                next: now.saturating_add(min),
+                wait: min.saturating_mul(2).min(max),
+            })
+        } else {
+            prev
+        }
+    }
+}
+
 struct State {
     addrman: AddrMan,
     peers: HashMap<SocketAddr, PeerEntry>,
     addnode: Vec<SocketAddr>,
     onetry: Vec<SocketAddr>,
-    manual_tries: HashMap<SocketAddr, u64>,
+    manual_tries: HashMap<SocketAddr, ManualRetry>,
     anchors: Vec<SocketAddr>,
     last_feeler: u64,
     last_dump: u64,
@@ -544,6 +597,7 @@ impl ConnMan {
             } => {
                 let e = st.peers.get_mut(&addr)?;
                 e.ready = true;
+                e.ready_at = now;
                 e.info = Some(info.clone());
                 e.sender = Some(sender.clone());
                 e.stats = Some(stats.clone());
@@ -656,6 +710,14 @@ impl ConnMan {
                 if e.conn.outbound() && !e.ready {
                     st.addrman.attempt(&addr, true, now);
                 }
+                if e.conn == ConnType::Manual && e.ready {
+                    let lived = now.saturating_sub(e.ready_at);
+                    let bounds = ManualRetry::bounds(&self.cfg.timing);
+                    let prev = st.manual_tries.get(&addr).copied();
+                    if let Some(r) = ManualRetry::after_close(prev, lived, now, bounds) {
+                        st.manual_tries.insert(addr, r);
+                    }
+                }
                 debug!(%addr, conn = ?e.conn, %why, "conexión cerrada");
                 (e.ready && e.conn != ConnType::Feeler)
                     .then_some(PeerEvent::Disconnected(addr, why))
@@ -672,6 +734,7 @@ impl ConnMan {
                 connected_at: now,
                 started: Instant::now(),
                 ready: false,
+                ready_at: 0,
                 evicting: false,
                 info: None,
                 sender: None,
@@ -804,18 +867,17 @@ impl ConnMan {
     fn maintain(self: &Arc<Self>) {
         let now = unix_now();
         let t = self.cfg.timing;
+        let bounds = ManualRetry::bounds(&t);
         let mut st = self.state.lock();
         st.addrman.resolve_collisions(now);
 
         // Solo `connect`: nada más.
         if !self.cfg.connect.is_empty() {
             for a in self.cfg.connect.clone() {
-                let due = st
-                    .manual_tries
-                    .get(&a)
-                    .is_none_or(|t0| now.saturating_sub(*t0) >= t.manual_retry.as_secs());
-                if !st.peers.contains_key(&a) && due {
-                    st.manual_tries.insert(a, now);
+                if !st.peers.contains_key(&a) && ManualRetry::due(st.manual_tries.get(&a), now) {
+                    let r =
+                        ManualRetry::after_attempt(st.manual_tries.get(&a).copied(), now, bounds);
+                    st.manual_tries.insert(a, r);
                     self.open(&mut st, a, ConnType::Manual, now);
                 }
             }
@@ -824,12 +886,9 @@ impl ConnMan {
 
         // Manuales: `addnode` permanentes y `onetry` una sola vez.
         for a in st.addnode.clone() {
-            let due = st
-                .manual_tries
-                .get(&a)
-                .is_none_or(|t0| now.saturating_sub(*t0) >= t.manual_retry.as_secs());
-            if !st.peers.contains_key(&a) && due {
-                st.manual_tries.insert(a, now);
+            if !st.peers.contains_key(&a) && ManualRetry::due(st.manual_tries.get(&a), now) {
+                let r = ManualRetry::after_attempt(st.manual_tries.get(&a).copied(), now, bounds);
+                st.manual_tries.insert(a, r);
                 self.open(&mut st, a, ConnType::Manual, now);
             }
         }
@@ -1196,6 +1255,7 @@ impl InboundPolicy for ConnMan {
                 connected_at: now,
                 started: Instant::now(),
                 ready: false,
+                ready_at: 0,
                 evicting: false,
                 info: None,
                 sender: None,
@@ -1223,6 +1283,93 @@ mod tests {
         assert!(!ChainParams::mainnet().allow_same_netgroup);
         assert!(!ChainParams::testnet().allow_same_netgroup);
         assert!(ChainParams::regtest().allow_same_netgroup);
+    }
+
+    /// 127.0.0.1 recibida por gossip (`addr`) solo entra en la libreta de regtest. El gestor
+    /// arma la libreta con `params.allow_same_netgroup`, igual que aquí.
+    #[test]
+    fn localhost_por_gossip_solo_en_regtest() {
+        let local: SocketAddr = "127.0.0.1:29733".parse().unwrap();
+        let entry = AddrEntry {
+            time: NOW,
+            services: NODE_NETWORK,
+            addr: local,
+        };
+        for p in [
+            ChainParams::mainnet(),
+            ChainParams::testnet(),
+            ChainParams::regtest(),
+        ] {
+            let mut am = AddrMan::with_key([9; 32], p.allow_same_netgroup);
+            let added = am.add(&[entry], IpAddr::from([127, 0, 0, 1]), NOW);
+            let regtest = p.network == quantic_consensus::Network::Regtest;
+            assert_eq!(added == 1, regtest, "{:?}", p.network);
+            assert_eq!(am.get(&local).is_some(), regtest, "{:?}", p.network);
+        }
+    }
+
+    const LIMITES: (u64, u64) = (5, 60);
+
+    /// Sin enlace, los reintentos esperan 5, 10, 20, 40 y luego 60 s, nunca más.
+    #[test]
+    fn reintento_manual_crece_de_5_a_60() {
+        let mut now = NOW;
+        let mut r: Option<ManualRetry> = None;
+        assert!(
+            ManualRetry::due(r.as_ref(), now),
+            "el primer intento es inmediato"
+        );
+        let mut esperas = Vec::new();
+        for _ in 0..8 {
+            let next = ManualRetry::after_attempt(r, now, LIMITES);
+            esperas.push(next.next - now);
+            assert!(!ManualRetry::due(Some(&next), next.next - 1));
+            assert!(ManualRetry::due(Some(&next), next.next));
+            now = next.next;
+            r = Some(next);
+        }
+        assert_eq!(esperas, [5, 10, 20, 40, 60, 60, 60, 60]);
+    }
+
+    /// Un par que acepta y corta enseguida no consigue que lo reintentemos más seguido: la
+    /// espera sigue creciendo. Solo un enlace que duró el máximo vuelve al mínimo.
+    #[test]
+    fn reintento_manual_vuelve_al_minimo_solo_tras_un_enlace_estable() {
+        let mut r = None;
+        let mut now = NOW;
+        for _ in 0..4 {
+            let n = ManualRetry::after_attempt(r, now, LIMITES);
+            now = n.next;
+            r = Some(n);
+        }
+        assert_eq!(r.unwrap().wait, 60);
+        // Enlace corto (listo 3 s): sin cambios.
+        assert_eq!(ManualRetry::after_close(r, 3, now, LIMITES), r);
+        assert_eq!(ManualRetry::after_close(r, 59, now, LIMITES), r);
+        // Enlace estable (60 s o más): de vuelta a 5 s, y luego 10.
+        let reset = ManualRetry::after_close(r, 60, now, LIMITES).unwrap();
+        assert_eq!(reset.next, now + 5);
+        let n = ManualRetry::after_attempt(Some(reset), reset.next, LIMITES);
+        assert_eq!(n.next - reset.next, 10);
+    }
+
+    /// Nunca se reintenta más seguido que antes una vez alcanzado el tope, y el mínimo no puede
+    /// quedar en 0 ni por encima del máximo (las pruebas usan un máximo de 1 s).
+    #[test]
+    fn limites_del_reintento_manual() {
+        let t = Timing::default();
+        assert_eq!(ManualRetry::bounds(&t), (5, 60));
+        let rapido = Timing {
+            manual_retry: Duration::from_secs(1),
+            ..Timing::default()
+        };
+        assert_eq!(ManualRetry::bounds(&rapido), (1, 1));
+        let cero = Timing {
+            manual_retry: Duration::from_secs(60),
+            manual_retry_min: Duration::ZERO,
+            ..Timing::default()
+        };
+        assert_eq!(ManualRetry::bounds(&cero), (1, 60));
     }
 
     #[test]
