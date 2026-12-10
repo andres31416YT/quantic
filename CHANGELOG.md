@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- `docs/audit-scope.md`: alcance de la auditoría externa. Cubre `quantic-crypto`,
+  `quantic-script`, `quantic-consensus`, `quantic-chainstate` y la serie L2, con el modelo de
+  amenazas, preguntas para el equipo auditor y la lista de vectores y fuzzers.
+- `spec/vectors/generadores/timelocks.py`: generador independiente de `timelocks.json` (C20,
+  C21). Reproduce el archivo byte a byte; los vectores no cambian.
+- Fuzz nocturno: `decode_policy_leaf` y `mldsa_differential` entran en la matriz. Ya existían,
+  pero el CI no los corría.
 - **Documento L2 y prueba de canal en regtest (L2-6).** `docs/l2.md` explica:
   - el canal LN-penalty con hojas 0x03 y revocación por hashlock;
   - HTLC, y por qué no PTLC;
