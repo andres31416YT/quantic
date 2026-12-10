@@ -154,8 +154,9 @@ Reglas:
 
 - Un bloque pedido vence a `120 s · (1 + 0,5 · pares que descargan)`.
 - Si la ventana está llena y el siguiente bloque lo tiene un par que no responde, se le corta a
-  los 2 s. Ese plazo se duplica con cada corte (hasta 64 s) y baja de a poco cuando la punta
-  avanza.
+  los 2 s, pero solo si **otro par con cupo también tiene ese bloque** (está en su cadena
+  conocida). Nunca se corta a la única fuente útil: un par atrasado o en otra rama no cuenta.
+  Ese plazo se duplica con cada corte (hasta 64 s) y baja de a poco cuando la punta avanza.
 - `getheaders` sin respuesta en 2 min también corta.
 
 **Datos hostiles.**
