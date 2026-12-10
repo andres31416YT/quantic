@@ -30,9 +30,12 @@ Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
   cualquier checkpoint y esa defensa no se prueba. Los criterios de S4 se relajan (pueden ser
   miembros del proyecto), pero se sigue el procedimiento completo para ensayarlo.
 - **Semillas:** al menos 3 semillas DNS con DNSSEC y 6 direcciones fijas (`seeder.md`). El
-  mínimo solo lo exige el binario de mainnet, pero testnet lo cumple igual.
-- **Minería fusionada:** con la testnet de Bitcoin (`getauxblock` / `submitauxblock`,
-  `mineria-fusionada.md`). Hay que decidir con cuál (hoy, testnet4).
+  mínimo solo lo exige el binario de mainnet, pero testnet lo cumple igual. Hoy están vacías en
+  `params.rs`, con un TODO, hasta tener los nodos del plan de infraestructura.
+- **`min_chainwork`:** 0 hasta el génesis. Después del lanzamiento se fija en cada versión con el
+  trabajo de la cadena real, igual que en mainnet.
+- **Minería fusionada:** con **testnet4** de Bitcoin (decidido; `getauxblock` /
+  `submitauxblock`, `mineria-fusionada.md`).
 
 ## 2. Qué se prueba en la fase 1
 
