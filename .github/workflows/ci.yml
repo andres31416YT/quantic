@@ -45,6 +45,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.0
       - run: cargo test -p quantic-testkit --test vectores
+      # Los generadores Python independientes reproducen cada vector byte a byte.
+      - run: bash scripts/verificar-generadores.sh
       # Vectores ACVP/Wycheproof y prueba diferencial con las dos implementaciones de ML-DSA.
       - run: cargo test --release -p quantic-crypto --features dual-verify
   integration:
