@@ -185,6 +185,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
   Solo cambian comentarios de `params.rs`, `docs/testnet.md` y `docs/ceremonia-genesis.md`;
   ningún valor cambia.
+- **Reintento de enlaces manuales con espera exponencial (#55).** `connect` y `addnode` ya no
+  esperan siempre 60 s: reintentan a los 5 s y duplican la espera hasta 60 s
+  (`Timing::manual_retry_min` / `manual_retry`). Solo vuelve a 5 s un enlace que estuvo listo al
+  menos 60 s, así que un par que nos acepta y corta no recibe más intentos que antes. Una prueba
+  nueva confirma que `127.0.0.1` por gossip solo entra en la libreta de regtest.
 - **Etiquetas de dominio en un solo formato, `QTC-<NOMBRE>-v1`** (hard fork, antes del génesis).
   - Las 17 `Quantic/*` cambian: `Quantic/txid` → `QTC-TXID-v1`, `Quantic/sighash` →
     `QTC-SIGHASH-v1`, `Quantic/hybrid-v1` → `QTC-HYB-MSG-v1`, `Quantic/checkpoint` →
