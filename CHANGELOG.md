@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **CI: los generadores Python de los vectores se verifican en cada PR.**
+  `scripts/verificar-generadores.sh` corre todos los generadores de `spec/vectors/generadores/`
+  y falla si alguno falla, si cambia un archivo de `spec/vectors/` o si aparece uno nuevo. Un
+  generador nuevo queda cubierto sin tocar el script. Es un paso más del trabajo `vectors`; no
+  se quita ni se relaja ninguna comprobación.
 - `docs/ceremonia-genesis.md` (borrador): ceremonia que cierra S4. Cubre:
   - custodios, llaves generadas sin conexión y prueba de posesión 7 de 7;
   - verificación independiente del hash, el mensaje y las llaves;
