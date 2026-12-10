@@ -3032,7 +3032,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "quantic-crypto",
+ "quantic-consensus",
  "quantic-wallet",
  "reqwest",
  "serde_json",
@@ -3198,6 +3198,7 @@ dependencies = [
 name = "quantic-testkit"
 version = "0.1.0"
 dependencies = [
+ "bip39",
  "criterion",
  "hex",
  "parking_lot 0.13.0",

@@ -1,13 +1,15 @@
 //! Semilla y derivación.
 //!
-//! `semilla BIP-39 (24 palabras) → PBKDF2 → 64 B → master = KMAC256(·, "master")`
-//! y, para cada índice `i`, tres materiales independientes:
-//! `KMAC256(master, "schnorr"|"mldsa"|"slhdsa", cuenta ‖ i)`.
-//! Toda derivación es endurecida; no hay xpub.
+//! `frase BIP-39 (24 palabras) → PBKDF2 → semilla de 64 B → raíz = KMAC256(semilla)`; después,
+//! un paso KMAC256 por nivel de la ruta `m/44'/moneda'/cuenta'/cambio'/índice'` ([`Bip44Path`]),
+//! y del nodo hoja tres materiales independientes: Schnorr, ML-DSA y SLH-DSA.
+//! Toda derivación es endurecida; no hay xpub. Detalle y vectores en `docs/cartera.md`.
 use bip39::{Language, Mnemonic};
 use quantic_crypto::{CryptoError, hybrid, kdf, mldsa, rng, schnorr, slhdsa};
 use quantic_script::Leaf;
 use zeroize::Zeroizing;
+
+use crate::path::Bip44Path;
 
 /// Cartera desde semilla.
 pub struct Wallet {
@@ -36,6 +38,9 @@ pub enum WalletError {
     /// Cripto.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// Ruta inválida.
+    #[error(transparent)]
+    Path(#[from] crate::path::PathError),
 }
 
 impl Wallet {
@@ -56,21 +61,31 @@ impl Wallet {
             return Err(WalletError::BadMnemonic);
         }
         let seed = Zeroizing::new(m.to_seed(passphrase));
-        let master = kdf::kmac256::<64>(&seed[..], b"Quantic wallet v1", b"master");
+        let master = kdf::wallet_master(&seed[..]);
         Ok(Self { master })
     }
 
-    /// Llaves del índice `index` de la cuenta `account`.
+    /// Nodo secreto de la ruta: un paso KMAC256 endurecido por nivel.
+    fn node(&self, path: &Bip44Path) -> Result<Zeroizing<[u8; 64]>, WalletError> {
+        let mut node = self.master.clone();
+        for level in path.levels() {
+            // `levels()` siempre devuelve niveles endurecidos; si no, error y nunca un nivel
+            // salteado en silencio.
+            node = kdf::child(&node, level).ok_or(crate::path::PathError::OutOfRange)?;
+        }
+        Ok(node)
+    }
+
+    /// Llaves de la ruta `path` (`m/44'/moneda'/cuenta'/cambio'/índice'`).
     pub fn keys(
         &self,
-        account: u32,
-        index: u32,
+        path: &Bip44Path,
         slh_params: slhdsa::Params,
     ) -> Result<AccountKeys, WalletError> {
-        let path = [account, index];
-        let s = kdf::derive::<32>(&self.master[..], "schnorr", &path);
-        let m = kdf::derive::<32>(&self.master[..], "mldsa", &path);
-        let slh_seed = kdf::derive::<96>(&self.master[..], "slhdsa", &path);
+        let node = self.node(path)?;
+        let s = kdf::leaf_key::<32>(&node, "schnorr");
+        let m = kdf::leaf_key::<32>(&node, "mldsa");
+        let slh_seed = kdf::leaf_key::<96>(&node, "slhdsa");
         let slh_pk = slhdsa::public_from_seed(slh_params, &slh_seed);
         Ok(AccountKeys {
             hybrid: hybrid::SecretKey {

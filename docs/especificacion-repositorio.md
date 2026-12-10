@@ -26,7 +26,7 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 14 crate
 | Bloque | 120 s; límite adaptativo 4–8 MB (1,25 × mediana de 720 bloques, penalización cuadrática); bloques compactos obligatorios | `crates/quantic-consensus/src/blocksize.rs` |
 | Tarifas | Tarifa base estilo EIP-1559 quemada; firmas pesan 1/4; emisión de cola | `crates/quantic-consensus/src/fees.rs`, `emission.rs` |
 | Almacenamiento | RocksDB, poda opcional | `crates/quantic-storage` |
-| Cartera | Semilla única de 24 palabras, derivación KMAC256 endurecida, sin xpub | `crates/quantic-wallet/src/keys.rs` |
+| Cartera | Semilla única de 24 palabras; ruta `m/44'/moneda'/cuenta'/cambio'/índice'`, todo endurecido con KMAC256, sin BIP-32 ni xpub (`docs/cartera.md`) | `crates/quantic-wallet/src/keys.rs`, `path.rs` |
 | Ticker | QTIC (QTC lo usa Quantus Network en SLIP-0044); unidad mínima: quanta (1 QTIC = 10⁸) | `crates/quantic-primitives/src/amount.rs` |
 
 Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en [`simulacion-red/`](../simulacion-red/)), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
@@ -453,15 +453,16 @@ pub fn from_mnemonic(phrase: &str, passphrase: &str) -> Result<Self, WalletError
     let m = Mnemonic::parse_in(Language::English, phrase).map_err(|_| WalletError::BadMnemonic)?;
     if m.word_count() != 24 { return Err(WalletError::BadMnemonic); }   // 256 bits
     let seed = Zeroizing::new(m.to_seed(passphrase));
-    let master = kdf::kmac256::<64>(&seed[..], b"Quantic wallet v1", b"master");
+    let master = kdf::wallet_master(&seed[..]);           // KMAC256, "QTC-WALLET-MASTER-v1"
     Ok(Self { master })
 }
 
-pub fn keys(&self, account: u32, index: u32, slh: slhdsa::Params) -> Result<AccountKeys, WalletError> {
-    let path = [account, index];                             // todo endurecido, sin xpub
-    let s = kdf::derive::<32>(&self.master[..], "schnorr", &path);
-    let m = kdf::derive::<32>(&self.master[..], "mldsa", &path);
-    let slh_seed = kdf::derive::<96>(&self.master[..], "slhdsa", &path);
+// path = m/44'/moneda'/cuenta'/cambio'/índice' (docs/cartera.md)
+pub fn keys(&self, path: &Bip44Path, slh: slhdsa::Params) -> Result<AccountKeys, WalletError> {
+    let node = self.node(path)?;                          // un paso KMAC256 endurecido por nivel
+    let s = kdf::leaf_key::<32>(&node, "schnorr");
+    let m = kdf::leaf_key::<32>(&node, "mldsa");
+    let slh_seed = kdf::leaf_key::<96>(&node, "slhdsa");
     /* … construye hybrid::SecretKey y la hoja de recuperación … */
 }
 ```
