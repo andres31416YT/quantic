@@ -367,3 +367,37 @@ fn bloque_saca_minadas_y_conflictos_y_alimenta_al_estimador() {
     assert!(mp.is_empty());
     assert_eq!(mp.estimator().height(), 1_000);
 }
+
+/// L2-2: una hoja de versión desconocida es válida en consenso (soft fork futuro). La mempool
+/// no la acepta, pero tampoco la trata como inválida: el par que la manda no se castiga.
+#[test]
+fn hoja_desconocida_no_estandar_y_sin_castigo() {
+    use quantic_script::Leaf;
+    let u = Leaf::Unknown {
+        version: 0x42,
+        data: vec![1, 2, 3],
+    };
+    let mut v = View::default();
+    v.0.insert(
+        op(0),
+        Coin {
+            out: TxOut::pay(Amount(COIN), u.hash()),
+            height: 1,
+            coinbase: false,
+        },
+    );
+    let tx = Transaction {
+        version: 1,
+        inputs: vec![TxIn {
+            prevout: op(0),
+            sequence: u32::MAX,
+            witness: Witness(vec![u.encode(), vec![], vec![9; 5], vec![]]),
+        }],
+        outputs: vec![TxOut::pay(Amount(COIN - 100_000), commitment(keys()))],
+        lock_time: 0,
+    };
+    let mut mp = Mempool::new(10_000_000);
+    let e = mp.accept(tx, &v, &ctx()).unwrap_err();
+    assert_eq!(e, MempoolError::NonStandard("versión de hoja"));
+    assert!(!e.is_consensus_invalid());
+}

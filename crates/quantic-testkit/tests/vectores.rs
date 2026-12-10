@@ -147,3 +147,60 @@ fn vectores_de_bloqueos_por_tiempo() {
         );
     }
 }
+
+/// L2-2: forma del testigo según la versión de hoja.
+#[test]
+fn vectores_de_versiones_de_hoja() {
+    use quantic_primitives::{Amount, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+    use quantic_script::{ScriptFlags, verify_input};
+
+    let hex = |s: &str| hex::decode(s).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/leaf_versions.json")).unwrap();
+    let cases = v["casos"].as_array().unwrap();
+    assert!(cases.len() >= 40);
+    for c in cases {
+        let items: Vec<Vec<u8>> = c["testigo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| hex(x.as_str().unwrap()))
+            .collect();
+        let tx = Transaction {
+            version: 1,
+            inputs: vec![TxIn {
+                prevout: OutPoint {
+                    txid: Hash48([1; 48]),
+                    vout: 0,
+                },
+                sequence: u32::MAX,
+                witness: Witness(items),
+            }],
+            outputs: vec![TxOut::pay(Amount(1), Hash48([2; 48]))],
+            lock_time: 0,
+        };
+        let commitment = Hash48::from_slice(&hex(c["compromiso"].as_str().unwrap())).unwrap();
+        let spent = vec![TxOut::pay(Amount(2), commitment)];
+        let show = |r: Result<(), quantic_script::ScriptError>| match r {
+            Ok(()) => "ok".to_string(),
+            Err(e) => format!("{e:?}"),
+        };
+        for (flags, key) in [
+            (ScriptFlags::default(), "consenso"),
+            (
+                ScriptFlags {
+                    recovery_active: false,
+                    discourage_unknown_leaf: true,
+                },
+                "politica",
+            ),
+        ] {
+            assert_eq!(
+                show(verify_input(&tx, 0, &spent, flags)),
+                c[key].as_str().unwrap(),
+                "{} ({key})",
+                c["nombre"]
+            );
+        }
+    }
+}
