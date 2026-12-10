@@ -105,14 +105,16 @@ impl ChainParams {
             min_block_bytes: 4_000_000,
             max_block_bytes: 8_000_000,
             block_median_window: 720,
-            // SUPUESTO: se fija en cada versión con el trabajo de la cadena real (todavía no hay
-            // cadena). Con 0 no hay presincronización.
+            // Decidido: 0 hasta el génesis (sin cadena no hay trabajo que fijar). Después del
+            // lanzamiento se fija en cada versión con el trabajo de la cadena real. Con 0 no hay
+            // presincronización.
             min_chainwork: U256::ZERO,
             max_reorg_depth: 20,
             coinbase_maturity: 100,
             allow_same_netgroup: false,
-            // SUPUESTO: se llenan cuando existan los servidores. Un binario de mainnet con
-            // `--features production` no arranca con menos de 3 semillas DNS y 6 fijas.
+            // TODO(infra): vacías hasta tener los nodos del plan de infraestructura. Un binario
+            // de mainnet con `--features production` no arranca con menos de 3 semillas DNS y 6
+            // fijas, así que no se puede publicar uno sin llenarlas.
             dns_seeds: &[],
             fixed_seeds: &[],
             auxpow_tag: b"QNTCBLK:",

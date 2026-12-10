@@ -19,7 +19,8 @@ laxos.
 | Hora del génesis | constante en `genesis.rs` | se acuerda antes, en UTC, redondeada |
 | Mensaje del génesis (`note`) | constante en `genesis.rs` | se acuerda antes; ver 3.2 |
 | Id (hash) del génesis | prueba que lo fija, como la de regtest | se **calcula**: es determinista |
-| `min_chainwork`, semillas DNS y fijas | `params.rs` | ver `seeder.md`; el binario de producción no arranca sin 3 semillas DNS y 6 fijas |
+| `min_chainwork` | `params.rs` | 0 hasta el génesis; después del lanzamiento se fija en cada versión con el trabajo de la cadena real |
+| Semillas DNS y fijas | `params.rs` | vacías (TODO) hasta tener los nodos del plan de infraestructura; ver `seeder.md`. El binario de producción no arranca sin 3 semillas DNS y 6 fijas |
 
 El génesis es determinista: `build(params, hora, note)` arma la coinbase (que paga a
 `H("QTC-GENESIS-v1" ‖ note)`, sin preimagen conocida, y nunca entra al UTXO), calcula las raíces
@@ -143,6 +144,7 @@ custodios están en `params.rs`: **hoy no hay forma de cambiarlas sin un hard fo
 El hard fork de reemplazo se publica como QIP, con altura de activación y las llaves nuevas
 generadas con el mismo procedimiento (3.2 a 3.5). La llave vieja deja de valer desde esa altura.
 
-**Decisión pendiente:** si conviene un mecanismo de rotación sin hard fork (por ejemplo, que
-5 de 7 custodios firmen el reemplazo de uno). Simplifica la pérdida, pero agrega superficie de
-ataque a una defensa de consenso; hoy no existe y este borrador no lo propone.
+**En estudio:** una rotación sin hard fork, firmada por el umbral de los custodios vigentes y con
+retardo, se va a escribir como QIP (issue #61). Simplifica la pérdida, pero agrega superficie de
+ataque a una defensa de consenso; la QIP tiene que mostrar que no la baja. Hasta que se apruebe,
+la rotación es por hard fork, como se describe arriba.
