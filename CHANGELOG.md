@@ -177,6 +177,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Decisiones de lanzamiento registradas (sin génesis).**
+  - Testnet usa **testnet4** de Bitcoin para la minería fusionada.
+  - `min_chainwork` queda en 0 hasta el génesis y después se fija en cada versión.
+  - Las semillas quedan vacías, con un TODO, hasta tener los nodos del plan de infraestructura.
+  - La rotación de custodios sin hard fork pasa a estudio como QIP (#61).
+
+  Solo cambian comentarios de `params.rs`, `docs/testnet.md` y `docs/ceremonia-genesis.md`;
+  ningún valor cambia.
 - **Reintento de enlaces manuales con espera exponencial (#55).** `connect` y `addnode` ya no
   esperan siempre 60 s: reintentan a los 5 s y duplican la espera hasta 60 s
   (`Timing::manual_retry_min` / `manual_retry`). Solo vuelve a 5 s un enlace que estuvo listo al
