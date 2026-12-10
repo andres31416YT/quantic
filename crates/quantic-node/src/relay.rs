@@ -403,7 +403,8 @@ impl TxRelay {
         while let Some((tx, from)) = work.pop() {
             let w = ids::wtxid(&tx);
             let mut res = mp.accept(tx.clone(), chain.state(), &ctx);
-            // CPFP 1+1: el padre se rechazó por propina baja y llega un hijo que lo paga.
+            // CPFP 1+1: el padre se rechazó por propina baja (o por no pagar la base) y llega un
+            // hijo que lo paga.
             if res == Err(MempoolError::MissingInput)
                 && let Some(pid) = tx
                     .inputs
@@ -441,7 +442,9 @@ impl TxRelay {
                     }
                 }
                 Err(MempoolError::Duplicate) => {}
-                Err(MempoolError::LowTip) => {
+                // Propina baja o, desde L2-4, tarifa por debajo de la base: válida en consenso si
+                // un hijo la paga. Se guarda por si llega ese hijo.
+                Err(MempoolError::LowTip | MempoolError::LowFee) => {
                     self.rejects.insert(w, self.cfg.max_known);
                     if from.is_some() {
                         // El hijo pudo llegar antes (quedó huérfano): se vuelve a probar y,
@@ -474,8 +477,8 @@ impl TxRelay {
         out
     }
 
-    /// Guarda un padre de propina baja por si llega un hijo que lo pague (mismos topes que las
-    /// huérfanas).
+    /// Guarda un padre de propina baja o por debajo de la base por si llega un hijo que lo
+    /// pague (mismos topes que las huérfanas).
     fn add_low_tip(&mut self, tx: Transaction, now: Instant) {
         if tx.to_bytes().len() > self.cfg.max_orphan_bytes {
             return;

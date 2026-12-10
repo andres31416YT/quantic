@@ -122,5 +122,729 @@
    "limite_duro": 4000000,
    "base_siguiente": 1
   }
- ]
+ ],
+ "quema_por_bloque": {
+  "regla": "C10 (L2-4): sobre las tx no coinbase, Σtarifa ≥ base · Σvsize; quemado = base · Σvsize; propinas = Σtarifa − quemado. Una tx con salidas > entradas invalida el bloque (BadAmounts), aunque el total alcance",
+  "generado_por": "spec/vectors/generadores/quema_por_bloque.py (implementación independiente de la de Rust)",
+  "casos": [
+   {
+    "nombre": "bloque vacío",
+    "base": 7,
+    "txs": [],
+    "esperado": {
+     "quemado": 0,
+     "propinas": 0
+    }
+   },
+   {
+    "nombre": "una tx que paga justo su base",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 21000,
+      "salidas": 1000,
+      "vsize": 2000
+     }
+    ],
+    "esperado": {
+     "quemado": 20000,
+     "propinas": 0
+    }
+   },
+   {
+    "nombre": "una tx con propina",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 50000,
+      "salidas": 20000,
+      "vsize": 2000
+     }
+    ],
+    "esperado": {
+     "quemado": 20000,
+     "propinas": 10000
+    }
+   },
+   {
+    "nombre": "una tx por debajo de la base, sola",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 20000,
+      "salidas": 1,
+      "vsize": 2000
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "padre en cero + hijo que paga los dos",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 100000000,
+      "salidas": 100000000,
+      "vsize": 1965
+     },
+     {
+      "entradas": 100000000,
+      "salidas": 99950000,
+      "vsize": 1965
+     }
+    ],
+    "esperado": {
+     "quemado": 39300,
+     "propinas": 10700
+    }
+   },
+   {
+    "nombre": "padre en cero + hijo que se queda corto 1 quanta",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 100000000,
+      "salidas": 100000000,
+      "vsize": 1965
+     },
+     {
+      "entradas": 100000000,
+      "salidas": 99960701,
+      "vsize": 1965
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "padre en cero + hijo que paga exacto",
+    "base": 10,
+    "txs": [
+     {
+      "entradas": 100000000,
+      "salidas": 100000000,
+      "vsize": 1965
+     },
+     {
+      "entradas": 100000000,
+      "salidas": 99960700,
+      "vsize": 1965
+     }
+    ],
+    "esperado": {
+     "quemado": 39300,
+     "propinas": 0
+    }
+   },
+   {
+    "nombre": "otra tx del bloque cubre a la que no paga",
+    "base": 3,
+    "txs": [
+     {
+      "entradas": 5000,
+      "salidas": 5000,
+      "vsize": 1000
+     },
+     {
+      "entradas": 90000,
+      "salidas": 10000,
+      "vsize": 1000
+     }
+    ],
+    "esperado": {
+     "quemado": 6000,
+     "propinas": 74000
+    }
+   },
+   {
+    "nombre": "tarifa negativa aunque el total alcanzaría",
+    "base": 1,
+    "txs": [
+     {
+      "entradas": 1000,
+      "salidas": 1001,
+      "vsize": 100
+     },
+     {
+      "entradas": 1000000,
+      "salidas": 0,
+      "vsize": 100
+     }
+    ],
+    "esperado": "BadAmounts"
+   },
+   {
+    "nombre": "base mínima, tx de 1 vbyte",
+    "base": 1,
+    "txs": [
+     {
+      "entradas": 1,
+      "salidas": 0,
+      "vsize": 1
+     }
+    ],
+    "esperado": {
+     "quemado": 1,
+     "propinas": 0
+    }
+   },
+   {
+    "nombre": "aleatorio 0",
+    "base": 105,
+    "txs": [
+     {
+      "entradas": 26884024,
+      "salidas": 26616160,
+      "vsize": 1903
+     },
+     {
+      "entradas": 912672933,
+      "salidas": 911166023,
+      "vsize": 11733
+     },
+     {
+      "entradas": 465637534,
+      "salidas": 462931121,
+      "vsize": 16852
+     },
+     {
+      "entradas": 612116913,
+      "salidas": 610298304,
+      "vsize": 15392
+     },
+     {
+      "entradas": 105930943,
+      "salidas": 105842869,
+      "vsize": 1049
+     }
+    ],
+    "esperado": {
+     "quemado": 4927545,
+     "propinas": 1460325
+    }
+   },
+   {
+    "nombre": "aleatorio 1",
+    "base": 100,
+    "txs": [
+     {
+      "entradas": 266864462,
+      "salidas": 266345405,
+      "vsize": 3046
+     },
+     {
+      "entradas": 461572831,
+      "salidas": 460942594,
+      "vsize": 3759
+     },
+     {
+      "entradas": 814343424,
+      "salidas": 811374592,
+      "vsize": 16567
+     },
+     {
+      "entradas": 544537384,
+      "salidas": 543597545,
+      "vsize": 7243
+     },
+     {
+      "entradas": 884549698,
+      "salidas": 883547427,
+      "vsize": 14838
+     }
+    ],
+    "esperado": {
+     "quemado": 4545300,
+     "propinas": 1514936
+    }
+   },
+   {
+    "nombre": "aleatorio 2",
+    "base": 27,
+    "txs": [
+     {
+      "entradas": 814559606,
+      "salidas": 814361333,
+      "vsize": 13567
+     },
+     {
+      "entradas": 588173454,
+      "salidas": 588033847,
+      "vsize": 8737
+     },
+     {
+      "entradas": 454154257,
+      "salidas": 454013354,
+      "vsize": 6718
+     },
+     {
+      "entradas": 966146087,
+      "salidas": 965619315,
+      "vsize": 16668
+     },
+     {
+      "entradas": 796222789,
+      "salidas": 795982834,
+      "vsize": 5437
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "aleatorio 3",
+    "base": 46,
+    "txs": [
+     {
+      "entradas": 642115093,
+      "salidas": 641839794,
+      "vsize": 5004
+     }
+    ],
+    "esperado": {
+     "quemado": 230184,
+     "propinas": 45115
+    }
+   },
+   {
+    "nombre": "aleatorio 4",
+    "base": 60,
+    "txs": [
+     {
+      "entradas": 500387508,
+      "salidas": 499088549,
+      "vsize": 14584
+     },
+     {
+      "entradas": 726618606,
+      "salidas": 725593297,
+      "vsize": 11911
+     },
+     {
+      "entradas": 373571541,
+      "salidas": 371303921,
+      "vsize": 19065
+     },
+     {
+      "entradas": 9801225,
+      "salidas": 9271683,
+      "vsize": 6547
+     },
+     {
+      "entradas": 754499171,
+      "salidas": 753560345,
+      "vsize": 11876
+     }
+    ],
+    "esperado": {
+     "quemado": 3838980,
+     "propinas": 2221276
+    }
+   },
+   {
+    "nombre": "aleatorio 5",
+    "base": 32,
+    "txs": [
+     {
+      "entradas": 97644662,
+      "salidas": 97281026,
+      "vsize": 9675
+     },
+     {
+      "entradas": 335259384,
+      "salidas": 334671159,
+      "vsize": 18811
+     },
+     {
+      "entradas": 463155414,
+      "salidas": 463109667,
+      "vsize": 1233
+     },
+     {
+      "entradas": 593717855,
+      "salidas": 592944000,
+      "vsize": 18829
+     }
+    ],
+    "esperado": {
+     "quemado": 1553536,
+     "propinas": 217927
+    }
+   },
+   {
+    "nombre": "aleatorio 6",
+    "base": 145,
+    "txs": [
+     {
+      "entradas": 523525740,
+      "salidas": 519492319,
+      "vsize": 18350
+     },
+     {
+      "entradas": 955176371,
+      "salidas": 951624307,
+      "vsize": 13849
+     },
+     {
+      "entradas": 397974271,
+      "salidas": 396823461,
+      "vsize": 4568
+     },
+     {
+      "entradas": 420546282,
+      "salidas": 420491347,
+      "vsize": 505
+     },
+     {
+      "entradas": 197230306,
+      "salidas": 195600742,
+      "vsize": 19706
+     }
+    ],
+    "esperado": {
+     "quemado": 8261810,
+     "propinas": 2158984
+    }
+   },
+   {
+    "nombre": "aleatorio 7",
+    "base": 150,
+    "txs": [
+     {
+      "entradas": 271942572,
+      "salidas": 269699407,
+      "vsize": 14982
+     },
+     {
+      "entradas": 872934727,
+      "salidas": 872550422,
+      "vsize": 1862
+     },
+     {
+      "entradas": 609894798,
+      "salidas": 607644649,
+      "vsize": 11634
+     },
+     {
+      "entradas": 939449024,
+      "salidas": 936727148,
+      "vsize": 11087
+     },
+     {
+      "entradas": 73089351,
+      "salidas": 70072488,
+      "vsize": 17587
+     },
+     {
+      "entradas": 953507835,
+      "salidas": 950020616,
+      "vsize": 15555
+     }
+    ],
+    "esperado": {
+     "quemado": 10906050,
+     "propinas": 3197527
+    }
+   },
+   {
+    "nombre": "aleatorio 8",
+    "base": 195,
+    "txs": [
+     {
+      "entradas": 216641617,
+      "salidas": 215020480,
+      "vsize": 8478
+     },
+     {
+      "entradas": 290865094,
+      "salidas": 290134200,
+      "vsize": 2499
+     }
+    ],
+    "esperado": {
+     "quemado": 2140515,
+     "propinas": 211516
+    }
+   },
+   {
+    "nombre": "aleatorio 9",
+    "base": 43,
+    "txs": [
+     {
+      "entradas": 816643883,
+      "salidas": 815558175,
+      "vsize": 13779
+     },
+     {
+      "entradas": 276752898,
+      "salidas": 276227961,
+      "vsize": 10220
+     },
+     {
+      "entradas": 842587017,
+      "salidas": 842044785,
+      "vsize": 11946
+     },
+     {
+      "entradas": 281580875,
+      "salidas": 281119009,
+      "vsize": 5736
+     },
+     {
+      "entradas": 93870431,
+      "salidas": 93170332,
+      "vsize": 12897
+     },
+     {
+      "entradas": 212975874,
+      "salidas": 212475174,
+      "vsize": 13968
+     }
+    ],
+    "esperado": {
+     "quemado": 2947478,
+     "propinas": 868064
+    }
+   },
+   {
+    "nombre": "aleatorio 10",
+    "base": 9,
+    "txs": [
+     {
+      "entradas": 715723737,
+      "salidas": 715460912,
+      "vsize": 18366
+     },
+     {
+      "entradas": 527032976,
+      "salidas": 526987233,
+      "vsize": 2836
+     },
+     {
+      "entradas": 295891160,
+      "salidas": 295687134,
+      "vsize": 16191
+     }
+    ],
+    "esperado": {
+     "quemado": 336537,
+     "propinas": 176057
+    }
+   },
+   {
+    "nombre": "aleatorio 11",
+    "base": 109,
+    "txs": [
+     {
+      "entradas": 586487446,
+      "salidas": 585728299,
+      "vsize": 4948
+     },
+     {
+      "entradas": 836299955,
+      "salidas": 834750365,
+      "vsize": 18401
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "aleatorio 12",
+    "base": 166,
+    "txs": [
+     {
+      "entradas": 88214490,
+      "salidas": 86304838,
+      "vsize": 18203
+     },
+     {
+      "entradas": 292956585,
+      "salidas": 290793030,
+      "vsize": 15216
+     },
+     {
+      "entradas": 229124778,
+      "salidas": 228779044,
+      "vsize": 2736
+     },
+     {
+      "entradas": 314199444,
+      "salidas": 313562484,
+      "vsize": 4924
+     },
+     {
+      "entradas": 351643909,
+      "salidas": 348925445,
+      "vsize": 13661
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "aleatorio 13",
+    "base": 90,
+    "txs": [
+     {
+      "entradas": 359993297,
+      "salidas": 359052906,
+      "vsize": 8827
+     },
+     {
+      "entradas": 83694503,
+      "salidas": 82505230,
+      "vsize": 7846
+     }
+    ],
+    "esperado": {
+     "quemado": 1500570,
+     "propinas": 629094
+    }
+   },
+   {
+    "nombre": "aleatorio 14",
+    "base": 113,
+    "txs": [
+     {
+      "entradas": 641381906,
+      "salidas": 641125303,
+      "vsize": 1303
+     },
+     {
+      "entradas": 762821072,
+      "salidas": 759444334,
+      "vsize": 17278
+     },
+     {
+      "entradas": 313556459,
+      "salidas": 313207775,
+      "vsize": 3042
+     },
+     {
+      "entradas": 266588736,
+      "salidas": 265451510,
+      "vsize": 15999
+     },
+     {
+      "entradas": 710590540,
+      "salidas": 708791767,
+      "vsize": 8257
+     },
+     {
+      "entradas": 763204159,
+      "salidas": 762716738,
+      "vsize": 6939
+     }
+    ],
+    "esperado": {
+     "quemado": 5968434,
+     "propinas": 1437011
+    }
+   },
+   {
+    "nombre": "aleatorio 15",
+    "base": 88,
+    "txs": [
+     {
+      "entradas": 42138490,
+      "salidas": 40993536,
+      "vsize": 18066
+     }
+    ],
+    "esperado": "FeeBelowBase"
+   },
+   {
+    "nombre": "aleatorio 16",
+    "base": 77,
+    "txs": [
+     {
+      "entradas": 789636608,
+      "salidas": 789116388,
+      "vsize": 5483
+     }
+    ],
+    "esperado": {
+     "quemado": 422191,
+     "propinas": 98029
+    }
+   },
+   {
+    "nombre": "aleatorio 17",
+    "base": 138,
+    "txs": [
+     {
+      "entradas": 750954558,
+      "salidas": 747018868,
+      "vsize": 16074
+     },
+     {
+      "entradas": 867448146,
+      "salidas": 864967132,
+      "vsize": 14120
+     },
+     {
+      "entradas": 518427420,
+      "salidas": 516351391,
+      "vsize": 9685
+     },
+     {
+      "entradas": 45176931,
+      "salidas": 42746319,
+      "vsize": 10014
+     }
+    ],
+    "esperado": {
+     "quemado": 6885234,
+     "propinas": 4038111
+    }
+   },
+   {
+    "nombre": "aleatorio 18",
+    "base": 74,
+    "txs": [
+     {
+      "entradas": 131103184,
+      "salidas": 129897656,
+      "vsize": 11649
+     },
+     {
+      "entradas": 263582977,
+      "salidas": 261407258,
+      "vsize": 17960
+     },
+     {
+      "entradas": 251354978,
+      "salidas": 250969330,
+      "vsize": 7323
+     }
+    ],
+    "esperado": {
+     "quemado": 2732968,
+     "propinas": 1033927
+    }
+   },
+   {
+    "nombre": "aleatorio 19",
+    "base": 53,
+    "txs": [
+     {
+      "entradas": 96246894,
+      "salidas": 95950705,
+      "vsize": 4750
+     },
+     {
+      "entradas": 680865575,
+      "salidas": 680161444,
+      "vsize": 7793
+     },
+     {
+      "entradas": 107013109,
+      "salidas": 106384620,
+      "vsize": 6966
+     }
+    ],
+    "esperado": {
+     "quemado": 1033977,
+     "propinas": 594832
+    }
+   }
+  ]
+ }
 }
