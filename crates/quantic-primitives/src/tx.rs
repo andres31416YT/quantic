@@ -67,8 +67,8 @@ pub struct TxIn {
 /// Salida.
 ///
 /// Una salida de valor 0 es un **commit** de commit-reveal (C13): no entra al UTXO,
-/// `commitment` es la clave `H("Quantic/commit-key" ‖ hash_hoja)` y `reveal` es
-/// `C = H("Quantic/commit" ‖ txid_reveal ‖ hash_hoja)`. Codificación: `valor ‖ commitment`, y
+/// `commitment` es la clave `H("QTC-COMMIT-KEY-v1" ‖ hash_hoja)` y `reveal` es
+/// `C = H("QTC-COMMIT-v1" ‖ txid_reveal ‖ hash_hoja)`. Codificación: `valor ‖ commitment`, y
 /// solo si el valor es 0, `‖ C` (48 B fijos). Decodificada, `reveal` es `Some` si y solo si el
 /// valor es 0; [`TxOut::is_well_formed`] lo comprueba en salidas armadas a mano.
 #[derive(Clone, Debug, PartialEq, Eq)]

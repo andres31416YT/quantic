@@ -1,7 +1,7 @@
 //! Firma híbrida de la hoja A: Schnorr BIP-340 **y** ML-DSA-87.
 //!
 //! Combinador no separable:
-//! 1. `d = SHA3-384("Quantic/hybrid-v1" ‖ pk_schnorr ‖ pk_mldsa ‖ msg)` — el resumen ata
+//! 1. `d = SHA3-384("QTC-HYB-MSG-v1" ‖ pk_schnorr ‖ pk_mldsa ‖ msg)` — el resumen ata
 //!    ambas llaves, así una firma no se puede reutilizar con otra pareja de llaves.
 //! 2. `σ_s = Schnorr.Sign(d[..32])`.
 //! 3. `σ_m = ML-DSA-87.Sign(d ‖ σ_s, ctx = "QTC-HYB-v1")` — ML-DSA cubre también la firma
@@ -11,8 +11,8 @@
 use crate::{CryptoError, hash::tagged, mldsa, schnorr};
 
 /// Contexto FIPS 204 de las firmas de gasto.
-pub const CTX: &[u8] = b"QTC-HYB-v1";
-const TAG: &str = "Quantic/hybrid-v1";
+pub const CTX: &[u8] = crate::hash::tags::HYB_CTX.as_bytes();
+const TAG: &str = crate::hash::tags::HYB_MSG;
 
 /// Llave pública híbrida (32 + 2592 bytes).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -34,7 +34,11 @@ impl Dir {
     }
     fn next(&mut self) -> (ChaCha20Poly1305, Nonce) {
         if self.counter > 0 && self.counter.is_multiple_of(REKEY_INTERVAL) {
-            self.key = kmac256::<32>(&self.key[..], b"QTC-P2P-rekey", &self.counter.to_le_bytes());
+            self.key = kmac256::<32>(
+                &self.key[..],
+                b"QTC-P2P-REKEY-v1",
+                &self.counter.to_le_bytes(),
+            );
         }
         let mut n = [0u8; 12];
         n[4..].copy_from_slice(&self.counter.to_le_bytes());

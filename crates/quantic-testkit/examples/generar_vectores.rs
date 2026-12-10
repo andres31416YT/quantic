@@ -6,7 +6,7 @@ fn main() {
     println!(
         "{{\n  \"sha3_384_empty\": \"{}\",\n  \"tagged_txid_abc\": \"{}\",\n  \"merkle_abc\": \"{}\"\n}}",
         sha3_384(b""),
-        tagged("Quantic/txid", &[b"abc"]),
+        tagged("QTC-TXID-v1", &[b"abc"]),
         merkle_root(&l)
     );
 }

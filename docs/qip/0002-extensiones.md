@@ -20,7 +20,7 @@ nueva entra por **soft fork**: se le dan reglas a una clase que hoy se ignora.
   creciente, `Σ len ≤ 4 096` bytes. Una tx de versión 1 no tiene extensiones. Su codificación,
   su txid y su sighash no cambian.
 - Las extensiones van en el **txid** y en la **firma**. Con `version ≥ 2`, el sighash usa la
-  etiqueta `QTC-SH-EXT-v1` (versión 1: `Quantic/sighash`, sin cambios) y termina con la misma
+  etiqueta `QTC-SH-EXT-v1` (versión 1: `QTC-SIGHASH-v1`, sin cambios) y termina con la misma
   codificación de las extensiones. Nadie puede cambiarlas sin invalidar las firmas, y una
   firma de un dominio nunca vale en el otro.
 - Una clase **desconocida se ignora** en consenso, pero pesa **completa** en vsize y en el

@@ -45,7 +45,7 @@ fn build(p: &ChainParams, time: u64, note: &[u8]) -> Block {
         }],
         outputs: vec![TxOut {
             value: Amount(subsidy(0)),
-            commitment: tagged("Quantic/genesis", &[note]),
+            commitment: tagged(quantic_crypto::hash::tags::GENESIS, &[note]),
             reveal: None,
         }],
         lock_time: 0,

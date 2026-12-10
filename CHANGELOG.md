@@ -163,6 +163,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Etiquetas de dominio en un solo formato, `QTC-<NOMBRE>-v1`** (hard fork, antes del génesis).
+  - Las 17 `Quantic/*` cambian: `Quantic/txid` → `QTC-TXID-v1`, `Quantic/sighash` →
+    `QTC-SIGHASH-v1`, `Quantic/hybrid-v1` → `QTC-HYB-MSG-v1`, `Quantic/checkpoint` →
+    `QTC-CKP-MSG-v1`, etc.
+  - `QTC-P2P-rekey` → `QTC-P2P-REKEY-v1`.
+  - `QNTCBLK:` (AuxPoW) no cambia.
+  - Las 26 quedan en `quantic_crypto::hash::tags::ALL`; la tabla completa está en
+    `docs/consensus-rules.md`.
+  - Nueva prueba `tests/etiquetas.rs`: falla si el código usa una etiqueta fuera del registro o
+    con otro formato, si se repite una, o si falta una fila en la tabla.
+  - Vectores regenerados: `hashes`, `commit_reveal`, `leaf_versions`, `policy_leaf`,
+    `tx_extensions` y `sighash_ext`.
+  - Nuevos generadores Python independientes para `hashes`, `commit_reveal` y `leaf_versions`.
+    Con las etiquetas viejas (`--etiquetas-viejas`) reproducen exactamente los archivos
+    anteriores.
 - `spec/vectors/leaf_versions.json`: los 5 casos de la versión `0x03` con datos que no forman
   una hoja de política pasan de "válida en consenso" a `BadWitness`. Es el efecto de asignar
   la versión.
@@ -185,7 +200,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   creadas por el propio bloque. Pruebas: `quantic-testkit/tests/utxo_mismo_bloque.rs` y la
   propiedad `quantic-chainstate/tests/utxo_propiedad.rs` (UTXO tras conectar y desconectar
   bloques al azar = UTXO recalculado desde cero).
-- `cargo deny`: serde 1.0.229, retirada de crates.io, pasa a 1.0.230.
+- `scripts/regtest-4-nodos.sh`: el anillo espera cada enlace `addnode` (n1→n2→n3→n4→n1), no
+  solo 2 conexiones por nodo; con dos conexiones en la misma dirección, el anillo podía quedar
+  incompleto y el trabajo `integration` fallaba de forma intermitente.
 - La mempool trataba una hoja de versión desconocida (rechazo de política) como firma
   inválida, y castigaba al par que la retransmitía. Ahora es `NonStandard`, sin castigo.
 - Sincronización: un nodo en descarga inicial podía quedarse parado para siempre en una red sin
@@ -232,12 +249,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
-- `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650: validación omitida
-  en `RawValue` y desborde de pila con entrada maliciosa; el RPC parsea JSON de afuera).
+- `serde_json` 1.0.154 → 1.0.157: RUSTSEC-2026-0649 (validación omitida en `RawValue`),
+  RUSTSEC-2026-0650 (un `Value` de entrada no confiable puede desbordar la pila; afecta al RPC,
+  que parsea JSON de afuera) y RUSTSEC-2026-0659. `serde` 1.0.229 (retirada de crates.io) →
+  1.0.230.
 - `ruint` >= 1.20 por RUSTSEC-2026-0220.
-- `serde_json` 1.0.154 → 1.0.157: RUSTSEC-2026-0650 (un `Value` de entrada no confiable puede
-  desbordar la pila; afecta al RPC), RUSTSEC-2026-0649 y RUSTSEC-2026-0659. `serde` 1.0.229
-  (retirada de crates.io) → 1.0.230.
 - CI: `cargo deny` diario sobre `main` (`deny-diario.yml`); si falla abre un issue `seguridad`.
 - Sincronización: el detector de atascos cortaba a la **única fuente útil** si había otro par
   conectado, aunque ese par no tuviera el bloque que faltaba. La descarga se frenaba hasta la

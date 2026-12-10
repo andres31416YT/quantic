@@ -49,27 +49,32 @@ pub fn sha256d(data: &[u8]) -> Hash32 {
 }
 
 /// Etiquetas de dominio usadas en todo el protocolo. Cambiar una es un hard fork.
+///
+/// Todas siguen el formato `QTC-<NOMBRE>-v1` (`<NOMBRE>` en mayúsculas, números y guiones) y
+/// ninguna se repite: lo comprueban `tags_tienen_formato_y_no_se_repiten` y, sobre todo el
+/// código, `quantic-testkit/tests/etiquetas.rs`. La única marca fuera de este registro es
+/// `QNTCBLK:`, el marcador AuxPoW en la coinbase de Bitcoin (S3), que no es una etiqueta de hash.
 pub mod tags {
     /// Id de transacción.
-    pub const TXID: &str = "Quantic/txid";
+    pub const TXID: &str = "QTC-TXID-v1";
     /// Id de transacción con testigo.
-    pub const WTXID: &str = "Quantic/wtxid";
+    pub const WTXID: &str = "QTC-WTXID-v1";
     /// Id de bloque.
-    pub const BLOCK: &str = "Quantic/block";
+    pub const BLOCK: &str = "QTC-BLOCK-v1";
     /// Nodo interno de árbol Merkle de transacciones.
-    pub const MERKLE: &str = "Quantic/merkle";
+    pub const MERKLE: &str = "QTC-MERKLE-v1";
     /// Hoja de gasto.
-    pub const LEAF: &str = "Quantic/leaf";
+    pub const LEAF: &str = "QTC-LEAF-v1";
     /// Nodo interno del árbol de hojas.
-    pub const BRANCH: &str = "Quantic/branch";
+    pub const BRANCH: &str = "QTC-BRANCH-v1";
     /// Mensaje firmado por una entrada.
-    pub const SIGHASH: &str = "Quantic/sighash";
+    pub const SIGHASH: &str = "QTC-SIGHASH-v1";
     /// Mensaje firmado por los custodios de checkpoints.
-    pub const CHECKPOINT: &str = "Quantic/checkpoint";
+    pub const CHECKPOINT: &str = "QTC-CKP-MSG-v1";
     /// Compromiso de commit-reveal.
-    pub const COMMIT: &str = "Quantic/commit";
+    pub const COMMIT: &str = "QTC-COMMIT-v1";
     /// Clave de commit-reveal: identifica la hoja sin revelarla.
-    pub const COMMIT_KEY: &str = "Quantic/commit-key";
+    pub const COMMIT_KEY: &str = "QTC-COMMIT-KEY-v1";
     /// Hash de una llave híbrida dentro de la hoja de política (0x03): la hoja guarda el hash,
     /// no la llave, y las llaves de quien no firma nunca se publican.
     pub const POLICY_KEY: &str = "QTC-POLICY-KEY-v1";
@@ -77,6 +82,78 @@ pub mod tags {
     /// extensiones. Separado de [`SIGHASH`]: una firma de versión 1 nunca vale en una versión
     /// ≥ 2, ni al revés.
     pub const SIGHASH_EXT: &str = "QTC-SH-EXT-v1";
+    /// Partes del sighash: salidas gastadas (outpoints) de todas las entradas.
+    pub const SH_PREVOUTS: &str = "QTC-SH-PREVOUTS-v1";
+    /// Partes del sighash: `sequence` de todas las entradas.
+    pub const SH_SEQUENCES: &str = "QTC-SH-SEQUENCES-v1";
+    /// Partes del sighash: salidas que gastan las entradas (montos y compromisos).
+    pub const SH_SPENT: &str = "QTC-SH-SPENT-v1";
+    /// Partes del sighash: salidas de la tx.
+    pub const SH_OUTPUTS: &str = "QTC-SH-OUTPUTS-v1";
+    /// Compromiso de la salida de la coinbase del génesis (nota del bloque).
+    pub const GENESIS: &str = "QTC-GENESIS-v1";
+    /// Resumen del mensaje de una firma híbrida (`d` en `hybrid.rs`).
+    pub const HYB_MSG: &str = "QTC-HYB-MSG-v1";
+    /// Contexto ML-DSA-87 de la firma híbrida.
+    pub const HYB_CTX: &str = "QTC-HYB-v1";
+    /// Contexto SLH-DSA de la hoja de recuperación (0x02).
+    pub const REC_CTX: &str = "QTC-REC-v1";
+    /// Contexto de las firmas de los custodios de checkpoints.
+    pub const CKP_CTX: &str = "QTC-CKP-v1";
+    /// Secreto compartido híbrido ML-KEM-1024 + X25519.
+    pub const KEM: &str = "QTC-KEM-v1";
+    /// Derivación de llaves del transporte P2P cifrado.
+    pub const P2P: &str = "QTC-P2P-v1";
+    /// Renovación de la llave del transporte P2P.
+    pub const P2P_REKEY: &str = "QTC-P2P-REKEY-v1";
+    /// Ids cortos de los bloques compactos.
+    pub const CMPCT: &str = "QTC-CMPCT-v1";
+    /// Muestreo de encabezados en la presincronización (no es consenso).
+    pub const PRESYNC: &str = "QTC-PRESYNC-v1";
+
+    /// Todas las etiquetas, para las pruebas de formato y unicidad.
+    pub const ALL: &[&str] = &[
+        TXID,
+        WTXID,
+        BLOCK,
+        MERKLE,
+        LEAF,
+        BRANCH,
+        SIGHASH,
+        CHECKPOINT,
+        COMMIT,
+        COMMIT_KEY,
+        POLICY_KEY,
+        SIGHASH_EXT,
+        SH_PREVOUTS,
+        SH_SEQUENCES,
+        SH_SPENT,
+        SH_OUTPUTS,
+        GENESIS,
+        HYB_MSG,
+        HYB_CTX,
+        REC_CTX,
+        CKP_CTX,
+        KEM,
+        P2P,
+        P2P_REKEY,
+        CMPCT,
+        PRESYNC,
+    ];
+
+    /// ¿`t` tiene el formato `QTC-<NOMBRE>-v1`?
+    pub fn well_formed(t: &str) -> bool {
+        let Some(name) = t.strip_prefix("QTC-").and_then(|r| r.strip_suffix("-v1")) else {
+            return false;
+        };
+        !name.is_empty()
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && !name.contains("--")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+    }
 }
 
 /// Raíz Merkle con separación de dominio y sin la ambigüedad de duplicar el último
@@ -102,6 +179,27 @@ pub fn merkle_root(leaves: &[Hash48]) -> Hash48 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tags_tienen_formato_y_no_se_repiten() {
+        let mut seen = std::collections::HashSet::new();
+        for t in tags::ALL {
+            assert!(tags::well_formed(t), "{t} no es QTC-<NOMBRE>-v1");
+            assert!(seen.insert(*t), "{t} repetida");
+        }
+        // Armadas con `concat!` para que la prueba que recorre el código no las tome por usos.
+        for bad in [
+            concat!("Quantic", "/txid"),
+            concat!("QT", "C-P2P-rekey"),
+            concat!("QT", "C--v1"),
+            concat!("QT", "C-A-v2"),
+            concat!("QT", "C-a-v1"),
+            concat!("QT", "C--A-v1"),
+        ] {
+            assert!(!tags::well_formed(bad), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

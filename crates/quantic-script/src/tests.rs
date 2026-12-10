@@ -222,7 +222,7 @@ fn sighash_v2_cubre_las_extensiones() {
             &[
                 &1u32.to_le_bytes(),
                 &quantic_crypto::hash::tagged(
-                    "Quantic/sh-prevouts",
+                    "QTC-SH-PREVOUTS-v1",
                     &[&{
                         let mut b = Vec::new();
                         for i in &v1.inputs {
@@ -233,7 +233,7 @@ fn sighash_v2_cubre_las_extensiones() {
                 )
                 .0,
                 &quantic_crypto::hash::tagged(
-                    "Quantic/sh-sequences",
+                    "QTC-SH-SEQUENCES-v1",
                     &[&{
                         let mut b = Vec::new();
                         for i in &v1.inputs {
@@ -244,7 +244,7 @@ fn sighash_v2_cubre_las_extensiones() {
                 )
                 .0,
                 &quantic_crypto::hash::tagged(
-                    "Quantic/sh-spent",
+                    "QTC-SH-SPENT-v1",
                     &[&{
                         let mut b = Vec::new();
                         for o in &spent {
@@ -254,7 +254,7 @@ fn sighash_v2_cubre_las_extensiones() {
                     }]
                 )
                 .0,
-                &quantic_crypto::hash::tagged("Quantic/sh-outputs", &[&v1.outputs.to_bytes()]).0,
+                &quantic_crypto::hash::tagged("QTC-SH-OUTPUTS-v1", &[&v1.outputs.to_bytes()]).0,
                 &v1.lock_time.to_le_bytes(),
                 &0u32.to_le_bytes(),
                 &lh.0,
