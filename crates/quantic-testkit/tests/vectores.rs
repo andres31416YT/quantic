@@ -455,13 +455,13 @@ fn vectores_de_costo_por_firma() {
     }
 }
 
-/// Cartera: ruta `m/44'/moneda'/cuenta'/cambio'/índice'`, todo endurecido, con KMAC256. Los
-/// valores salen de un generador Python independiente (`spec/vectors/generadores/cartera.py`).
-/// No es consenso: si cambian, cambian todas las direcciones de todas las carteras.
+/// Cartera: SLIP-0021 + SLIP-0027 (`docs/cartera.md`). Los valores salen de un generador Python
+/// independiente (`spec/vectors/generadores/cartera.py`). No es consenso: si cambian, cambian
+/// todas las direcciones de todas las carteras.
 #[test]
 fn vectores_de_cartera() {
-    use quantic_crypto::{kdf, mldsa, schnorr, slhdsa};
-    use quantic_wallet::{Bip44Path, Wallet};
+    use quantic_crypto::{mldsa, schnorr, slhdsa, slip21::Node};
+    use quantic_wallet::{Wallet, WalletPath};
 
     fn h<const N: usize>(s: &serde_json::Value) -> [u8; N] {
         hex::decode(s.as_str().unwrap())
@@ -469,12 +469,14 @@ fn vectores_de_cartera() {
             .try_into()
             .unwrap()
     }
+    fn u(v: &serde_json::Value) -> u32 {
+        u32::try_from(v.as_u64().unwrap()).unwrap()
+    }
 
     let v: serde_json::Value =
         serde_json::from_str(include_str!("../../../spec/vectors/cartera.json")).unwrap();
-    assert_eq!(v["etiquetas"]["raiz"], "QTC-WALLET-MASTER-v1");
-    assert_eq!(v["etiquetas"]["hijo"], "QTC-WALLET-CKD-v1");
-    assert_eq!(v["etiquetas"]["llave"], "QTC-WALLET-KEY-v1");
+    assert_eq!(v["aplicacion"], "QTC-WALLET-v1");
+    assert_eq!(v["tipo_de_direccion"], "qt-v1");
     let semillas = v["semillas"].as_array().unwrap();
     assert_eq!(semillas.len(), 2);
     let mut casos_vistos = 0;
@@ -485,29 +487,131 @@ fn vectores_de_cartera() {
             .unwrap()
             .to_seed(clave);
         assert_eq!(seed, h::<64>(&s["semilla_bip39"]));
-        let raiz = kdf::wallet_master(&seed);
-        assert_eq!(*raiz, h::<64>(&s["raiz"]));
+        let m = Node::master(&seed);
+        assert_eq!(*m.as_bytes(), h::<64>(&s["m"]));
         let w = Wallet::from_mnemonic(frase, clave).unwrap();
         for c in s["casos"].as_array().unwrap() {
-            let ruta: Bip44Path = c["ruta"].as_str().unwrap().parse().unwrap();
+            let ruta = WalletPath::new(
+                u(&c["moneda"]),
+                u(&c["cuenta"]),
+                u(&c["cambio"]),
+                u(&c["indice"]),
+            )
+            .unwrap();
             assert_eq!(ruta.to_string(), c["ruta"].as_str().unwrap());
             // Nodos intermedios, nivel por nivel, cuando el vector los trae.
-            if let Some(nodos) = c.get("nodos") {
-                let mut n = raiz.clone();
-                for (nivel, esperado) in ruta.levels().iter().zip(nodos.as_array().unwrap()) {
-                    n = kdf::child(&n, *nivel).unwrap();
-                    assert_eq!(*n, h::<64>(esperado), "{ruta}: nivel {nivel:#x}");
+            if let Some(nodos) = c.get("nodos_ml_dsa_87") {
+                let mut n = m.clone();
+                let mut etiquetas: Vec<String> = ruta.labels("ML-DSA-87").to_vec();
+                etiquetas.push("seed".into());
+                let nodos = nodos.as_array().unwrap();
+                assert_eq!(nodos.len(), etiquetas.len());
+                for (e, esperado) in etiquetas.iter().zip(nodos) {
+                    assert_eq!(esperado["etiqueta"], e.as_str());
+                    n = n.child(e.as_bytes());
+                    assert_eq!(*n.as_bytes(), h::<64>(&esperado["nodo"]), "{ruta}: {e}");
                 }
             }
-            // La cartera produce exactamente esas llaves.
+            // Cada insumo, y las llaves que arma la cartera con ellos.
+            let ml = h::<32>(&c["ML-DSA-87"]["seed"]);
+            assert_eq!(*w.mldsa_seed(&ruta), ml, "{ruta}: ML-DSA-87");
+            let slh = &c["SLH-DSA-SHA2-256s"];
+            let mut slh_seed = [0u8; 96];
+            slh_seed[..32].copy_from_slice(&h::<32>(&slh["SK.seed"]));
+            slh_seed[32..64].copy_from_slice(&h::<32>(&slh["SK.prf"]));
+            slh_seed[64..].copy_from_slice(&h::<32>(&slh["PK.seed"]));
+            assert_eq!(
+                *w.slh_seed(&ruta, slhdsa::Params::Sha2_256s),
+                slh_seed,
+                "{ruta}: SLH-DSA"
+            );
+            let (sk, intento) = w.schnorr_key(&ruta).unwrap();
+            assert_eq!(
+                u64::from(intento),
+                c["BIP-340"]["intento"].as_u64().unwrap()
+            );
+            let esperado = schnorr::SecretKey::from_bytes(&h::<32>(&c["BIP-340"]["sk"])).unwrap();
+            assert_eq!(sk.public(), esperado.public(), "{ruta}: BIP-340");
             let k = w.keys(&ruta, slhdsa::Params::Sha2_256s).unwrap();
-            let sk = schnorr::SecretKey::from_bytes(&h::<32>(&c["schnorr"])).unwrap();
-            assert_eq!(k.hybrid.schnorr.public(), sk.public(), "{ruta}: schnorr");
-            let mk = mldsa::SecretKey::from_seed(&h::<32>(&c["mldsa"]));
-            assert_eq!(k.hybrid.mldsa.public(), mk.public(), "{ruta}: mldsa");
-            assert_eq!(*k.slh_seed, h::<96>(&c["slhdsa"]), "{ruta}: slhdsa");
+            assert_eq!(k.hybrid.schnorr.public(), esperado.public());
+            assert_eq!(
+                k.hybrid.mldsa.public(),
+                mldsa::SecretKey::from_seed(&ml).public()
+            );
+            assert_eq!(*k.slh_seed, slh_seed);
             casos_vistos += 1;
         }
     }
     assert_eq!(casos_vistos, 12);
+}
+
+/// Vectores oficiales de SLIP-0027 (`spec/vectors/externos/slip-0027.json`, copia sin cambios de
+/// `satoshilabs/slips`). Todos los valores de entrada salen de nuestra SLIP-0021; en los
+/// esquemas que usamos, además, la llave pública coincide (`public_key_hash` = SHA-256).
+#[test]
+fn vectores_externos_slip_0027() {
+    use quantic_crypto::{hash::sha256, mldsa, slhdsa, slip21::Node};
+
+    // Semilla BIP-39 de "all all … all" (12 palabras), sin contraseña: la de SLIP-0021/0027.
+    let s = bip39::Mnemonic::parse_in(bip39::Language::English, ["all"; 12].join(" "))
+        .unwrap()
+        .to_seed("");
+    let m = Node::master(&s);
+    let v: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../spec/vectors/externos/slip-0027.json"
+    ))
+    .unwrap();
+    let (mut casos, mut insumos, mut llaves) = (0, 0, 0);
+    for c in v.as_array().unwrap() {
+        let path: Vec<&str> = c["path"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        let nodo = m.path(&path);
+        let mut valores = std::collections::BTreeMap::new();
+        for (etiqueta, valor) in c["input_values"].as_object().unwrap() {
+            let esperado = hex::decode(valor.as_str().unwrap()).unwrap();
+            let k = nodo.child(etiqueta.as_bytes());
+            assert_eq!(
+                k.key()[..esperado.len()],
+                esperado[..],
+                "{}: {etiqueta}",
+                c["description"]
+            );
+            valores.insert(etiqueta.as_str(), esperado);
+            insumos += 1;
+        }
+        let pk = match c["scheme"].as_str().unwrap() {
+            "ML-DSA-87" => {
+                let seed: [u8; 32] = valores["seed"].clone().try_into().unwrap();
+                Some(mldsa::SecretKey::from_seed(&seed).public())
+            }
+            esquema @ ("SLH-DSA-SHA2-256s" | "SLH-DSA-SHA2-192s") => {
+                let p = if esquema.ends_with("256s") {
+                    slhdsa::Params::Sha2_256s
+                } else {
+                    slhdsa::Params::Sha2_192s
+                };
+                let mut seed = [0u8; 96];
+                for (chunk, l) in seed.chunks_mut(p.n()).zip(["SK.seed", "SK.prf", "PK.seed"]) {
+                    chunk.copy_from_slice(&valores[l]);
+                }
+                Some(slhdsa::public_from_seed(p, &seed))
+            }
+            _ => None,
+        };
+        if let Some(pk) = pk {
+            assert_eq!(
+                hex::encode(sha256(&pk)),
+                c["public_key_hash"].as_str().unwrap(),
+                "{}",
+                c["description"]
+            );
+            llaves += 1;
+        }
+        casos += 1;
+    }
+    assert_eq!((casos, insumos, llaves), (148, 346, 3));
 }

@@ -182,6 +182,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Cartera: derivación SLIP-0021 + SLIP-0027 (reemplaza el KMAC256 propio de #64; ADR 0007).**
+  - Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/<esquema>/cambio/índice/<insumo>`, con
+    SLIP-0021 sin variantes (HMAC-SHA512) y los esquemas de SLIP-0027: `"ML-DSA-87"` (`"seed"`)
+    y `"SLH-DSA-SHA2-256s"` (`"SK.seed"`, `"SK.prf"`, `"PK.seed"`, en vez de una semilla de
+    96 B). Schnorr usa la extensión `"BIP-340"/…/"sk"/intento`, con reintento si el candidato
+    es 0 o ≥ n.
+  - Frase de 24 palabras, ML-DSA-87 y SLH-DSA-SHA2-256s sin cambios. Moneda: 9733 en mainnet
+    y 1 en las redes de prueba.
+  - `Bip44Path` pasa a `WalletPath`; `quantic-cli address` imprime la ruta en stderr.
+  - Etiquetas: sale la derivación KMAC256 de la cartera con sus tres etiquetas y entra
+    `QTC-WALLET-v1` (etiqueta de aplicación SLIP-0021).
+  - Vectores: `spec/vectors/cartera.json`, regenerado por `cartera.py`, que ahora solo usa
+    `hmac` y `hashlib`. Además, los oficiales de SLIP-0027 en `spec/vectors/externos/`: se
+    reproducen sus 346 valores de entrada y los hashes de llave pública de ML-DSA-87 y SLH-DSA.
+  - **Cambian otra vez todas las direcciones derivadas de una frase.** No hay génesis ni fondos.
+    No es consenso.
 - **Cartera: ruta estilo BIP-44, todo endurecido (`docs/cartera.md`).** Las llaves salen de
   `m/44'/moneda'/cuenta'/cambio'/índice'`: un paso KMAC256 por nivel, sin BIP-32 ni secp256k1, y
   sin derivación pública ni xpub.

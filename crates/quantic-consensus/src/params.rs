@@ -84,7 +84,7 @@ pub struct ChainParams {
     pub emergency_from_height: Option<u64>,
     /// Conjunto SLH-DSA de la hoja de recuperación estándar (S6).
     pub recovery_params: slhdsa::Params,
-    /// Tipo de moneda de la ruta de la cartera `m/44'/moneda'/…` (SLIP-0044). No es consenso.
+    /// Tipo de moneda (SLIP-0044) de la ruta de la cartera `m/"QTC-WALLET-v1"/moneda/…`. No es consenso.
     pub bip44_coin_type: u32,
 }
 

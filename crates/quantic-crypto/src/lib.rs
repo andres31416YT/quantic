@@ -13,6 +13,7 @@ pub mod mldsa;
 pub mod rng;
 pub mod schnorr;
 pub mod slhdsa;
+pub mod slip21;
 
 #[cfg(test)]
 mod kat;

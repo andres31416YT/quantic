@@ -222,7 +222,8 @@ génesis.
 
 Un hash etiquetado es `SHA3-384(largo de la etiqueta en 1 byte ‖ etiqueta ‖ datos)`. Los
 contextos de firma (`ctx` de ML-DSA y SLH-DSA) y las derivaciones KMAC/SHA3-256 usan la
-etiqueta tal cual.
+etiqueta tal cual. La etiqueta de la cartera es una etiqueta de ruta SLIP-0021: sus bytes ASCII
+son el primer nivel de la ruta.
 
 | Etiqueta | Uso | Consenso | Antes |
 |---|---|---|---|
@@ -252,9 +253,7 @@ etiqueta tal cual.
 | `QTC-P2P-REKEY-v1` | renovación de la llave del transporte | no (P2P) | `QTC-P2P-rekey` |
 | `QTC-CMPCT-v1` | ids cortos de los bloques compactos | no (P2P) | sin cambio |
 | `QTC-PRESYNC-v1` | muestreo de encabezados en la presincronización | no (nodo) | `Quantic/presync` |
-| `QTC-WALLET-MASTER-v1` | raíz de la cartera desde la semilla BIP-39 (`docs/cartera.md`) | no (cartera) | `Quantic wallet v1` |
-| `QTC-WALLET-CKD-v1` | hijo endurecido de la cartera, un nivel de la ruta por paso | no (cartera) | (nueva) |
-| `QTC-WALLET-KEY-v1` | material de llave de un nodo hoja (Schnorr, ML-DSA, SLH-DSA) | no (cartera) | `Quantic wallet v1` |
+| `QTC-WALLET-v1` | etiqueta de aplicación SLIP-0021: primer nivel de toda ruta de la cartera (`docs/cartera.md`) | no (cartera) | reemplaza a las tres etiquetas de la derivación KMAC256 propia, retirada |
 
 `QNTCBLK:` no es una etiqueta de hash: es el marcador AuxPoW que va una vez en la coinbase de
 Bitcoin (S3, C6), y no cambia.

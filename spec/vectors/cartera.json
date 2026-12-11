@@ -1,59 +1,161 @@
 {
-  "descripcion": "Ruta de la cartera m/44'/moneda'/cuenta'/cambio'/índice', todo endurecido, con KMAC256 (docs/cartera.md). Frases de prueba: no usar con fondos reales.",
-  "etiquetas": {
-    "raiz": "QTC-WALLET-MASTER-v1",
-    "hijo": "QTC-WALLET-CKD-v1",
-    "llave": "QTC-WALLET-KEY-v1"
-  },
+  "descripcion": "Cartera de Quantic: SLIP-0021 + SLIP-0027, rutas m/\"QTC-WALLET-v1\"/moneda/cuenta/\"qt-v1\"/esquema/cambio/índice/insumo (docs/cartera.md). BIP-340 es una extensión de Quantic. Frases de prueba: no usar con fondos reales.",
+  "aplicacion": "QTC-WALLET-v1",
+  "tipo_de_direccion": "qt-v1",
   "semillas": [
     {
       "frase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
       "contrasena": "",
       "semilla_bip39": "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
-      "raiz": "a58df89046fc5703ae4c6b7165fdd62024d889a77cccc02bc5997fbfbcbefd887f59aa1766ef28c02af2f1b3cc64556baa9fb0bb00d756e16a1e3d1fd1786332",
+      "m": "a042d3a8eb4589d786c23f70bd39205d1365f5010f8b216b1581b3a322ecc3ac33fff5b5b80ba53cf44ec884c0293089bd1aaac4684601e1e6b81084577b0813",
       "casos": [
         {
-          "ruta": "m/44'/9733'/0'/0'/0'",
-          "nodos": [
-            "c1bc43be7d3d3b3c71f352615d63e1a5f7be2bfdf35ebe946ae52faf07d8e1b4f3b013fdfe45d21b0a6798314763e3b65c4437beee690b80c77d1361fb4f8c0c",
-            "25ea3dca0581aa4e3c7432a98fad8d2b2cc9deeb48a7780d264a9c0f2edb68eb1169938c9bfc171a4ce7138ef3302ba2f3e10920a038c0bbb1fa6456212d5bfe",
-            "605540afd5299880d7698cebde2ab5ae0f46a213d815537a19f3f59bbd283c03ac36c7e0583f7fb4f8d14a08330bedc90af3c7c4c1c6828e58c54b0a81d01791",
-            "9169b099a3d69f1299ca567182caaceedd0f42b30f00c316370a43d175641cc360ac5772743a94396d822fea0af41f215b1aa19d2e1f9411f15490eec43c4671",
-            "8ebd8e1012fe2952db1833b68d3da2220ef6eeabb41063e0064270f0232af8ec04f3fa11056d2081788ede8788e0614f20e57b450780c651196a15f8a936b6e6"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 0,
+          "nodos_ml_dsa_87": [
+            {
+              "etiqueta": "QTC-WALLET-v1",
+              "nodo": "90dfb871e369bc9d53c811c415efe769f21a133782c7294054d6cb879174d08894034191bf359640cbdd795aab1f8387c8f0bb5ade6128eaf13a9a8a452a47a4"
+            },
+            {
+              "etiqueta": "9733",
+              "nodo": "3f7cd84310ddeb05ed9a35ca03d5a3f54e48bd95bd6f3a1529bb04655cd3de35c9af4f2db787730a4c85df7d32cd408bd048e1a9e734164c87383aceb7007281"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "cadd85a12f47fec3d968af53cada1267ab8be7ccc2f090d6b515d8b6bc7de15e3f8a9a970928ff1438ca760ca79472e3ae46eb6f9d35b18d82485fbd02a803d1"
+            },
+            {
+              "etiqueta": "qt-v1",
+              "nodo": "cdaaafff352ee90d8b599b268e2bd59e4f285b4538d4ea4cf5f3f9643855e19a3be7cbc341ba86d69d3b1bb420ba1f07d6ea2c57c83c559bbb5d3c9cbd5b91d5"
+            },
+            {
+              "etiqueta": "ML-DSA-87",
+              "nodo": "840aa115095f51977e35012ed73dc15c0e48a9c64e907dda5918f3fd640394f261ecf7566736357e2883e1e8cd5a6ef974169444dbc216cbbce7ece772f25661"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "c9bef971543878bf31500f9352f2eac9cbe5f3b77ff070536761eb3d0a22d49e3d31cf6e5cebef988c43ce607eb7b448c49e156c0529d6085fb3463f5b442209"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "6e0efe0a7642ca137f95fa0535fd4fdfcacd8165f96ca4de1126c905e18297881d05b15a210c29c206158c33362222efdd1e0f7c21097c0ce44631143bc3904a"
+            },
+            {
+              "etiqueta": "seed",
+              "nodo": "255bc173d72cee07a4545b1394004ff9997e73b8b05d9bb0290fcfcafa481e527641856714109725a0ceae3930428fa95301b46040dbab6ad5b4e551da12637f"
+            }
           ],
-          "schnorr": "c258925c00473bbe803f416219bf58edb7a2da64e88becf28938422bdbe87aaa",
-          "mldsa": "64e1679aaed8781e5dc9cc36b63cfc3124ef6be68284ff440b8ebb2650ad775e",
-          "slhdsa": "6327dcc47a18602c33e103ea950baac2a0d064ecb8f6251c61cabf5eb3f9cb74845a0fd92a653a528973aac5c71fe0aa402c2b28e6d60bf73c5f51b868319792903a1494711157c96f1d70675a71037021886825a813c0ba11dcf31a39fdb8e3"
+          "ML-DSA-87": {
+            "seed": "7641856714109725a0ceae3930428fa95301b46040dbab6ad5b4e551da12637f"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "f6c46791d9d4bc02bb9d8a54ca3242491a5ce21c4195aaecaa217bb43ccd95d3",
+            "SK.prf": "84914f9d74b1a920678c0761a10bb892225f4c2d5f2fc027e4a601e00fd24902",
+            "PK.seed": "70ff7be5506df171ff617f01eef2b4a3801fdfcaa09d0978402ee14c1b2983ed"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "72491df2d931910a9f4ee450588a97746a6f475cfcc5ff179ff566b913f6b501"
+          }
         },
         {
-          "ruta": "m/44'/9733'/0'/0'/1'",
-          "schnorr": "06cb09ef015cbb2f12d4edee850b714310ed9d368f7d1c707d9bde3b2ebe38fa",
-          "mldsa": "471d2c808ee4caef335c45a24573447dae3b0d213d7fe0096bf3ce58a2404e08",
-          "slhdsa": "a01c7d63bcb0da66f5e6b2304d4bb925e28fae80fe1a29a0e25338b4237fd2c98f6a08b4a2b72dfc4385ff9b4a16658bbe562c3a9dbbeeb867d080d3fefeee871f2b9dbf6ab619f494acb008cfc2716c09729690534142c3a304ed970a0ad206"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"0\"/\"1\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 1,
+          "ML-DSA-87": {
+            "seed": "0cfa62bcb3a5a9ef4a7609682065415bbcc922d87c33dfdac89686d43cc0f8b1"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "178021687317b0b3e961df92e08a850885d338aa22b2ebaf16faac567afcc67c",
+            "SK.prf": "cdcb811637f544e824917a28d4fa0514d70ebc7be07441ce0697235e4c7d7286",
+            "PK.seed": "dd0a20a19df478ed4e7c5c6b2e79a3392db3773d3a4ec069d64a9397e80d00a5"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "d9f05f9454011c917eac7220cfcae9cffab5f24772d68e4e67026d6da226d2a7"
+          }
         },
         {
-          "ruta": "m/44'/9733'/0'/1'/0'",
-          "schnorr": "ee4af8c0bc35d11e8bb26a5b8fa6267bac41dd3802c3d81864186c6cf30da57b",
-          "mldsa": "ac81e49550ec3657507057a12385dd928dac4edfeb0a38273665191e586fc6bb",
-          "slhdsa": "f7d03279b14c99558798a521ea05a1eb1555a4e45754e74c53732e00155fd756fd7dc51d17954b35702f65b5ba5ca9074053b525705c773b1a1dba23df48e98e21e95cf2aea363e8e1625621f05f591572b168899aec6c458264899b6bf4e3fc"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"1\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 1,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "a8dbe7b24ead9728ac2ad19be079f0a685ca3a1ccd19cfbf609b7154dabe9c59"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "a9c3903e14aad44120b8dda168c1dfff1ad921e22301f10b0a037ba34bf68536",
+            "SK.prf": "d24b71880f5a385cfe7227123e9f9facd06d32eecb8523fcd04b7e4d5988caa1",
+            "PK.seed": "b4094a43e63b58dae7eedefa2cc84ca044e0a995e2e790d3b1985d53c0dbe194"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "060344b810a954f7053d4033055a21e4732e190b04d9cc74d9fb3e32d2c33a92"
+          }
         },
         {
-          "ruta": "m/44'/9733'/1'/0'/0'",
-          "schnorr": "74fbf778fd33becd935c25eede8df0f42a2c5b13aaaa74e8380b7f4d1271a816",
-          "mldsa": "520d119bf96d7a565b47d6dd7390b594aecb7ebfbdba0819597172aa1b88bab0",
-          "slhdsa": "5a542b3e47535a4885fdb9d5f9cac24bd72aa766c8f70eac33765f7d8d3515496902b2d287ec32b5632ff495ad4d58def67f9ae84d5477b0a770da564b097d78bf42b4b9323b2e5db95c8f6ebecc19d982e7002107ebe6cd65218d09f3c24b45"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"1\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 1,
+          "cambio": 0,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "f004ee4c8d73a94c981a11de5038e0fbfdce50e38cbcf55f3bda58cc601418cf"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "0421d2c89b572d4f436dd9b7b41c07ed046a02b11f675b9ab08f646c282d5ff1",
+            "SK.prf": "bee553f2468ef476f54bdfa1d33a633794312f0f9646575e3601e96bb9172f3d",
+            "PK.seed": "7c540b104b9b8e0cf20912435dee4d562068e1241782035b2700ebce63acca10"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "818462be3fe3b7fc67bc4f60363438f520a47971da87a9e9df95aac60d26a1b6"
+          }
         },
         {
-          "ruta": "m/44'/9733'/2147483647'/1'/2147483647'",
-          "schnorr": "140b96153b8bc5b4613aca141d534b6e446b9a9adebcde2517993f1940104075",
-          "mldsa": "4bd5da4ea73bfcc384d7f8e2b002b8f1e4e6502084ddbf25de8567ee79b2c790",
-          "slhdsa": "ad3f425e38dde6d26492ce65d116852c15409408c31c452bf421ff469d4c57e822a9ffac58a3b247cc2f1fdf1c75516640dc0ae03696ae09c7e0795342deaf9ba8b11d490a6f4852cc45af3fa97a7c918dd152894137b95b56d0bb9238c80a83"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"2147483647\"/\"qt-v1\"/…/\"1\"/\"2147483647\"",
+          "moneda": 9733,
+          "cuenta": 2147483647,
+          "cambio": 1,
+          "indice": 2147483647,
+          "ML-DSA-87": {
+            "seed": "26d32d493a4e99ace4941c8834e5c5b20fbb385b879c01b55a8a011a070664b3"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "5b1ea27e50dcb86c989e6eaa98307559f54b577bc9592e02f428035d8e003df5",
+            "SK.prf": "0c8105d9b116600bfb54ba706df2a72a405b35b24ca16f2632858f1d41276a8b",
+            "PK.seed": "151dc18587c8a4f79ee25e3d55106c2553d6b044c0c2caf6d0c7b31b1324b78c"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "20929844f9d5ace354d304beeee16fc642015cbc7ed510ec93ec46c395a2ae3b"
+          }
         },
         {
-          "ruta": "m/44'/1'/0'/0'/0'",
-          "schnorr": "c3c81468ffded592150001b938ccb7059469909ec5cb790d2238eb1d660e8e22",
-          "mldsa": "1cbda4450865998af3ee9b74c8569a1ee2bfb341137944afdad8df68ca43fd49",
-          "slhdsa": "7ee9d1db1472a8857c2a17d69340098c829ddd33cd4a9125067d1055d6fd68831cf582bd6f168858124a601bcbf01b347fd9eeab5dbc0dc1bb8da7fa819151d87486ed984b6688d5f97e776cc30f7b12a38d6060c8e089449f98cbb47f4a0aeb"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"1\"/\"0\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 1,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "145f5c26efe6b81c9d8f9eba3eff80e5a2a2f1a77d9af276856d5a97bf7de7b5"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "acc580adb1d8d2c9e5b3a2716d1122477dd6bdd3894f25327e4108d3c46368be",
+            "SK.prf": "7a833125e07ac1e53232425f0f679a71765807af3b775e1a41fe27312f5d9c46",
+            "PK.seed": "da106174fcb423eab418b1b72d7c52a01fb31693c99ce4c1ccd8a62b4732c679"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "d86b68da90f0e7fdcd1498fefdd837eb75f99e0bce83002765323a6776bec722"
+          }
         }
       ]
     },
@@ -61,50 +163,155 @@
       "frase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
       "contrasena": "QTC",
       "semilla_bip39": "297a407a8f015a3e5a47bb7560f0c726e6cc101397926dc16cb5cd35472341ad9fbbba0fe0a04882a932138ff497c51a9b9c3a2772b899acadbfb51eefc9b933",
-      "raiz": "fadc8953bc51a3463fcf91c48f4325a06d3ae04c702d005209606d2e0c8b42b9b09a5045f53f547d5e0a94144aff03779afb0df6d92e2813fdcf205033c31884",
+      "m": "bac1ec0c5f7768ba5bed870ef5568d4049fbc450cd03e26afd1b15e0fdb04e20c518e92fe77b1c8687d0e2c8b76f8c8fb55d7cf26d03137c1dd6b3eef14c34b5",
       "casos": [
         {
-          "ruta": "m/44'/9733'/0'/0'/0'",
-          "nodos": [
-            "febbad270623674f1300de18932d3a507878e2aaa9462b7363b247dc7d83c68f9e9a4de2d79d6e8985fdd50c1f152983587d09dd61bb160105fd241fb6618844",
-            "c43ad1bf5e605432e84395b897b62ee3e79eb3f405d3d046078f82d27f67a19947918521739a8e4dba113fae7384656b874d4f30eb6cc4645e093ed026aa483a",
-            "23b4fdd0afd3d2269660ad016cca06ad89d37026fad10a706163a38488809952d4c5c76af5e8fc1e8412568771b714a1af73b5b29bd6f247def8891f9deccd06",
-            "a79a1b34b766241c4244cc97b7e8eed87ae071495e11dd61f9ef2aa9db79ba7e0af600667d1b6427574c408977de953bbaa5e7b6121ea850a8b536a954fb9314",
-            "45c5c6e89f38cd86bf1a8e2dc811df2edb4ac8c0e12f05ac0f90358e23ae6fb773b2ff79137552864297576f1303f3d6d6118d2fcce221526f3d383dc5ab18e7"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 0,
+          "nodos_ml_dsa_87": [
+            {
+              "etiqueta": "QTC-WALLET-v1",
+              "nodo": "9136df70fdb45e893be8ac1fe8f2558aaf489ebea37ac582dc2cca63c08a321ab21b0ccb432db9abbbf01d5dad0555678232ac3bc53ef5b6598070675ddb2d7d"
+            },
+            {
+              "etiqueta": "9733",
+              "nodo": "24393273bd6bc522083f82a135d35b9295e25bb98f194e195c742e4f27b71f20886cccdd3f6eb4e59d89e9d9f1d245496dbdc0e25a09d2d8408909bd717e4c37"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "d708566c051ed61997e5f4524b6555c59c541a693c6ec7ec0b76028cf57af0ed6a84cf6c0f952236b9818446a096d0d078d47a43fca4bf97a1b4c55f0e5c8ce0"
+            },
+            {
+              "etiqueta": "qt-v1",
+              "nodo": "3845982e050b30aa4b0217e6d57ff49e459ae7d4803555e108dba31e3507222859158da5e9d53c82028023541fea2db63024368342c418c8bc543ea28ad6666e"
+            },
+            {
+              "etiqueta": "ML-DSA-87",
+              "nodo": "1f54b51e692a9ccb1d1d5b8976eebea1b8f7368dec78ea9079edbaddd75ed37b1f78486d48bd42aced7a55f7ab31164d78216d4621f39ab68d289ca3208f33f8"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "93aadc790efcfe20b0a9849ea890a246a57728f30363b09f1ff118db647ebefde55195cf36bfe54341f5bc41f5de53beb8cefb2b90e0ce9234331037b0270e88"
+            },
+            {
+              "etiqueta": "0",
+              "nodo": "9117b335c11d09057b513eae5d750f74103b4e13c0f15f941a6ee31af519f3054c411d5c2bb85ad99cc0c3efc34cfaf73407f622e58f97a6ec423eab611eb44f"
+            },
+            {
+              "etiqueta": "seed",
+              "nodo": "6bd81a5134930e7e2f599972de94127e3ab6ac9731794a2165b92c151316c27d6ab212dba15cedff6eeee1967fcd750572759c4e8f3083982e1f2e7ce95029b4"
+            }
           ],
-          "schnorr": "ffd6be5d3782077d6f4f15febcadab6f6bf0c18a302dbe41a4ecf0cf3224b3a5",
-          "mldsa": "0b00c7508fdb907c4a19b8a5752f171b6e1592885b37fe20d4eb9f2714e3af30",
-          "slhdsa": "7ae91b805d190f61747e8dc2839b753e489879c7fec643ce65af2bf650919f6bb7de68ca5e95a228630f2afdba3ea5030600b2cc3e9ef6540954156d977f5fe8fa47fb5d70acbcae8545906e7c4f2a0758afee7c0a91416e65222a0c7021fec5"
+          "ML-DSA-87": {
+            "seed": "6ab212dba15cedff6eeee1967fcd750572759c4e8f3083982e1f2e7ce95029b4"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "5e8cc524d3aae5eabc3c9468fb25312e78ade12a4cd055df74d5bd4a8221c2f8",
+            "SK.prf": "624e19b3dd3a89a620df2dd0df3ada3d8f2996eecf5c9ecc2d1e19e5e734748e",
+            "PK.seed": "170011a046597241bf4349823ac8863ecd4401d923dd7c4c47109a553c7c29d4"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "8dc1540d42cc4e956ce0f1b8ce0c90374ec6028d443d4a76a15034e54f42faf9"
+          }
         },
         {
-          "ruta": "m/44'/9733'/0'/0'/1'",
-          "schnorr": "9ecf0ea987f58c472d8419a82505040d36e3cebe4c70c3a21a8155fd347129d3",
-          "mldsa": "fb039cd49be29dcfb3a0ddf91bae8f50a121deafeaa984ac58d068a1f3320589",
-          "slhdsa": "d9b98d6149171f87b1bc645bf3ad0248e0ee27c766ace8c952d81d346aa94bbd74fa1d0596fb5d2ce17c1eca82fd9cab5e14edea49f13059a2d1731ff07b127418d257f8de6102e086c848c3475b7409b7bc4093b0afde295580877c62f6affe"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"0\"/\"1\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 1,
+          "ML-DSA-87": {
+            "seed": "0cca32ce0d3e384507d8a0275ecc00d178789fdc727e3a3d94e5e762ca2e1f7b"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "2bafc2190bd3029ed6f2eef71f5588b00fabcdcdad43ece6901f4e343d44f6a6",
+            "SK.prf": "13537d5904c8cfe6e79489af94e2e65abb7eae97af83f87d2a82ec46f73f52ec",
+            "PK.seed": "376bc32395647cd820ca77cf7b0b6dd05bc02c66f6fa07dbf364fec6f590cc9e"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "9867241a2b5105c3af923c0ab0dd14d0eede1137426f892bea15073b5e1187bd"
+          }
         },
         {
-          "ruta": "m/44'/9733'/0'/1'/0'",
-          "schnorr": "c843f81ff36a3cd769f958da29a0599bc15b1d458191d3e5da04dce3dc0ac076",
-          "mldsa": "39ced86a5e8aee1edfac34795bebe75f504170afbd126f3a8d50cbacfa61836d",
-          "slhdsa": "9c1d023fde0ee25d565896c116eeb0515454e0cca36d6c5addc5571487b0cad2c05e4a2b2ecf66151b77c4738bc75262b150e4790bd05502e61d935b3666e43b5d60141061255c4f269c74ce76fda0962059e36a15fcfbe904ddccbf3b673c74"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"0\"/\"qt-v1\"/…/\"1\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 0,
+          "cambio": 1,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "1b8144d56e4272181daf0a46f19333c3ff3c0e347ffcaa1c26f4e03372f15dcb"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "5943410104bb514ba633fc7af56917aa06e22dd6f8ba7e95bdaccca02fa84b96",
+            "SK.prf": "b289d586591bc052e251356ccc6744067a8ee3d0aa259fe9a367333723e758b7",
+            "PK.seed": "11d2a4d0f074ff6364c6ccb4fab6aec552bc0e263e1d00b4fb0850542e6405ea"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "f816d97fbd8a0ceee8d29f0e232a5b248f69f333812d2db7fe8286656be54ea4"
+          }
         },
         {
-          "ruta": "m/44'/9733'/1'/0'/0'",
-          "schnorr": "61c4e1a80e7ea84718f05ee7c52792c6b421243bdaf20afb2ee40ff7e35e61d8",
-          "mldsa": "401b35385c2c9a0cfc642e773f3c5020ce095725259525155a83bed32d9e2e0d",
-          "slhdsa": "83cb0a8554060f777bf089ed6eef8dfb7d52ade31a549d5b1a22db940a35494eb44277e15c399f3ccb868c6d4d2faf29d54242b09be916bce5cfc5151b4ac5959c04ad9c9fde23cd66b3927e8ce44db115d86fc99683b1fe4f7645186bb894b4"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"1\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 9733,
+          "cuenta": 1,
+          "cambio": 0,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "cee196e8b41aa8dc805323d85009d1dd9b35afe0817e57f7d3f31e8aaa7b25dd"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "3a6ac05595eeed94de0df1a8d336b81e569cf311d4ad8278f8c29554e4bc7e04",
+            "SK.prf": "41677cca4f9643f97f4320b9cd3c8a8ad3018945030f122f164513134372bb9e",
+            "PK.seed": "ab6ed68fe2c1ec334ccf99ffbb62d650a57c0067935dca0099f73b036436abeb"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "490c1d56bf8db1e5c4ac0d25c34a82327c13df93d48fc2139da80ab0b55a4a3b"
+          }
         },
         {
-          "ruta": "m/44'/9733'/2147483647'/1'/2147483647'",
-          "schnorr": "7be92f43135233fd34206d2e3127f5cae528bb0751d76cfe35cdaec7fdee405a",
-          "mldsa": "5ceee3ae94581d4c22daa014d31fbf856854cce016d5304e525bc9cc31c71e5f",
-          "slhdsa": "008716377e4e7e48ea5e780e5964e68723c77042bb343ad088c1d7ced1b1b1ffb9050ecb4b6dd9798cc21efb409372a5ec80d300aea5cb08e40d0b50e3fdfd1d2f96a9fe87ff2602e62b8b235d0a7f5594e6f1933215b58f598500221476aa8d"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"9733\"/\"2147483647\"/\"qt-v1\"/…/\"1\"/\"2147483647\"",
+          "moneda": 9733,
+          "cuenta": 2147483647,
+          "cambio": 1,
+          "indice": 2147483647,
+          "ML-DSA-87": {
+            "seed": "84f6cded93a4a338801f32bcc32614a46393cfabbdec351594f22e4b1aeeae8d"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "e97a5301fdcfe9a1f0c559e34087df379f14ffb0d86f0e419adbf2cdd38852b4",
+            "SK.prf": "bd2f1a62c1749def2a0dfb2caaf5105916e32945e31b4bf76f9e25de57abd15a",
+            "PK.seed": "773a24ccd2330c7d40f0e8d13e3fb259fb71793f582aadce757bb02bd307e2bb"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "f094c5ed84f68d1aa21dcd8464a6f410d8ba562fb254c2fd031e0045ce4e0d06"
+          }
         },
         {
-          "ruta": "m/44'/1'/0'/0'/0'",
-          "schnorr": "01f1c1b685931909bc5426a1510b2780bb9e8c7d8feb8ae1b0faeec3963b2332",
-          "mldsa": "3d3e6a0f6698052c29581746e9f25284355721bf7a539afab07e87dc82337126",
-          "slhdsa": "260eb0b1bced9f4cbac4b87a3bc11344537723e75bec237ecb4aac26b2a525d4ad5c63a627b90e342deebe28bfb4848a113ae48847d841ae2c08e04e6f46912facccc261c72605072ee8417bfa897667be2aa424f10ec58710b24a248810cb9b"
+          "ruta": "m/\"QTC-WALLET-v1\"/\"1\"/\"0\"/\"qt-v1\"/…/\"0\"/\"0\"",
+          "moneda": 1,
+          "cuenta": 0,
+          "cambio": 0,
+          "indice": 0,
+          "ML-DSA-87": {
+            "seed": "faf35d57fef7a901e39f2b70968aaa16103b880e8f7214bda8528434d67315a5"
+          },
+          "SLH-DSA-SHA2-256s": {
+            "SK.seed": "547b8a3f34041a6ca74481eb0a8abce3f4905d04761b4bab54158c060f0ef788",
+            "SK.prf": "9c6b1ff6a899baeab83e2d783589ec96e99f35cf359ef0b809af167f916d086d",
+            "PK.seed": "90584a78d3757ed16723095eaa71cef7b2a705af66d446f492e5ec3dd161b509"
+          },
+          "BIP-340": {
+            "intento": 0,
+            "sk": "d8eff1485a30da2d706f9688bdcd20af0ede38fd6166429df77e8e48b232ea20"
+          }
         }
       ]
     }
