@@ -9,4 +9,4 @@ pub mod path;
 pub mod policy;
 
 pub use keys::{AccountKeys, Wallet, WalletError};
-pub use path::{Bip44Path, PathError};
+pub use path::{PathError, WalletPath};

@@ -26,7 +26,7 @@ Quantic se implementa como un monorepo en Rust (workspace de Cargo) con 14 crate
 | Bloque | 120 s; límite adaptativo 4–8 MB (1,25 × mediana de 720 bloques, penalización cuadrática); bloques compactos obligatorios | `crates/quantic-consensus/src/blocksize.rs` |
 | Tarifas | Tarifa base estilo EIP-1559 quemada; firmas pesan 1/4; emisión de cola | `crates/quantic-consensus/src/fees.rs`, `emission.rs` |
 | Almacenamiento | RocksDB, poda opcional | `crates/quantic-storage` |
-| Cartera | Semilla única de 24 palabras; ruta `m/44'/moneda'/cuenta'/cambio'/índice'`, todo endurecido con KMAC256, sin BIP-32 ni xpub (`docs/cartera.md`) | `crates/quantic-wallet/src/keys.rs`, `path.rs` |
+| Cartera | Semilla única de 24 palabras; SLIP-0021 + SLIP-0027, ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/esquema/cambio/índice`, todo endurecido, sin xpub (`docs/cartera.md`, ADR 0007) | `crates/quantic-wallet/src/keys.rs`, `path.rs`; `quantic-crypto/src/slip21.rs` |
 | Ticker | QTIC (QTC lo usa Quantus Network en SLIP-0044); unidad mínima: quanta (1 QTIC = 10⁸) | `crates/quantic-primitives/src/amount.rs` |
 
 Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyFBiN9wJ), [simulación de red](https://claude.ai/artifact/YC4MvCbj86PeJQNiQvh5id) (código en [`simulacion-red/`](../simulacion-red/)), [evaluación de calidad v2](https://claude.ai/artifact/MoDnFsZ1qyBMu786jz72mw). Si estos documentos y este difieren, manda la evaluación v2.
@@ -143,7 +143,7 @@ quantic/
 │   ├── architecture.md · consensus-rules.md · p2p-protocol.md · rpc.md · threat-model.md
 │   ├── especificacion-repositorio.md   # este documento
 │   ├── img/                     # diagramas de capas y hoja de ruta
-│   ├── adr/0001-rust … 0006-asert.md
+│   ├── adr/0001-rust … 0007-cartera-slip27.md
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
 ├── fuzz/                         # cargo-fuzz (Cargo.toml · fuzz_targets/)
@@ -453,16 +453,14 @@ pub fn from_mnemonic(phrase: &str, passphrase: &str) -> Result<Self, WalletError
     let m = Mnemonic::parse_in(Language::English, phrase).map_err(|_| WalletError::BadMnemonic)?;
     if m.word_count() != 24 { return Err(WalletError::BadMnemonic); }   // 256 bits
     let seed = Zeroizing::new(m.to_seed(passphrase));
-    let master = kdf::wallet_master(&seed[..]);           // KMAC256, "QTC-WALLET-MASTER-v1"
-    Ok(Self { master })
+    Ok(Self { master: Node::master(&seed[..]) })          // SLIP-0021: HMAC-SHA512
 }
 
-// path = m/44'/moneda'/cuenta'/cambio'/índice' (docs/cartera.md)
-pub fn keys(&self, path: &Bip44Path, slh: slhdsa::Params) -> Result<AccountKeys, WalletError> {
-    let node = self.node(path)?;                          // un paso KMAC256 endurecido por nivel
-    let s = kdf::leaf_key::<32>(&node, "schnorr");
-    let m = kdf::leaf_key::<32>(&node, "mldsa");
-    let slh_seed = kdf::leaf_key::<96>(&node, "slhdsa");
+// m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/<esquema>/cambio/índice/<insumo> (SLIP-0027, docs/cartera.md)
+pub fn keys(&self, path: &WalletPath, slh: slhdsa::Params) -> Result<AccountKeys, WalletError> {
+    let m = self.mldsa_seed(path);                        // "ML-DSA-87"/…/"seed"
+    let slh_seed = self.slh_seed(path, slh);              // "SLH-DSA-SHA2-256s"/…/"SK.seed"|"SK.prf"|"PK.seed"
+    let (schnorr, _) = self.schnorr_key(path)?;           // "BIP-340"/…/"sk"/intento (extensión)
     /* … construye hybrid::SecretKey y la hoja de recuperación … */
 }
 ```

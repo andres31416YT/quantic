@@ -1,7 +1,7 @@
 //! quantic-cli — llama al RPC de quanticd y opera la cartera local.
 use clap::{Parser, Subcommand};
 use quantic_consensus::ChainParams;
-use quantic_wallet::{Bip44Path, Wallet, address, builder::commitment};
+use quantic_wallet::{Wallet, WalletPath, address, builder::commitment};
 use serde_json::{Value, json};
 
 #[derive(Parser)]
@@ -25,8 +25,9 @@ enum Cmd {
     /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
     NewWallet,
     /// Muestra la dirección `index` de una frase (lee la frase de QUANTIC_MNEMONIC).
-    /// Ruta `m/44'/moneda'/cuenta'/0'/índice'`; la moneda sale de la red del `hrp` (QTIC en
-    /// mainnet, 1 en testnet y regtest).
+    /// Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/"0"/índice` (SLIP-0027, `docs/cartera.md`);
+    /// la moneda sale de la red del `hrp` (9733 en mainnet, 1 en testnet y regtest). La ruta se
+    /// imprime en stderr y la dirección en stdout.
     Address {
         #[arg(long, default_value_t = 0)]
         index: u32,
@@ -93,11 +94,13 @@ async fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("hrp desconocido: use qt, tqt o rqt"))?;
             let phrase = std::env::var("QUANTIC_MNEMONIC")?;
             let w = Wallet::from_mnemonic(&phrase, "")?;
-            let path = Bip44Path::receive(params.bip44_coin_type, account, index)?;
+            let path = WalletPath::receive(params.bip44_coin_type, account, index)?;
             // Hoja de recuperación estándar de la red (S6).
             let k = w.keys(&path, params.recovery_params)?;
             let a = address::encode(&hrp, &commitment(&k))
                 .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
+            // La ruta va a stderr: stdout queda solo con la dirección, para los scripts.
+            eprintln!("{path}");
             println!("{a}");
         }
     }

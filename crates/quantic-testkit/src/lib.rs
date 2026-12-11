@@ -9,7 +9,7 @@ use quantic_crypto::{hash::sha256d, ids};
 use quantic_primitives::{
     Amount, Block, BlockHeader, Encodable, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness,
 };
-use quantic_wallet::{AccountKeys, Bip44Path, Wallet};
+use quantic_wallet::{AccountKeys, Wallet, WalletPath};
 
 pub mod peor_bloque;
 
@@ -21,7 +21,7 @@ pub fn test_keys(index: u32) -> AccountKeys {
     Wallet::from_mnemonic(TEST_MNEMONIC, "")
         .unwrap()
         .keys(
-            &Bip44Path::receive(p.bip44_coin_type, 0, index).unwrap(),
+            &WalletPath::receive(p.bip44_coin_type, 0, index).unwrap(),
             p.recovery_params,
         )
         .unwrap()

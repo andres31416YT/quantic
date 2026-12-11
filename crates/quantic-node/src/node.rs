@@ -735,7 +735,7 @@ mod tests {
         Wallet::from_mnemonic(MNEMONIC, "")
             .unwrap()
             .keys(
-                &quantic_wallet::Bip44Path::receive(ChainParams::regtest().bip44_coin_type, 0, 0)
+                &quantic_wallet::WalletPath::receive(ChainParams::regtest().bip44_coin_type, 0, 0)
                     .unwrap(),
                 ChainParams::regtest().recovery_params,
             )

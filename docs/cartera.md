@@ -1,89 +1,119 @@
-# Cartera: semilla y ruta de derivación
+# Cartera: semilla y derivación (SLIP-0021 + SLIP-0027)
 
 La cartera de referencia (`crates/quantic-wallet`) respalda todas sus llaves con una sola frase
-BIP-39 de 24 palabras (256 bits de entropía). Cada dirección sale de una **ruta estilo BIP-44,
-con todos los niveles endurecidos**:
+BIP-39 de 24 palabras (256 bits de entropía). Cada insumo de la generación de llaves sale de
+**SLIP-0021**, en la ruta que fija **SLIP-0027** para llaves poscuánticas. Decisión y
+alternativas en [`adr/0007-cartera-slip27.md`](adr/0007-cartera-slip27.md).
+
+## Derivación (SLIP-0021, sin variantes)
 
 ```text
-m / 44' / moneda' / cuenta' / cambio' / índice'
+semilla           = PBKDF2-HMAC-SHA512(frase, "mnemonic" ‖ contraseña, 2048, 64 B)   (BIP-39)
+m                 = HMAC-SHA512(key = "Symmetric key seed", msg = semilla)
+hijo(N, etiqueta) = HMAC-SHA512(key = N[0:32], msg = 0x00 ‖ etiqueta)
+Key(N)            = N[32:64]
+```
+
+- Las etiquetas son cadenas de bytes. Un entero va en **decimal ASCII**, sin ceros a la
+  izquierda (`0` → `"0"`, `9733` → `"9733"`).
+- El valor de entrada de un insumo es `Key(N)[0:largo]` del nodo de su ruta.
+- Todo es endurecido: **no hay derivación pública ni xpub**.
+
+Implementación: `crates/quantic-crypto/src/slip21.rs` (HMAC-SHA512 de RustCrypto; nodos en
+`Zeroizing`).
+
+## Rutas (SLIP-0027)
+
+```text
+m / "QTC-WALLET-v1" / moneda / cuenta / "qt-v1" / <esquema> / cambio / índice / <insumo>
 ```
 
 | Nivel | Valor | Notas |
 |---|---|---|
-| propósito | `44'` | fijo, como en BIP-44 |
-| moneda | `9733'` en mainnet (QTIC), `1'` en testnet y regtest | SLIP-0044; `ChainParams::bip44_coin_type`. Como en BIP-44, todas las redes de prueba usan 1 |
-| cuenta | `0'`, `1'`, … | cuentas separadas de la misma frase |
-| cambio | `0'` recepción, `1'` cambio | ningún otro valor es válido |
-| índice | `0'`, `1'`, … | hasta 2³¹ − 1 |
+| aplicación | `"QTC-WALLET-v1"` | etiqueta registrada (`docs/consensus-rules.md`) |
+| moneda | `"9733"` en mainnet (QTIC), `"1"` en testnet y regtest | SLIP-0044, `ChainParams::bip44_coin_type`; registro pedido (#15) |
+| cuenta | `"0"`, `"1"`, … hasta 2³¹ − 1 | cuentas separadas de la misma frase |
+| tipo de dirección | `"qt-v1"` | las direcciones del génesis; un tipo futuro (QIP) usa otra etiqueta |
+| esquema | ver tabla | nivel propio, como exige SLIP-0027 |
+| cambio | `"0"` recepción, `"1"` cambio | ningún otro valor es válido |
+| índice | `"0"`, `"1"`, … hasta 2³¹ − 1 | |
 
-El registro de QTIC en SLIP-0044 está pedido (issue #15). Si el registro asigna otro número,
-se cambia `bip44_coin_type` antes del génesis.
+| Esquema | Insumos | Largo | Uso |
+|---|---|---|---|
+| `"ML-DSA-87"` | `"seed"` | 32 B | ξ de `ML-DSA.KeyGen_internal` (FIPS 204, alg. 6): hoja A |
+| `"SLH-DSA-SHA2-256s"` | `"SK.seed"`, `"SK.prf"`, `"PK.seed"` | 32 B cada uno | `slh_keygen_internal` (FIPS 205, alg. 18), en ese orden: hoja B |
+| `"BIP-340"` | `"sk"` / intento | 32 B | llave Schnorr de la hoja A (extensión de Quantic, abajo) |
 
-## Qué se parece a BIP-44 y qué no
-
-- **Igual:** la estructura de cinco niveles, el propósito 44, el tipo de moneda de SLIP-0044 y
-  el significado de cuenta, rama de cambio e índice. Una herramienta que entiende rutas BIP-44
-  puede mostrar y guardar estas rutas tal cual.
-- **Distinto:** no hay BIP-32 ni secp256k1 en la derivación. Cada nivel es un paso KMAC256
-  endurecido. Por eso **no existe la derivación no endurecida ni la xpub**: ML-DSA no admite
-  derivación pública, y una xpub filtrada junto con una llave hija expone toda la cuenta en
-  BIP-32. Una ruta con un nivel sin `'` se rechaza.
-
-## Derivación
-
-Todas las funciones son KMAC256 (NIST SP 800-185), con `K` la llave, `X` los datos, `L` el largo
-de salida en bits y `S` la personalización (una etiqueta registrada, `docs/consensus-rules.md`):
+La posición del esquema sigue la regla 4 de SLIP-0027: debajo de la cuenta y del tipo de
+dirección (así una cuenta se puede entregar como un solo nodo) y encima de cambio e índice, que
+solo enumeran llaves. Ejemplo, primera dirección de recepción de mainnet:
 
 ```text
-semilla = PBKDF2-HMAC-SHA512(frase, "mnemonic" ‖ contraseña, 2048, 64 B)    (BIP-39)
-raíz    = KMAC256(K = semilla,  X = "",                      L = 512, S = "QTC-WALLET-MASTER-v1")
-hijo    = KMAC256(K = padre,    X = nivel | 2³¹ (4 B, big-endian), L = 512, S = "QTC-WALLET-CKD-v1")
-llave   = KMAC256(K = hoja,     X = familia,                 L = 8·N, S = "QTC-WALLET-KEY-v1")
+m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"ML-DSA-87"/"0"/"0"/"seed"
+m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"SLH-DSA-SHA2-256s"/"0"/"0"/"SK.seed"   (y "SK.prf", "PK.seed")
+m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"BIP-340"/"0"/"0"/"sk"/"0"
 ```
 
-- `hijo` se aplica cinco veces, una por nivel y en orden: 44', moneda', cuenta', cambio',
-  índice'. Cada nivel entra en su propio paso y con su propia llave secreta de 512 bits.
-- De la hoja salen tres materiales independientes:
+`quantic-cli address` muestra la ruta en stderr con el nivel del esquema como `…`:
+`m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/…/"0"/"0"`.
 
-  | Familia (`X`) | N | Uso |
-  |---|---|---|
-  | `schnorr` | 32 | llave Schnorr de la firma híbrida (hoja A) |
-  | `mldsa` | 32 | semilla ML-DSA-87 de la firma híbrida (hoja A) |
-  | `slhdsa` | 96 | semilla SLH-DSA de la hoja de recuperación (hoja B) |
+### Extensión de Quantic: Schnorr BIP-340
 
-- KMAC incluye `L` en el cálculo, así que pedir otro largo da una salida independiente, no un
-  prefijo.
+Schnorr no está en el registro de SLIP-0027: su sección 10 deja a la aplicación las llaves
+clásicas de una construcción que combina pares de llaves. Quantic usa la misma derivación con la
+etiqueta de esquema `"BIP-340"` y un nivel de reintento, siguiendo la idea de la sección 3 de
+SLIP-0027:
 
-### Por qué no baja la seguridad
+```text
+candidato(i) = Key(m/…/"BIP-340"/cambio/índice/"sk"/i)     con i = "0", "1", "2", …
+```
 
-- Cada paso es una PRF con llave secreta de 512 bits, y cada llave final sigue saliendo de 256
-  bits de entropía de la frase, igual que antes. Para cada nivel hace falta el nodo padre, que
-  es secreto: no hay derivación pública.
-- Las etiquetas separan los tres usos (raíz, hijo, llave) entre sí y de cualquier otro uso de
-  KMAC en Quantic.
-- El nivel entra con un largo fijo de 4 bytes y cada paso deriva un solo nivel, así que dos
-  rutas distintas nunca dan los mismos datos de entrada.
-- Los materiales secretos se guardan en `Zeroizing` y se borran de la memoria al soltarse.
+Se usa el primer candidato que, leído como entero big-endian, cumple `0 < k < n` (`n`, el orden
+de secp256k1). Que un candidato falle tiene probabilidad ~2⁻¹²⁸; la cartera se rinde (error,
+nunca una llave inválida) tras 256 intentos.
+
+## Por qué no baja la seguridad
+
+- **Toda llave sigue saliendo de 256 bits de entropía de la frase**, que es el techo tanto en el
+  diseño anterior como en este. La frase sigue siendo de 24 palabras, y ML-DSA-87 y
+  SLH-DSA-SHA2-256s no cambian.
+- **Cada nivel es una PRF** (HMAC-SHA512) con una llave secreta de 256 bits, la misma fuerza que
+  la entropía de la frase: 256 bits clásicos y 128 frente a Grover, igual que antes. El diseño
+  anterior usaba llaves de KMAC de 512 bits, pero esos bits salían de los mismos 256 de la
+  frase, así que la fuerza efectiva no cambia.
+- **SLIP-0021 separa la mitad que deriva hijos de la mitad que es llave**: filtrar una llave (o
+  un insumo) no expone a los hijos de su nodo.
+- **Etiquetas distintas por esquema y por insumo**: nunca se reutiliza material entre esquemas,
+  ni entre los tres insumos de SLH-DSA. Hay una prueba de eso.
+- Los insumos son exactamente los que piden FIPS 204 y FIPS 205: se comprueba contra los vectores
+  oficiales de SLIP-0027, incluido el hash de la llave pública.
+- Sin derivación pública ni xpub, como antes. Los nodos y los insumos se guardan en `Zeroizing`.
 
 ## Vectores
 
-`spec/vectors/cartera.json` trae dos frases de prueba (con y sin contraseña) y seis rutas:
-recepción, cambio, segunda cuenta, valores máximos y la ruta de testnet. Para cada caso trae las
-tres llaves, y en el primero también los cinco nodos intermedios.
+- **Propios:** `spec/vectors/cartera.json`, dos frases de prueba (con y sin contraseña) por
+  seis rutas (recepción, cambio, segunda cuenta, valores máximos y testnet), con los insumos de
+  los tres esquemas y, en el primer caso, todos los nodos de la ruta de ML-DSA-87.
+  - Los genera `spec/vectors/generadores/cartera.py`, una implementación independiente que solo
+    usa `hmac` y `hashlib`, y que antes de generar comprueba el ejemplo del documento SLIP-0021.
+    El CI comprueba que reproduce el archivo byte a byte.
+  - Ningún caso real necesita el reintento de Schnorr (probabilidad ~2⁻¹²⁸). El reintento se
+    prueba con un nodo simulado (`keys.rs`, `schnorr_reintenta_con_candidatos_invalidos`).
+- **Externos:** `spec/vectors/externos/slip-0027.json`, copia sin cambios de los vectores
+  oficiales. Se reproducen los 346 valores de entrada de los 148 casos y, para ML-DSA-87,
+  SLH-DSA-SHA2-256s y SLH-DSA-SHA2-192s, el hash de la llave pública.
+- **SLIP-0021:** el ejemplo de su documento, en `slip21.rs`.
 
-- Los genera `spec/vectors/generadores/cartera.py`, una implementación independiente en Python
-  que solo usa la biblioteca estándar: Keccak, cSHAKE256 y KMAC256 están escritos ahí. Antes de
-  generar nada comprueba la muestra 4 de KMAC256 del NIST.
-- `crates/quantic-testkit/tests/vectores.rs::vectores_de_cartera` comprueba que la cartera en
-  Rust reproduce cada valor.
+`crates/quantic-testkit/tests/vectores.rs` (`vectores_de_cartera`,
+`vectores_externos_slip_0027`) comprueba todo lo anterior contra la cartera en Rust.
 
 Las frases de los vectores son públicas: **nunca se deben usar con fondos reales**.
 
 ## Uso
 
 ```text
-QUANTIC_MNEMONIC="…" quantic-cli address --hrp qt --account 0 --index 0   # m/44'/9733'/0'/0'/0'
-QUANTIC_MNEMONIC="…" quantic-cli address --hrp tqt --index 3              # m/44'/1'/0'/0'/3'
+QUANTIC_MNEMONIC="…" quantic-cli address --hrp qt --account 0 --index 0
+QUANTIC_MNEMONIC="…" quantic-cli address --hrp tqt --index 3
 ```
 
-En Rust: `Wallet::keys(&Bip44Path::receive(params.bip44_coin_type, cuenta, índice)?, params.recovery_params)`.
+En Rust: `Wallet::keys(&WalletPath::receive(params.bip44_coin_type, cuenta, índice)?, params.recovery_params)`.

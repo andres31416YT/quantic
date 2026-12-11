@@ -1,27 +1,32 @@
-//! Ruta de derivación estilo BIP-44, solo con niveles endurecidos:
-//! `m / 44' / tipo de moneda' / cuenta' / cambio' / índice'`.
+//! Ruta de la cartera según SLIP-0021 + SLIP-0027 (`docs/cartera.md`):
 //!
-//! Sigue la estructura de BIP-44 (propósito, tipo de moneda de SLIP-0044, cuenta, rama externa o
-//! de cambio, índice), pero cada nivel es endurecido y se deriva con KMAC256 (`kdf::child`), sin
-//! BIP-32 ni secp256k1. Detalle y vectores en `docs/cartera.md`.
-use std::{fmt, str::FromStr};
+//! ```text
+//! m / "QTC-WALLET-v1" / moneda / cuenta / "qt-v1" / <esquema> / cambio / índice / <insumo>
+//! ```
+//!
+//! Moneda, cuenta, cambio e índice son etiquetas enteras en decimal ASCII canónico. El esquema
+//! (`"ML-DSA-87"`, `"SLH-DSA-SHA2-256s"`, `"BIP-340"`) va en un nivel propio, debajo de la cuenta
+//! y del tipo de dirección y encima de los niveles que solo enumeran llaves (SLIP-0027, regla 4).
+use std::fmt;
 
-use quantic_crypto::kdf::HARDENED;
+use quantic_crypto::{hash::tags, slip21::int_label};
 
-/// Propósito BIP-44.
-pub const PURPOSE: u32 = 44;
+/// Tipo de dirección: las direcciones que define el génesis. Un tipo futuro (por QIP) usa otra
+/// etiqueta, así sus llaves nunca coinciden con las de este.
+pub const ADDRESS_TYPE: &str = "qt-v1";
 /// Tipo de moneda de todas las redes de prueba (testnet y regtest), como en BIP-44.
 pub const COIN_TYPE_TEST: u32 = 1;
 /// Rama de recepción (direcciones que se entregan).
 pub const EXTERNAL: u32 = 0;
 /// Rama de cambio (vueltos de la propia cartera).
 pub const INTERNAL: u32 = 1;
+/// Máximo de moneda, cuenta e índice: 2³¹ − 1.
+pub const MAX_LEVEL: u32 = 0x7fff_ffff;
 
-/// Ruta `m/44'/coin'/account'/change'/index'`. Los valores se guardan sin el bit de
-/// endurecimiento; todos son menores que 2³¹ y `change` es 0 o 1.
+/// Ruta de una dirección: moneda (SLIP-0044), cuenta, rama (0 recepción, 1 cambio) e índice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Bip44Path {
-    coin_type: u32,
+pub struct WalletPath {
+    coin: u32,
     account: u32,
     change: u32,
     index: u32,
@@ -30,47 +35,41 @@ pub struct Bip44Path {
 /// Ruta inválida.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
-    /// Un valor no cabe en 31 bits.
+    /// Un valor pasa de 2³¹ − 1.
     #[error("valor de nivel fuera de rango (máximo 2³¹ − 1)")]
     OutOfRange,
     /// La rama no es 0 (recepción) ni 1 (cambio).
     #[error("la rama de cambio debe ser 0 o 1")]
     BadChange,
-    /// El texto no es `m/44'/a'/b'/c'/d'`.
-    #[error("ruta mal formada: se espera m/44'/moneda'/cuenta'/cambio'/índice', todo endurecido")]
-    Syntax,
 }
 
-impl Bip44Path {
-    /// Ruta completa. Falla si algún valor no cabe en 31 bits o si `change` no es 0 ni 1.
-    pub fn new(coin_type: u32, account: u32, change: u32, index: u32) -> Result<Self, PathError> {
-        if [coin_type, account, change, index]
-            .iter()
-            .any(|v| v & HARDENED != 0)
-        {
+impl WalletPath {
+    /// Ruta completa. Falla si algún valor pasa de 2³¹ − 1 o si `change` no es 0 ni 1.
+    pub fn new(coin: u32, account: u32, change: u32, index: u32) -> Result<Self, PathError> {
+        if [coin, account, index].iter().any(|v| *v > MAX_LEVEL) {
             return Err(PathError::OutOfRange);
         }
         if change != EXTERNAL && change != INTERNAL {
             return Err(PathError::BadChange);
         }
         Ok(Self {
-            coin_type,
+            coin,
             account,
             change,
             index,
         })
     }
     /// Dirección de recepción `index` de la cuenta `account`.
-    pub fn receive(coin_type: u32, account: u32, index: u32) -> Result<Self, PathError> {
-        Self::new(coin_type, account, EXTERNAL, index)
+    pub fn receive(coin: u32, account: u32, index: u32) -> Result<Self, PathError> {
+        Self::new(coin, account, EXTERNAL, index)
     }
     /// Dirección de cambio `index` de la cuenta `account`.
-    pub fn change(coin_type: u32, account: u32, index: u32) -> Result<Self, PathError> {
-        Self::new(coin_type, account, INTERNAL, index)
+    pub fn change(coin: u32, account: u32, index: u32) -> Result<Self, PathError> {
+        Self::new(coin, account, INTERNAL, index)
     }
     /// Tipo de moneda (SLIP-0044).
-    pub fn coin_type(&self) -> u32 {
-        self.coin_type
+    pub fn coin(&self) -> u32 {
+        self.coin
     }
     /// Cuenta.
     pub fn account(&self) -> u32 {
@@ -84,60 +83,44 @@ impl Bip44Path {
     pub fn index(&self) -> u32 {
         self.index
     }
-    /// Los cinco niveles, ya endurecidos, en el orden en que se derivan.
-    pub fn levels(&self) -> [u32; 5] {
+    /// Etiquetas de la ruta hasta el nodo de la llave del esquema `scheme`, sin las etiquetas de
+    /// insumo (`"seed"`, `"SK.seed"`, …).
+    pub fn labels(&self, scheme: &str) -> [String; 7] {
         [
-            PURPOSE,
-            self.coin_type,
-            self.account,
-            self.change,
-            self.index,
+            tags::WALLET.to_string(),
+            int_label(self.coin),
+            int_label(self.account),
+            ADDRESS_TYPE.to_string(),
+            scheme.to_string(),
+            int_label(self.change),
+            int_label(self.index),
         ]
-        .map(|v| v | HARDENED)
+    }
+    /// La ruta del esquema `scheme` como texto, con cada etiqueta entre comillas.
+    pub fn display_for(&self, scheme: &str) -> String {
+        let mut s = String::from("m");
+        for l in self.labels(scheme) {
+            s.push_str("/\"");
+            s.push_str(&l);
+            s.push('"');
+        }
+        s
     }
 }
 
-impl fmt::Display for Bip44Path {
+impl fmt::Display for WalletPath {
+    /// `m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/…/"0"/"0"`: el nivel del esquema queda como `…`
+    /// porque una dirección usa tres esquemas.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "m/{PURPOSE}'/{}'/{}'/{}'/{}'",
-            self.coin_type, self.account, self.change, self.index
+            "m/\"{}\"/\"{}\"/\"{}\"/\"{ADDRESS_TYPE}\"/…/\"{}\"/\"{}\"",
+            tags::WALLET,
+            self.coin,
+            self.account,
+            self.change,
+            self.index
         )
-    }
-}
-
-impl FromStr for Bip44Path {
-    type Err = PathError;
-
-    /// Lee `m/44'/moneda'/cuenta'/cambio'/índice'`. Acepta `'` o `h` como marca de endurecido y
-    /// rechaza cualquier nivel sin ella, ceros a la izquierda y signos.
-    fn from_str(s: &str) -> Result<Self, PathError> {
-        let mut parts = s.split('/');
-        if parts.next() != Some("m") {
-            return Err(PathError::Syntax);
-        }
-        let mut v = [0u32; 5];
-        let mut n = 0;
-        for p in parts {
-            let digits = p
-                .strip_suffix('\'')
-                .or_else(|| p.strip_suffix('h'))
-                .ok_or(PathError::Syntax)?;
-            let ok = !digits.is_empty()
-                && digits.bytes().all(|b| b.is_ascii_digit())
-                && (digits == "0" || !digits.starts_with('0'));
-            if !ok || n == v.len() {
-                return Err(PathError::Syntax);
-            }
-            let x: u32 = digits.parse().map_err(|_| PathError::OutOfRange)?;
-            v[n] = x;
-            n += 1;
-        }
-        if n != v.len() || v[0] != PURPOSE {
-            return Err(PathError::Syntax);
-        }
-        Self::new(v[1], v[2], v[3], v[4])
     }
 }
 
@@ -147,49 +130,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn texto_ida_y_vuelta() {
-        let p = Bip44Path::new(9733, 2, 1, 17).unwrap();
-        assert_eq!(p.to_string(), "m/44'/9733'/2'/1'/17'");
-        assert_eq!("m/44'/9733'/2'/1'/17'".parse::<Bip44Path>().unwrap(), p);
-        assert_eq!("m/44h/9733h/2h/1h/17h".parse::<Bip44Path>().unwrap(), p);
+    fn texto_de_la_ruta() {
+        let p = WalletPath::new(9733, 2, 1, 17).unwrap();
         assert_eq!(
-            p.levels(),
-            [
-                44 | HARDENED,
-                9733 | HARDENED,
-                2 | HARDENED,
-                1 | HARDENED,
-                17 | HARDENED
-            ]
+            p.to_string(),
+            "m/\"QTC-WALLET-v1\"/\"9733\"/\"2\"/\"qt-v1\"/…/\"1\"/\"17\""
+        );
+        assert_eq!(
+            p.display_for("ML-DSA-87"),
+            "m/\"QTC-WALLET-v1\"/\"9733\"/\"2\"/\"qt-v1\"/\"ML-DSA-87\"/\"1\"/\"17\""
         );
     }
 
     #[test]
-    fn rechaza_rutas_invalidas() {
-        for s in [
-            "",
-            "m",
-            "M/44'/1'/0'/0'/0'",
-            "m/44'/1'/0'/0'",             // falta un nivel
-            "m/44'/1'/0'/0'/0'/0'",       // sobra uno
-            "m/44'/1'/0'/0'/0",           // nivel sin endurecer
-            "m/44/1'/0'/0'/0'",           // propósito sin endurecer
-            "m/49'/1'/0'/0'/0'",          // otro propósito
-            "m/44'/1'/0'/2'/0'",          // rama 2
-            "m/44'/1'/00'/0'/0'",         // cero a la izquierda
-            "m/44'/+1'/0'/0'/0'",         // signo
-            "m/44'/1'/0'/0'/2147483648'", // 2³¹
-            "m/44'/1'/0'/0'/99999999999'",
-            "m/44'/1'/0'/0'/'",
-            "m//1'/0'/0'/0'",
-        ] {
-            assert!(s.parse::<Bip44Path>().is_err(), "{s:?}");
-        }
+    fn rechaza_valores_invalidos() {
+        assert_eq!(WalletPath::new(1, 0, 2, 0), Err(PathError::BadChange));
         assert_eq!(
-            Bip44Path::new(HARDENED, 0, 0, 0),
+            WalletPath::new(1, 0, u32::MAX, 0),
+            Err(PathError::BadChange)
+        );
+        assert_eq!(
+            WalletPath::new(MAX_LEVEL + 1, 0, 0, 0),
             Err(PathError::OutOfRange)
         );
-        assert_eq!(Bip44Path::new(1, 0, 2, 0), Err(PathError::BadChange));
-        assert!(Bip44Path::new(1, HARDENED - 1, 1, HARDENED - 1).is_ok());
+        assert_eq!(
+            WalletPath::new(1, MAX_LEVEL + 1, 0, 0),
+            Err(PathError::OutOfRange)
+        );
+        assert_eq!(
+            WalletPath::new(1, 0, 0, MAX_LEVEL + 1),
+            Err(PathError::OutOfRange)
+        );
+        assert!(WalletPath::new(MAX_LEVEL, MAX_LEVEL, 1, MAX_LEVEL).is_ok());
+    }
+
+    /// Ninguna etiqueta entera se genera con ceros a la izquierda ni con otro carácter que
+    /// dígitos.
+    #[test]
+    fn etiquetas_enteras_canonicas() {
+        for (c, a, ch, i) in [
+            (0, 0, 0, 0),
+            (1, 10, 1, 100),
+            (9733, 7, 0, 1000),
+            (MAX_LEVEL, MAX_LEVEL, 1, MAX_LEVEL),
+        ] {
+            let l = WalletPath::new(c, a, ch, i).unwrap().labels("ML-DSA-87");
+            for x in [&l[1], &l[2], &l[5], &l[6]] {
+                assert!(x.bytes().all(|b| b.is_ascii_digit()), "{x}");
+                assert!(x == "0" || !x.starts_with('0'), "{x}");
+            }
+        }
     }
 }

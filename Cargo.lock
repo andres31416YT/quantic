@@ -3060,6 +3060,7 @@ dependencies = [
  "criterion",
  "getrandom 0.4.3",
  "hex",
+ "hmac",
  "k256",
  "libcrux-ml-dsa",
  "ml-dsa",

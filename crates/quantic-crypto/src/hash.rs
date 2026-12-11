@@ -110,12 +110,9 @@ pub mod tags {
     pub const CMPCT: &str = "QTC-CMPCT-v1";
     /// Muestreo de encabezados en la presincronización (no es consenso).
     pub const PRESYNC: &str = "QTC-PRESYNC-v1";
-    /// Cartera: nodo raíz desde la semilla BIP-39 (no es consenso).
-    pub const WALLET_MASTER: &str = "QTC-WALLET-MASTER-v1";
-    /// Cartera: hijo endurecido de un nodo, un nivel de la ruta por paso (no es consenso).
-    pub const WALLET_CKD: &str = "QTC-WALLET-CKD-v1";
-    /// Cartera: material de llave de un nodo hoja, por familia (no es consenso).
-    pub const WALLET_KEY: &str = "QTC-WALLET-KEY-v1";
+    /// Cartera: etiqueta de aplicación SLIP-0021, primer nivel de toda ruta de la cartera
+    /// (`docs/cartera.md`; no es consenso).
+    pub const WALLET: &str = "QTC-WALLET-v1";
 
     /// Todas las etiquetas, para las pruebas de formato y unicidad.
     pub const ALL: &[&str] = &[
@@ -145,9 +142,7 @@ pub mod tags {
         P2P_REKEY,
         CMPCT,
         PRESYNC,
-        WALLET_MASTER,
-        WALLET_CKD,
-        WALLET_KEY,
+        WALLET,
     ];
 
     /// ¿`t` tiene el formato `QTC-<NOMBRE>-v1`?

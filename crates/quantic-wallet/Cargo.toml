@@ -1,6 +1,6 @@
 [package]
 name = "quantic-wallet"
-description = "Cartera: semilla de 24 palabras, ruta m/44'/moneda'/cuenta'/cambio'/índice' endurecida con KMAC256, direcciones qt1, firma híbrida, política de confirmaciones"
+description = "Cartera: semilla de 24 palabras, derivación SLIP-0021/SLIP-0027, direcciones qt1, firma híbrida, política de confirmaciones"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
