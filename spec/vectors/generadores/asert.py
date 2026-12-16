@@ -17,6 +17,8 @@ LAUNCH_HEIGHT = 2160      # último bloque de la fase de arranque
 LIMIT_BITS = 0x1D00FFFF   # pow_limit de mainnet y testnet
 ANCHOR = {"mainnet": 0x1A0099B9, "testnet": None}
 GENESIS_TIME = 1_900_000_000  # ficticia: no es la hora de ningún génesis
+MAX_FUTURE = 600          # adelanto máximo de la hora de un bloque (S11)
+MAX_FUTURE_LAUNCH = 120   # adelanto máximo en la fase de arranque (bloques 1 a LAUNCH_HEIGHT)
 
 
 def target_from_bits(bits):
@@ -78,6 +80,25 @@ def next_bits(red, times, bits, parent_height):
     return bits_from_target(t)
 
 
+def adelanto_maximo(red, altura):
+    """Segundos que la hora de un bloque puede ir por delante del reloj del nodo."""
+    if red == "regtest":
+        return MAX_FUTURE
+    return MAX_FUTURE_LAUNCH if altura <= LAUNCH_HEIGHT else MAX_FUTURE
+
+
+def hora_futura():
+    """Bloques con su altura y su adelanto respecto del reloj: ¿los acepta un nodo?"""
+    casos = []
+    for red in ("mainnet", "testnet", "regtest"):
+        for altura in (1, 2, LAUNCH_HEIGHT - 1, LAUNCH_HEIGHT, LAUNCH_HEIGHT + 1, 10_000):
+            limite = adelanto_maximo(red, altura)
+            for adelanto in sorted({0, limite - 1, limite, limite + 1, 300, 600, 601}):
+                casos.append({"red": red, "altura": altura, "adelanto": adelanto,
+                              "acepta": adelanto <= limite})
+    return casos
+
+
 def cadena(red, tramos):
     """`tramos`: lista de [cantidad de bloques, segundos entre bloques]."""
     times, bits = [GENESIS_TIME], [LIMIT_BITS]
@@ -117,6 +138,12 @@ def main():
             "genesis_time": GENESIS_TIME,
         },
         "casos": [dict(nombre=n, **c) for n, c in CASOS],
+        "hora_futura": {
+            "descripcion": "Un nodo acepta un bloque de esa altura si su hora va como mucho "
+                           "`adelanto` segundos por delante de su reloj (120 s en la fase de "
+                           "arranque, 600 s después; regtest siempre 600 s).",
+            "casos": hora_futura(),
+        },
     }
     text = json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     if "--stdout" in sys.argv:

@@ -104,6 +104,7 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Objetivo de la tarifa base | límite duro / 2, en bytes | S9 | fijo |
 | Tarifa base mínima | 1 quanta/vbyte | S10 | fijo |
 | Adelanto máximo del reloj | 600 s | S11 | fijo |
+| Adelanto máximo en la fase de arranque | 120 s (bloques 1 a `asert_launch_height`) | dificultad-inicial.md (16-dic-2026) | fijo |
 | Reemplazo por tarifa | full-RBF y CPFP (política) | S12 | fijo |
 | Propina mínima de retransmisión | 1 quanta/vbyte | S12 | fijo |
 | Confirmaciones exigidas | 7 / 12 / 21 (desde 100 QTIC y 10000 QTIC) | S13 | fijo |

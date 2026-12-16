@@ -9,7 +9,7 @@ use super::CUSTODIOS_REQUERIDOS;
 use crate::{
     genesis::{GenesisSpec, genesis_spec},
     params::{ChainParams, Network},
-    validation::MAX_FUTURE_SECS,
+    validation::MAX_FUTURE_SECS_LAUNCH,
 };
 
 /// Semillas DNS mínimas: sin ellas un nodo nuevo no encuentra pares.
@@ -37,7 +37,7 @@ fn duracion(secs: u64) -> String {
 /// el atraso desde la hora del génesis: si la red empieza a minar después, cada 120 s de
 /// diferencia es un bloque que regala. Se cumple si el génesis está en el futuro (nadie puede
 /// minar el bloque 1 antes: su hora tiene que ser posterior a la del génesis y como mucho
-/// [`MAX_FUTURE_SECS`] por delante del reloj) o si pasaron como mucho
+/// [`MAX_FUTURE_SECS_LAUNCH`] por delante del reloj) o si pasaron como mucho
 /// [`MAX_ATRASO_ARRANQUE_SECS`]. Depende del reloj: es para el momento del lanzamiento, no
 /// para el arranque de cada nodo (`--ya-arrancada` la omite).
 pub fn comprobacion_hora_genesis(spec: Option<&GenesisSpec>, now: u64) -> Comprobacion {
@@ -56,7 +56,7 @@ pub fn comprobacion_hora_genesis(spec: Option<&GenesisSpec>, now: u64) -> Compro
                 "{} (faltan {}): nadie puede minar el bloque 1 hasta {} min antes",
                 g.time,
                 duracion(g.time - now),
-                MAX_FUTURE_SECS / 60
+                MAX_FUTURE_SECS_LAUNCH / 60
             ),
         )
     } else if now - g.time <= MAX_ATRASO_ARRANQUE_SECS {

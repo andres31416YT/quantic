@@ -23,8 +23,24 @@ use crate::{
     timelock::{self, LockPoint, MtpLookup},
 };
 
-/// Máximo adelanto del reloj de un bloque respecto del reloj local: 10 min (S11).
+/// Máximo adelanto del reloj de un bloque respecto del reloj local: 10 min (S11). Vale desde el
+/// bloque `asert_launch_height + 1`; antes, [`MAX_FUTURE_SECS_LAUNCH`].
 pub const MAX_FUTURE_SECS: u64 = 600;
+
+/// Máximo adelanto en la fase de arranque de ASERT (bloques 1 a `asert_launch_height`): 2 min.
+/// Con vida media de 1 h, un bloque adelantado L segundos baja la dificultad del siguiente
+/// `1 − 2^(−L/3600)`: 2,3 % con 120 s (con 600 s serían 10,9 %). Ver
+/// `docs/dificultad-inicial.md`.
+pub const MAX_FUTURE_SECS_LAUNCH: u64 = 120;
+
+/// Máximo adelanto permitido para un bloque de altura `height`, respecto del reloj local.
+pub fn max_future_secs(p: &ChainParams, height: u64) -> u64 {
+    if height <= p.asert_launch_height {
+        MAX_FUTURE_SECS_LAUNCH
+    } else {
+        MAX_FUTURE_SECS
+    }
+}
 
 /// Moneda no gastada.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,9 +91,14 @@ pub enum BlockError {
     /// Dificultad distinta de la esperada.
     #[error("bits incorrectos")]
     BadBits,
-    /// Marca de tiempo fuera de rango.
+    /// Marca de tiempo no posterior a la mediana de los 11 anteriores (inválido siempre).
     #[error("tiempo inválido")]
     BadTime,
+    /// Marca de tiempo más adelantada que el reloj local de lo que permite
+    /// [`max_future_secs`]. Depende del reloj de cada nodo: **no** hace inválido al bloque
+    /// para siempre ni es culpa de quien lo reenvía; se vuelve a intentar más tarde.
+    #[error("tiempo demasiado en el futuro")]
+    TimeTooNew,
     /// Trabajo insuficiente.
     #[error("prueba de trabajo inválida")]
     BadPow,
@@ -135,8 +156,15 @@ pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockEr
     if h.bits != ctx.expected_bits {
         return Err(BlockError::BadBits);
     }
-    if h.time <= ctx.median_time_past || h.time > ctx.now.saturating_add(MAX_FUTURE_SECS) {
+    if h.time <= ctx.median_time_past {
         return Err(BlockError::BadTime);
+    }
+    if h.time
+        > ctx
+            .now
+            .saturating_add(max_future_secs(ctx.params, ctx.height))
+    {
+        return Err(BlockError::TimeTooNew);
     }
     let target = target_from_bits(h.bits).ok_or(BlockError::BadBits)?;
     let id = ids::block_id(h);

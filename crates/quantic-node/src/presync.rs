@@ -17,7 +17,7 @@ use quantic_chainstate::{Chain, chain::header_work};
 use quantic_consensus::{
     auxpow::check_auxpow,
     pow::{AsertAnchor, meets_target, next_bits, target_from_bits},
-    validation::MAX_FUTURE_SECS,
+    validation::{MAX_FUTURE_SECS, max_future_secs},
 };
 use quantic_crypto::{
     hash::{sha256d, tagged},
@@ -44,6 +44,10 @@ pub enum Step {
     LowWork,
     /// Encabezado inválido o que no coincide: el par mintió.
     Invalid(&'static str),
+    /// Un encabezado tiene una hora más adelantada que el reloj local de lo que permite
+    /// `max_future_secs` (el mismo límite que la validación de la cadena). No es una falta del
+    /// par: puede ser nuestro reloj. Se deja y se vuelve a pedir más tarde.
+    Future,
 }
 
 #[derive(Debug)]
@@ -172,8 +176,11 @@ impl Presync {
             let mut sorted: Vec<u64> = self.times.iter().copied().collect();
             sorted.sort_unstable();
             let mtp = sorted.get(sorted.len() / 2).copied().unwrap_or(0);
-            if h.time <= mtp || h.time > now.saturating_add(MAX_FUTURE_SECS) {
+            if h.time <= mtp {
                 return Step::Invalid("tiempo inválido");
+            }
+            if h.time > now.saturating_add(max_future_secs(p, height)) {
+                return Step::Future;
             }
             let Some(target) = target_from_bits(h.bits) else {
                 return Step::Invalid("bits inválidos");

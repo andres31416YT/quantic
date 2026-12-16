@@ -95,9 +95,9 @@ la red empieza a minar es un bloque regalado:
 | 30 días | 21 590 |
 
 Por eso la hora del génesis tiene que ser la del arranque real, o un poco **después**. Nadie
-puede minar el bloque 1 antes de la hora del génesis: su hora tiene que ser posterior a la del
-génesis (MTP) y como mucho 2 h por delante del reloj de cada nodo. Un génesis un poco en el
-futuro no regala nada.
+puede minar el bloque 1 mucho antes de la hora del génesis: su hora tiene que ser posterior a la
+del génesis (MTP) y como mucho 2 min por delante del reloj de cada nodo (abajo). Un génesis un
+poco en el futuro no regala nada.
 
 - `quanticd --verificar-lanzamiento --network <red>` agrega la comprobación **«hora del génesis =
   arranque real»**. Se cumple si el génesis está en el futuro o si pasaron como mucho 2 h. Si
@@ -111,13 +111,61 @@ futuro no regala nada.
 - En la ceremonia ([`ceremonia-genesis.md`](ceremonia-genesis.md) §3.3) la hora acordada es la
   del arranque previsto. Si la ceremonia se atrasa, se rehace el génesis con la hora nueva.
 
+## Hora futura: 120 s en la fase de arranque
+
+Un bloque puede llevar una hora por delante del reloj del nodo que lo valida, hasta un margen
+(C7, S11: 600 s). ASERT calcula la dificultad del bloque siguiente con esa hora: si un minero
+adelanta su bloque L segundos, el siguiente es más fácil en `1 − 2^(−L/τ)`, con τ la vida media.
+Con τ = 1 h, eso pesa 12 veces más que con 12 h. Por eso **en los bloques 1 a 2 160 el margen
+baja a 120 s** (`MAX_FUTURE_SECS_LAUNCH`). Desde el bloque 2 161 vuelve a 600 s.
+
+La bajada no se acumula: ASERT mira la hora absoluta del padre, y ninguna hora puede pasar el
+reloj de los nodos más el margen. Adelantar muchos bloques seguidos da lo mismo que adelantar
+uno.
+
+| Margen | Bajada máxima de la dificultad por bloque adelantado (τ = 1 h) | Riesgo por reloj (NTP normal, ±30–60 s) |
+|---|---|---|
+| 600 s (antes) | 10,9 % | ninguno |
+| 300 s | 5,6 % | ninguno |
+| 180 s | 3,4 % (no cumple ≤ 3 %) | ninguno |
+| **120 s (elegido)** | **2,3 %** | ninguno con ±60 s: el peor caso (minero +60 s y nodo −60 s) da 120 s, que todavía entra. Si el desfase es mayor, el bloque **se retrasa unos segundos, no se pierde** (abajo). |
+| 600 s desde el bloque 2 161 (τ = 12 h) | 0,96 % | ninguno |
+
+Calculado con `pow::next_bits` en `crates/quantic-consensus/tests/arranque_asert.rs`
+(`margen_de_hora_futura_en_el_arranque`). Además, el margen real de un bloque honesto es mayor:
+su hora se fija al armar la plantilla (`getauxblock`) y llega a los nodos segundos o minutos
+después, ya en el pasado.
+
+**Un nodo con el reloj desfasado no se separa de la red.** Hasta este cambio, una hora futura
+era un `BadTime` como cualquier otro y el nodo **baneaba** al par que le mandaba el bloque (así,
+un nodo con el reloj 10 min atrasado se aislaba de la red). Ahora es un error propio,
+`TimeTooNew`:
+
+- no castiga ni desconecta al par: puede ser el reloj de este nodo;
+- no marca el bloque como inválido: el encabezado no se guarda;
+- a los 30 s se le vuelven a pedir los encabezados al par, y el bloque entra cuando el reloj
+  llega;
+- conectar un bloque cuyo encabezado ya se aceptó no vuelve a mirar la hora, así que un reloj
+  que retrocede tampoco marca nada.
+
+La hora no posterior a la MTP sigue siendo `BadTime`: inválida siempre y castigada.
+
+El mismo límite (`validation::max_future_secs`, según la altura del bloque) lo aplican la
+validación de la cadena, la presincronización de encabezados y `submitauxblock` (minería
+fusionada). `crates/quantic-testkit/tests/hora_futura_arranque.rs` comprueba que los tres
+aceptan justo hasta el límite y rechazan un segundo más, a los dos lados de la transición.
+Vectores: `spec/vectors/asert.json`, sección `hora_futura`.
+
 ## Lo que cuesta
 
 - **Manipulación de horas en la fase de arranque.** Con vida media de 1 h, una hora adelantada
-  pesa 12 veces más que con 12 h. Con los 600 s de futuro que permite C6, un minero puede bajar
-  la dificultad de su bloque hasta ~12 % (frente a ~1 % después). Sigue acotado: el bloque
-  siguiente lo corrige, la regla del MTP impide volver atrás, y dura 3 días. Después de H vale
-  la vida media de 12 h de siempre.
+  pesa 12 veces más que con 12 h. Con el margen de 120 s de la fase de arranque, un minero puede
+  bajar la dificultad del bloque siguiente como mucho un 2,3 % (con 600 s habrían sido 10,9 %).
+  No se acumula, y dura 3 días. Después de H vale la vida media de 12 h con 600 s (0,96 %).
+- **Relojes desfasados más de 60 s en la fase de arranque.** Ven los bloques recién minados
+  hasta 30 s más tarde (el reintento), sin perderlos ni castigar a nadie. Un pool con el reloj
+  adelantado más de 120 s ve rechazados sus bloques hasta que los nodos alcanzan esa hora: le
+  conviene tener NTP.
 - **El ancla de mainnet es una estimación.** Si llega mucho menos que 1 PH/s, los primeros
   bloques son lentos (arriba: 100 TH/s se equilibra en menos de un día). Si llega mucho más,
   regala como mucho unos cientos de bloques (597 con 1 000 EH/s).

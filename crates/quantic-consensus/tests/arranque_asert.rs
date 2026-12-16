@@ -176,3 +176,46 @@ fn transicion_sin_saltos_bruscos() {
     eprintln!("salto máximo: transición {transicion:.4}, fase de arranque {fase1:.4}");
     assert!(transicion <= fase1, "{transicion} > {fase1}");
 }
+
+/// Bajada de dificultad del bloque siguiente cuando un bloque se adelanta `l` segundos (lo
+/// máximo que deja `max_future_secs`), medida con `next_bits`. Los primeros 400 bloques van a
+/// 1 s para que la dificultad quede por encima de `pow_limit` (de ahí no puede bajar).
+fn bajada_por_adelanto(p: &ChainParams, altura: u64, l: u64) -> f64 {
+    let mut a = AsertAnchor::new(G, p.pow_limit_bits);
+    let mut t = G;
+    for h in 1..altura {
+        let bits = next_bits(p, &a, h - 1, t).unwrap();
+        t += if h <= 400 { 1 } else { p.target_spacing };
+        a.observe(p, h, t, bits);
+    }
+    let honesto = f64_de(target_from_bits(next_bits(p, &a, altura - 1, t).unwrap()).unwrap());
+    let adelantado =
+        f64_de(target_from_bits(next_bits(p, &a, altura - 1, t + l).unwrap()).unwrap());
+    1.0 - honesto / adelantado
+}
+
+/// 120 s es el único de los evaluados (120, 180, 300) que deja la bajada por bloque adelantado
+/// en ≤ 3 % durante la fase de arranque. Después de la transición, 600 s dan < 1 %.
+#[test]
+fn margen_de_hora_futura_en_el_arranque() {
+    use quantic_consensus::validation::{MAX_FUTURE_SECS, max_future_secs};
+    for p in [ChainParams::mainnet(), ChainParams::testnet()] {
+        let h = p.asert_launch_height;
+        for (l, bajada) in [(120, 0.023), (180, 0.034), (300, 0.056), (600, 0.109)] {
+            let b = bajada_por_adelanto(&p, 500, l);
+            eprintln!("{:?} {l:>3} s: bajada {:.2} %", p.network, b * 100.0);
+            assert!((b - bajada).abs() < 0.001, "{l}: {b}");
+        }
+        let l = max_future_secs(&p, h);
+        assert!(bajada_por_adelanto(&p, h, l) <= 0.03, "fase de arranque");
+        assert!(bajada_por_adelanto(&p, 500, 180) > 0.03, "180 s no cumple");
+        assert_eq!(max_future_secs(&p, h + 1), MAX_FUTURE_SECS);
+        let despues = bajada_por_adelanto(&p, h + 100, MAX_FUTURE_SECS);
+        eprintln!(
+            "{:?} 600 s tras la transición: {:.2} %",
+            p.network,
+            despues * 100.0
+        );
+        assert!(despues < 0.01);
+    }
+}

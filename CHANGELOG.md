@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Cambiado (consenso)
+- **Hora futura en la fase de arranque:** en los bloques 1 a 2 160 de mainnet y testnet la hora
+  de un bloque puede ir como mucho 120 s por delante del reloj del nodo (600 s desde el bloque
+  2 161; regtest siempre 600 s). Con vida media de 1 h, un bloque adelantado baja la dificultad
+  del siguiente como mucho un 2,3 % (10,9 % con 600 s). Lo aplican igual la validación, la
+  presincronización y `submitauxblock`.
 - **Dificultad inicial** ([`docs/dificultad-inicial.md`](docs/dificultad-inicial.md)). ASERT
   tiene ahora un ancla por red (`asert_anchor_bits`): mainnet arranca en `0x1a0099b9` (1 PH/s);
   testnet, sin ancla, en `pow_limit`. En mainnet y testnet la vida media es de 1 h hasta el
@@ -361,6 +366,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Un bloque con hora futura ya no hace que se banee a quien lo manda.** Es un error propio
+  (`TimeTooNew`): no castiga al par, no marca el bloque y se vuelve a pedir a los 30 s. Antes,
+  un nodo con el reloj atrasado más de 10 min baneaba a sus pares y quedaba aislado. La hora no
+  posterior a la MTP sigue siendo inválida y castigada.
 - **`getblockchaininfo`: `headers` es la altura del mejor encabezado válido**, no la cantidad
   de encabezados del índice (daba la altura + 1 contando el génesis, y además contaba las ramas
   laterales). Ahora es igual a `blocks` cuando el nodo está sincronizado.
