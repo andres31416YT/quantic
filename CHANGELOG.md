@@ -5,6 +5,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **`quanticd --verificar-lanzamiento [--network <red>]`.** Lista con ✓ / ✗ lo que falta para
+  lanzar la red y termina con 0 si está lista o 1 si falta algo. No abre la base, no escucha en
+  ningún puerto, no se conecta a nadie y no escribe en disco (lo prueba
+  `tests/verificar_lanzamiento.rs`, también con la carpeta sin permisos). La lista sale de
+  `lanzamiento::pendientes_lanzamiento`, que revisa:
+  - génesis definido;
+  - 7 custodios con llaves distintas y umbral 5;
+  - ≥ 3 semillas DNS **y** ≥ 6 fijas;
+  - `min_chainwork`;
+  - tipo de moneda;
+  - ids de génesis distintos entre redes.
+
+  Regtest siempre está lista. `scripts/verificar-lanzamiento.sh <red>` compila y la corre.
+  `.github/workflows/lanzamiento.yml` (solo manual) corre la verificación y las pruebas
+  `*_listo_para_lanzar`, que fallan a propósito hasta la ceremonia.
 - **Lanzamiento como datos por red, con marcadores `PENDIENTE(usuario)`.** El día de la ceremonia
   solo se pegan datos:
   - `genesis::GenesisSpec { time, note, id }` y `genesis_spec(red)`: regtest con su id fijado;
@@ -341,6 +356,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **Un binario de producción no arranca testnet ni mainnet si falta algo para lanzarlas**, y
+  dice qué. Reemplaza `check_bootstrap`, que solo miraba mainnet y aceptaba 3 semillas DNS **o**
+  6 fijas: ahora se exigen las dos, más génesis y custodios. Sin `production`, testnet sigue
+  arrancando sin cadena para desarrollo; mainnet ya exigía `production`.
 - **Marca de red en la base de datos.** `Chain::open` guarda los bytes mágicos de la red
   (`META_NETWORK`) y no abre una base marcada con otra (`ChainError::WrongNetwork`). Vale también
   sin génesis: antes una base de testnet abierta como mainnet antes de la ceremonia no se

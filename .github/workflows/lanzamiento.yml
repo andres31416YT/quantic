@@ -1,0 +1,27 @@
+name: Lanzamiento
+# Comprueba que testnet y mainnet están listas para lanzar: génesis, 7 custodios, semillas, …
+# SOLO MANUAL (workflow_dispatch). Falla a propósito hasta la ceremonia de génesis
+# (PENDIENTE(usuario)). No publica nada, no arranca ningún nodo y no toca servicios externos:
+# compila, corre pruebas y `quanticd --verificar-lanzamiento`, que no abre la base ni la red.
+on:
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+jobs:
+  listo-para-lanzar:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - run: sudo apt-get install -y clang libclang-dev
+      - run: cargo test -p quantic-node --features production -- --ignored listo_para_lanzar
+      - run: cargo build --release -p quantic-node --features production
+      - name: quanticd --verificar-lanzamiento (testnet y mainnet)
+        run: |
+          fallo=0
+          for red in testnet mainnet; do
+            target/release/quanticd --network "$red" --verificar-lanzamiento || fallo=1
+          done
+          exit "$fallo"

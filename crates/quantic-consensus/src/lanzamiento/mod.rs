@@ -14,6 +14,12 @@ use crate::params::CheckpointSigner;
 
 pub mod mainnet;
 pub mod testnet;
+mod verificacion;
+
+pub use verificacion::{
+    Comprobacion, MIN_DNS_SEEDS, MIN_FIXED_SEEDS, Pendiente, UMBRAL_CUSTODIOS,
+    comprobaciones_lanzamiento, pendientes_lanzamiento,
+};
 
 /// Custodios exigidos en la ceremonia (S4: 5 de 7).
 pub const CUSTODIOS_REQUERIDOS: usize = 7;
