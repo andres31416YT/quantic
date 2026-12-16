@@ -57,7 +57,7 @@ Se comprueban al decodificar, **antes** de reservar memoria.
 | `version` o `verack` repetido | 1 | Se ignora |
 
 Con 100 puntos la conexión se corta y la IP queda baneada 24 h. Los baneos se guardan en
-`<datadir>/banlist.dat` (versión y suma de control; escritura atómica) y se cargan al arrancar.
+`<datadir>/<red>/banlist.dat` (mainnet: `<datadir>/banlist.dat`; versión y suma de control; escritura atómica) y se cargan al arrancar.
 Un archivo dañado se ignora.
 
 ## Defensa de CPU en entrantes

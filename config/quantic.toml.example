@@ -1,8 +1,10 @@
 # Copie a ~/.quantic/quantic.toml
 network    = "mainnet"          # mainnet | testnet | regtest
-datadir    = "~/.quantic"
-listen     = "0.0.0.0:9733"
-rpc_listen = "127.0.0.1:9734"   # no exponer fuera de localhost
+datadir    = "~/.quantic"       # mainnet aquí; testnet en ~/.quantic/testnet/, regtest en ~/.quantic/regtest/
+# listen     = "0.0.0.0:9733"   # si falta: puerto P2P de la red (9733 / 19733 / 29733)
+# rpc_listen = "127.0.0.1:9734" # si falta: 127.0.0.1 y P2P + 1 (9734 / 19734 / 29734)
+# rpc_allow_remote = false      # un rpc_listen fuera de localhost no arranca sin esto en true
+# Un puerto de otra red (p. ej. 9733 con network = "testnet") no arranca: avisa del error.
 outbound   = 10                 # mínimo 10; valores menores se ignoran
 seeds      = []                 # "ip", "ip:puerto" o "host[:puerto]"
 connect    = []                 # solo conectar a estas (pruebas); desactiva la libreta

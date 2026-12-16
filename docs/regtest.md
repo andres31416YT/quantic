@@ -39,9 +39,14 @@ regla, que pide el doble de trabajo, se prueba en `quantic-chainstate`).
 ```bash
 docker compose -f docker/docker-compose.regtest.yml -p quantic-regtest up -d --build
 docker compose -f docker/docker-compose.regtest.yml -p quantic-regtest exec n1 sh -c \
-  'quantic-cli --rpc http://127.0.0.1:29734 --token "$(cat ~/.quantic/.cookie)" rpc getpeerinfo'
+  'quantic-cli --network regtest rpc getpeerinfo'
 docker compose -f docker/docker-compose.regtest.yml -p quantic-regtest down -v
 ```
+
+`--network regtest` apunta al RPC de regtest (`127.0.0.1:29734`) y lee el token de
+`~/.quantic/regtest/.cookie`: cada red tiene su carpeta de datos (`<datadir>/regtest/`,
+`<datadir>/testnet/`; mainnet usa `<datadir>/` misma), así que regtest nunca mezcla su
+cadena, sus pares ni su cookie con las de otra red.
 
 Los contenedores corren sin privilegios: usuario 10001, `read_only`, `cap_drop: [ALL]` y
 `no-new-privileges`. El RPC solo escucha en 127.0.0.1 dentro de cada contenedor.

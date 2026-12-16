@@ -1,6 +1,9 @@
 # API JSON-RPC
 
-`POST /` con `Authorization: Bearer <token>`; el token está en `<datadir>/.cookie`.
+`POST /` con `Authorization: Bearer <token>`; el token está en la cookie de la red:
+`<datadir>/.cookie` en mainnet, `<datadir>/testnet/.cookie` y `<datadir>/regtest/.cookie` en
+las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puerto RPC de la red
+(9734, 19734 o 29734, siempre en 127.0.0.1 salvo `rpc_allow_remote = true`).
 
 | Método | Parámetros | Devuelve |
 | --- | --- | --- |

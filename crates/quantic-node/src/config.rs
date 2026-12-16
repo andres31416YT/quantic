@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use quantic_consensus::{ChainParams, Network};
 use serde::Deserialize;
 
 /// Configuración del nodo.
@@ -12,12 +13,17 @@ use serde::Deserialize;
 pub struct Config {
     /// "mainnet" | "testnet" | "regtest".
     pub network: String,
-    /// Carpeta de datos.
+    /// Carpeta de datos base. Mainnet usa la carpeta misma; testnet y regtest, su subcarpeta
+    /// (`testnet/`, `regtest/`), como Bitcoin Core.
     pub datadir: PathBuf,
-    /// Dirección P2P de escucha.
-    pub listen: SocketAddr,
-    /// Dirección RPC (solo localhost por defecto).
-    pub rpc_listen: SocketAddr,
+    /// Dirección P2P de escucha. Si falta: `0.0.0.0:<puerto P2P de la red>`.
+    pub listen: Option<SocketAddr>,
+    /// Dirección RPC. Si falta: `127.0.0.1:<puerto RPC de la red>`. Fuera de localhost solo
+    /// con `rpc_allow_remote = true`.
+    pub rpc_listen: Option<SocketAddr>,
+    /// Permite un `rpc_listen` que no sea de loopback. El RPC no cifra: exponerlo es decisión
+    /// explícita del operador (con túnel o cortafuegos), nunca un descuido del TOML.
+    pub rpc_allow_remote: bool,
     /// Conexiones salientes (mínimo 10, no se puede bajar).
     pub outbound: usize,
     /// Nodos semilla adicionales (`ip`, `ip:puerto` o `host[:puerto]`).
@@ -43,10 +49,9 @@ impl Default for Config {
         Self {
             network: "mainnet".into(),
             datadir: PathBuf::from("~/.quantic"),
-            listen: "0.0.0.0:9733"
-                .parse()
-                .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 9733))),
-            rpc_listen: SocketAddr::from(([127, 0, 0, 1], 9734)),
+            listen: None,
+            rpc_listen: None,
+            rpc_allow_remote: false,
             outbound: quantic_p2p::MIN_OUTBOUND,
             seeds: Vec::new(),
             connect: Vec::new(),
@@ -74,6 +79,71 @@ impl Config {
             c.prune_mb = c.prune_mb.max(11_520);
         }
         Ok(c)
+    }
+}
+
+/// Direcciones de escucha ya resueltas para la red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Endpoints {
+    /// P2P.
+    pub listen: SocketAddr,
+    /// RPC.
+    pub rpc: SocketAddr,
+}
+
+/// Carpeta de datos de la red dentro de `base`.
+pub fn network_datadir(base: &Path, n: Network) -> PathBuf {
+    match n.data_subdir() {
+        Some(sub) => base.join(sub),
+        None => base.to_path_buf(),
+    }
+}
+
+impl Config {
+    /// Ajusta la configuración a la red: carpeta de datos propia y puertos por defecto de la
+    /// red. Falla si un puerto es el de otra red, si P2P y RPC coinciden, o si el RPC escucha
+    /// fuera de localhost sin `rpc_allow_remote = true`.
+    pub fn for_network(&mut self, p: &ChainParams) -> anyhow::Result<Endpoints> {
+        self.datadir = network_datadir(&self.datadir, p.network);
+        let listen = self
+            .listen
+            .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], p.default_port)));
+        let rpc = self
+            .rpc_listen
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], p.rpc_port)));
+        for (what, port) in [("listen", listen.port()), ("rpc_listen", rpc.port())] {
+            for other in Network::ALL.into_iter().filter(|n| *n != p.network) {
+                let o = ChainParams::for_network(other);
+                if port == o.default_port || port == o.rpc_port {
+                    anyhow::bail!(
+                        "{what} usa el puerto {port}, que es de {}; {} usa {} (P2P) y {} (RPC). \
+                         ¿Falta --network {} o sobra el puerto en el TOML?",
+                        other.name(),
+                        p.network.name(),
+                        p.default_port,
+                        p.rpc_port,
+                        other.name()
+                    );
+                }
+            }
+        }
+        if listen.port() == rpc.port() {
+            anyhow::bail!("listen y rpc_listen usan el mismo puerto ({})", rpc.port());
+        }
+        if !rpc.ip().is_loopback() {
+            if !self.rpc_allow_remote {
+                anyhow::bail!(
+                    "rpc_listen = {rpc} no es localhost: el RPC no va cifrado. Use 127.0.0.1 o \
+                     ::1, o ponga rpc_allow_remote = true si de verdad lo quiere expuesto (detrás \
+                     de un túnel o cortafuegos)"
+                );
+            }
+            tracing::warn!(
+                %rpc,
+                "RPC fuera de localhost (rpc_allow_remote = true): el tráfico RPC no va cifrado"
+            );
+        }
+        Ok(Endpoints { listen, rpc })
     }
 }
 
@@ -116,6 +186,78 @@ mod tests {
         assert!(check_prune_mode(11_520, 500).is_ok(), "sigue podado");
         let e = check_prune_mode(0, 500).unwrap_err().to_string();
         assert!(e.contains("500") && e.contains("prune_mb"), "{e}");
+    }
+
+    fn cfg(toml_text: &str) -> Config {
+        toml::from_str(toml_text).unwrap()
+    }
+
+    #[test]
+    fn puertos_por_defecto_segun_la_red() {
+        for (p, l, r) in [
+            (ChainParams::mainnet(), 9733, 9734),
+            (ChainParams::testnet(), 19733, 19734),
+            (ChainParams::regtest(), 29733, 29734),
+        ] {
+            let mut c = Config::default();
+            let e = c.for_network(&p).unwrap();
+            assert_eq!(e.listen, SocketAddr::from(([0, 0, 0, 0], l)));
+            assert_eq!(e.rpc, SocketAddr::from(([127, 0, 0, 1], r)));
+        }
+    }
+
+    #[test]
+    fn carpeta_de_datos_por_red() {
+        let base = PathBuf::from("/datos/q");
+        for (p, want) in [
+            (ChainParams::mainnet(), "/datos/q"),
+            (ChainParams::testnet(), "/datos/q/testnet"),
+            (ChainParams::regtest(), "/datos/q/regtest"),
+        ] {
+            let mut c = Config {
+                datadir: base.clone(),
+                ..Config::default()
+            };
+            c.for_network(&p).unwrap();
+            assert_eq!(c.datadir, PathBuf::from(want));
+        }
+    }
+
+    #[test]
+    fn puerto_de_otra_red_no_arranca() {
+        // El puerto P2P de mainnet con --network testnet.
+        let mut c = cfg(r#"listen = "0.0.0.0:9733""#);
+        let e = c
+            .for_network(&ChainParams::testnet())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("9733") && e.contains("mainnet"), "{e}");
+        // El RPC de regtest en mainnet.
+        let mut c = cfg(r#"rpc_listen = "127.0.0.1:29734""#);
+        assert!(c.for_network(&ChainParams::mainnet()).is_err());
+        // Un puerto propio (no de ninguna red) sí vale.
+        let mut c = cfg(r#"listen = "0.0.0.0:18000""#);
+        assert!(c.for_network(&ChainParams::testnet()).is_ok());
+        // P2P y RPC en el mismo puerto, no.
+        let mut c = cfg("listen = \"0.0.0.0:18000\"\nrpc_listen = \"127.0.0.1:18000\"");
+        assert!(c.for_network(&ChainParams::testnet()).is_err());
+    }
+
+    #[test]
+    fn rpc_remoto_solo_con_permiso_explicito() {
+        let mut c = cfg(r#"rpc_listen = "0.0.0.0:9734""#);
+        let e = c
+            .for_network(&ChainParams::mainnet())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("rpc_allow_remote"), "{e}");
+        let mut c = cfg(r#"rpc_listen = "192.168.1.5:9734""#);
+        assert!(c.for_network(&ChainParams::mainnet()).is_err());
+        let mut c = cfg("rpc_listen = \"0.0.0.0:9734\"\nrpc_allow_remote = true");
+        assert!(c.for_network(&ChainParams::mainnet()).is_ok());
+        // Loopback IPv6 no necesita permiso.
+        let mut c = cfg(r#"rpc_listen = "[::1]:9734""#);
+        assert!(c.for_network(&ChainParams::mainnet()).is_ok());
     }
 
     #[test]

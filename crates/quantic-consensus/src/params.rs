@@ -16,6 +16,36 @@ pub enum Network {
     Regtest,
 }
 
+impl Network {
+    /// Las tres redes.
+    pub const ALL: [Network; 3] = [Network::Mainnet, Network::Testnet, Network::Regtest];
+
+    /// Nombre de la red, como se escribe en `--network` y en el TOML.
+    pub fn name(self) -> &'static str {
+        match self {
+            Network::Mainnet => "mainnet",
+            Network::Testnet => "testnet",
+            Network::Regtest => "regtest",
+        }
+    }
+
+    /// Red por su nombre (`mainnet`, `testnet` o `regtest`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|n| n.name() == name)
+    }
+
+    /// Subcarpeta de datos dentro de `datadir`, como en Bitcoin Core: mainnet usa la carpeta
+    /// misma y las redes de prueba una propia, así nunca comparten cadena, pares, prohibidos ni
+    /// cookie RPC.
+    pub fn data_subdir(self) -> Option<&'static str> {
+        match self {
+            Network::Mainnet => None,
+            Network::Testnet => Some("testnet"),
+            Network::Regtest => Some("regtest"),
+        }
+    }
+}
+
 /// Custodio de checkpoints: llaves ML-DSA-87 y SLH-DSA-SHA2-256s.
 #[derive(Clone, Debug)]
 pub struct CheckpointSigner {
@@ -34,6 +64,9 @@ pub struct ChainParams {
     pub magic: [u8; 4],
     /// Puerto P2P. S2: 9733 / 19733 / 29733.
     pub default_port: u16,
+    /// Puerto RPC por defecto (solo en 127.0.0.1): el P2P + 1, 9734 / 19734 / 29734. Fijo aquí
+    /// y no calculado, para que una prueba compruebe que no choca con ningún otro puerto.
+    pub rpc_port: u16,
     /// Prefijo Bech32m de direcciones. S2: libres en SLIP-0173. Mainnet 88 caracteres, pruebas 89;
     /// Bech32m solo garantiza detectar errores hasta 90.
     pub hrp: &'static str,
@@ -89,12 +122,27 @@ pub struct ChainParams {
 }
 
 impl ChainParams {
+    /// Parámetros de una red.
+    pub fn for_network(n: Network) -> Self {
+        match n {
+            Network::Mainnet => Self::mainnet(),
+            Network::Testnet => Self::testnet(),
+            Network::Regtest => Self::regtest(),
+        }
+    }
+
+    /// Parámetros por nombre de red (`mainnet`, `testnet` o `regtest`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Network::from_name(name).map(Self::for_network)
+    }
+
     /// Parámetros de la red principal.
     pub fn mainnet() -> Self {
         Self {
             network: Network::Mainnet,
             magic: *b"QTI\x01",
             default_port: 9733,
+            rpc_port: 9734,
             hrp: "qt",
             target_spacing: 120,
             // S7: 12 h = 360 bloques, mismo orden en bloques que ASERT de BCH (288). Recupera la
@@ -139,6 +187,7 @@ impl ChainParams {
             network: Network::Testnet,
             magic: *b"QTI\x02",
             default_port: 19733,
+            rpc_port: 19734,
             hrp: "tqt",
             // Como en BIP-44: todas las redes de prueba usan 1.
             bip44_coin_type: 1,
@@ -151,6 +200,7 @@ impl ChainParams {
             network: Network::Regtest,
             magic: *b"QTI\x03",
             default_port: 29733,
+            rpc_port: 29734,
             hrp: "rqt",
             pow_limit_bits: 0x207f_ffff,
             pow_no_retarget: true,
@@ -167,6 +217,37 @@ impl ChainParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los seis puertos por defecto (P2P y RPC de las tres redes) son distintos: dos redes en
+    /// la misma máquina nunca se pisan, y el RPC es el P2P + 1.
+    #[test]
+    fn puertos_por_defecto_no_chocan() {
+        let mut all = Vec::new();
+        for n in Network::ALL {
+            let p = ChainParams::for_network(n);
+            assert_eq!(p.network, n);
+            assert_eq!(p.rpc_port, p.default_port + 1, "{n:?}");
+            all.push(p.default_port);
+            all.push(p.rpc_port);
+        }
+        let mut uniq = all.clone();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), all.len(), "puertos repetidos: {all:?}");
+        assert_eq!(all, [9733, 9734, 19733, 19734, 29733, 29734]);
+    }
+
+    #[test]
+    fn nombres_y_subcarpetas() {
+        for n in Network::ALL {
+            assert_eq!(Network::from_name(n.name()), Some(n));
+            assert_eq!(ChainParams::from_name(n.name()).map(|p| p.network), Some(n));
+        }
+        assert_eq!(Network::from_name("Mainnet"), None);
+        assert_eq!(Network::Mainnet.data_subdir(), None);
+        assert_eq!(Network::Testnet.data_subdir(), Some("testnet"));
+        assert_eq!(Network::Regtest.data_subdir(), Some("regtest"));
+    }
 
     /// Un reveal rival solo podría entrar reorganizando más allá del commit; con
     /// `reveal_delay > max_reorg_depth` esa reorganización la rechaza el propio consenso.
