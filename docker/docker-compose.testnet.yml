@@ -1,0 +1,31 @@
+# Un nodo de testnet en Docker. NO LO LEVANTE antes del lanzamiento de testnet: hace falta la
+# ceremonia de génesis y la autorización explícita del responsable del proyecto. Hasta
+# entonces el binario (compilado con production) se niega a arrancar y dice qué falta.
+#
+# Cuando esté autorizado:
+#   cp config/testnet.toml.example config/testnet.toml   # y ajústelo; deje datadir como abajo
+#   docker compose -f docker/docker-compose.testnet.yml -p quantic-testnet up -d --build
+# El CI solo valida este archivo (docker compose config -q); nunca lo levanta.
+services:
+  nodo:
+    build: { context: .., dockerfile: docker/Dockerfile }
+    image: quantic:testnet
+    restart: unless-stopped
+    # Mismas protecciones que la red regtest: usuario sin privilegios, sistema de archivos de
+    # solo lectura (solo el volumen de datos es escribible), sin capacidades.
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config", "/etc/quantic.toml", "--network", "testnet"]
+    environment: { RUST_LOG: "info" }
+    # Solo el P2P. El RPC (127.0.0.1:19734 dentro del contenedor) no se publica:
+    #   docker compose -f docker/docker-compose.testnet.yml -p quantic-testnet exec nodo \
+    #     quantic-cli --network testnet rpc getblockchaininfo
+    ports: ["19733:19733/tcp"]
+    volumes:
+      - ../config/testnet.toml:/etc/quantic.toml:ro
+      - datos:/home/quantic/.quantic
+volumes:
+  datos: {}

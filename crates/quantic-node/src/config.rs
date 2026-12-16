@@ -260,6 +260,34 @@ mod tests {
         assert!(c.for_network(&ChainParams::mainnet()).is_ok());
     }
 
+    /// Los ejemplos de `config/` se leen con esta misma estructura (que rechaza campos
+    /// desconocidos), son de su red y arrancan con los puertos de su red.
+    #[test]
+    fn ejemplos_de_config_por_red() {
+        for (texto, p) in [
+            (
+                include_str!("../../../config/mainnet.toml.example"),
+                ChainParams::mainnet(),
+            ),
+            (
+                include_str!("../../../config/testnet.toml.example"),
+                ChainParams::testnet(),
+            ),
+            (
+                include_str!("../../../config/regtest.toml.example"),
+                ChainParams::regtest(),
+            ),
+        ] {
+            let mut c = cfg(texto);
+            assert_eq!(c.network, p.network.name());
+            assert_eq!(c.outbound, quantic_p2p::MIN_OUTBOUND);
+            assert!(!c.rpc_allow_remote);
+            let e = c.for_network(&p).unwrap();
+            assert_eq!(e.listen.port(), p.default_port);
+            assert_eq!(e.rpc, SocketAddr::from(([127, 0, 0, 1], p.rpc_port)));
+        }
+    }
+
     #[test]
     fn rutas_sin_tilde_no_cambian() {
         let p = PathBuf::from("/var/lib/quantic");

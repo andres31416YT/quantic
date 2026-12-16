@@ -24,7 +24,9 @@ pool ── submitauxblock hash auxpow ──▶ quanticd   → true, o el motiv
 quantic-cli rpc getauxblock '"qt1...direccion..."'
 ```
 
-Sin dirección se usa `mining_address` de `quantic.toml`. `createauxblock` es un alias.
+Sin dirección se usa `mining_address` del TOML del nodo (`config/<red>.toml.example`).
+`createauxblock` es un alias. En testnet: `quantic-cli --network testnet rpc getauxblock
+'"tqt1..."'` (ver [Testnet](#testnet-con-bitcoin-testnet4)).
 
 | Campo | Qué es |
 | --- | --- |
@@ -102,3 +104,24 @@ el nodo lo anuncia a sus pares solo.
 `scripts/regtest-4-nodos.sh` (paso 5) tiene un pool de juguete en Python, de unas 20 líneas,
 que hace todo lo anterior contra un nodo real. En Rust, `quantic_testkit::merge_mine` hace lo
 mismo para las pruebas (`crates/quantic-testkit/tests/mineria_fusionada.rs`).
+
+## Testnet (con Bitcoin testnet4)
+
+En testnet de Quantic el bloque padre es de **testnet4** de Bitcoin (decidido; `testnet.md`).
+Todo lo de arriba vale igual:
+
+- mismos métodos `getauxblock` / `submitauxblock` y mismo formato de `auxpow`;
+- el nodo de testnet escucha en P2P 19733 y su RPC en `127.0.0.1:19734`
+  (`quantic-cli --network testnet …`); direcciones `tqt1…`;
+- misma etiqueta `QNTCBLK:` en la coinbase del bloque de testnet4.
+
+La AuxPoW **no depende de la red del padre**: `auxpow.rs` comprueba que la etiqueta y el id
+estén una sola vez en la coinbase, la rama Merkle hasta la raíz del encabezado de 80 B y que
+SHA-256d de ese encabezado llegue al objetivo **de Quantic**. No mira la cadena, la altura ni la
+dificultad del padre. Por eso un pool de testnet4 sirve para testnet, y también lo serviría uno de
+Bitcoin mainnet: el trabajo es SHA-256d igual. Lo que separa las redes de Quantic es el id del
+bloque (que incluye su génesis y sus bytes mágicos), no el padre. Como la etiqueta tiene que
+aparecer **exactamente una vez**, una misma coinbase no puede minar a la vez testnet y mainnet
+de Quantic.
+
+Testnet todavía no está lanzada (no tiene génesis): hasta la ceremonia no hay a qué fusionar.

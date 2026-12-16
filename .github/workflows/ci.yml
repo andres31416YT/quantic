@@ -64,6 +64,14 @@ jobs:
       - uses: actions/checkout@v7
       - run: bash scripts/regtest-4-nodos.sh
         env: { OUT: "${{ runner.temp }}/regtest" }
+      # Archivos de despliegue: solo se validan, NUNCA se levantan (testnet y mainnet no están
+      # lanzadas).
+      - name: docker compose config (sin levantar)
+        run: |
+          for f in docker/docker-compose.{regtest,seeder,testnet,mainnet}.yml; do
+            docker compose -f "$f" config -q
+            echo "ok: $f"
+          done
   simulacion:
     runs-on: ubuntu-24.04
     steps:

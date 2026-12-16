@@ -1,0 +1,34 @@
+# Configuración de quanticd para testnet. Copie a donde quiera y arranque con
+#   quanticd --config <archivo>
+# Todo valor que falte toma un predeterminado seguro. Ver docs/despliegue.md.
+#
+# testnet NO está lanzada: hasta la ceremonia de génesis un binario de producción no arranca
+# (quanticd --verificar-lanzamiento --network testnet dice qué falta). No la levante en un
+# servidor sin autorización explícita del responsable del proyecto.
+
+network    = "testnet"
+# Carpeta base. Los datos de testnet van en ~/.quantic/testnet/ (cadena, peers.dat, banlist.dat,
+# anchors.dat, fee_estimates.dat y la cookie RPC .cookie).
+datadir    = "~/.quantic"
+
+# P2P: si falta, 0.0.0.0:19733 (todas las interfaces, puerto de testnet). Un puerto de otra red no
+# arranca.
+# listen   = "0.0.0.0:19733"
+
+# RPC: si falta, 127.0.0.1:19734. Nunca lo publique: no va cifrado. Fuera de localhost solo
+# arranca con rpc_allow_remote = true (detrás de un túnel o cortafuegos, bajo su riesgo).
+# rpc_listen       = "127.0.0.1:19734"
+# rpc_allow_remote = false
+
+outbound   = 10        # conexiones salientes; mínimo 10 (los valores menores se ignoran)
+seeds      = []        # pares extra: "ip", "ip:puerto" o "host[:puerto]"
+connect    = []        # solo conectar a estos (pruebas): desactiva la libreta y las semillas
+addnode    = []        # conexiones manuales permanentes; no cuentan en el límite de salientes
+dnsseed    = true      # semillas DNS de la red (solo respuestas con DNSSEC válido)
+fixedseeds = true      # lista fija de respaldo si las DNS no responden en 60 s
+prune_mb   = 0         # 0 = nodo archivo; si poda, mínimo efectivo 11 520 MB (2 días). docs/poda.md
+mempool_mb = 300       # tope de la mempool
+
+# Dirección que cobra los bloques de getauxblock sin dirección (minería fusionada,
+# docs/mineria-fusionada.md). Prefijo de testnet: tqt1…
+# mining_address = ""

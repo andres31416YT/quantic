@@ -49,7 +49,9 @@ llenan cuando existan los servidores).
 
 ## Puesta en marcha
 
-1. Copie `config/quantic-seeder.toml.example` y ajuste `zone`, `ns`, `mbox` y `seeds`.
+1. Copie `config/quantic-seeder.<red>.toml.example` (mainnet o testnet) y llene `zone`, `ns`,
+   `mbox` y `seeds`, hoy `PENDIENTE(usuario)`. Con systemd: `contrib/systemd/quantic-seeder@.service`
+   ([`despliegue.md`](despliegue.md)). Levantar una semilla requiere autorización explícita.
 2. Arranque una vez. Si no existe `datadir/zsk.pk8`, se genera (permisos 0600), y el registro
    muestra el `DNSKEY` y el `DS`.
 3. En la zona padre:

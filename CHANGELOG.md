@@ -5,6 +5,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Archivos de despliegue por red (no se levanta nada).**
+  - `config/{mainnet,testnet,regtest}.toml.example` reemplazan a `quantic.toml.example`;
+    `config/quantic-seeder.{mainnet,testnet}.toml.example` reemplazan a
+    `quantic-seeder.toml.example`, con zona y semillas `PENDIENTE(usuario)`.
+  - `contrib/systemd/quanticd@.service` y `quantic-seeder@.service`: una instancia por red, usuario
+    propio, `ProtectSystem=strict`, sin capacidades, solo `AF_INET`/`AF_INET6`/`AF_UNIX`,
+    `@system-service`, escritura solo en su carpeta, y `ExecStartPre` con
+    `--verificar-lanzamiento`. El sembrador escucha en 5353 y el 53 se redirige afuera, así no
+    necesita `CAP_NET_BIND_SERVICE`. Verificados con `systemd-analyze verify`.
+  - `docker/docker-compose.{testnet,mainnet}.yml`: un nodo con las protecciones de regtest; solo
+    el P2P publicado. El trabajo `integration` del CI los valida con `docker compose config -q`
+    y no los levanta.
+  - `docs/despliegue.md`: guía por red (regtest, testnet, mainnet), puertos y cortafuegos, orden
+    del día del lanzamiento y qué hacer si algo falla en las primeras 24 h.
+  - `docs/mineria-fusionada.md`: sección de testnet con Bitcoin testnet4. La AuxPoW no depende
+    de la red del padre.
 - **Herramientas del génesis para la ceremonia.**
   - `quantic-ckp genesis --network <red> --time <unix> --note <texto>|--note-hex <hex>`
     calcula sin conexión el génesis con `genesis::build_from` e imprime en JSON hora, mensaje,

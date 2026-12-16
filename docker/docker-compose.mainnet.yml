@@ -1,0 +1,31 @@
+# Un nodo de mainnet en Docker. NO LO LEVANTE antes del lanzamiento de mainnet: hace falta la
+# ceremonia de génesis y la autorización explícita del responsable del proyecto. Hasta
+# entonces el binario (compilado con production) se niega a arrancar y dice qué falta.
+#
+# Cuando esté autorizado:
+#   cp config/mainnet.toml.example config/mainnet.toml   # y ajústelo; deje datadir como abajo
+#   docker compose -f docker/docker-compose.mainnet.yml -p quantic-mainnet up -d --build
+# El CI solo valida este archivo (docker compose config -q); nunca lo levanta.
+services:
+  nodo:
+    build: { context: .., dockerfile: docker/Dockerfile }
+    image: quantic:mainnet
+    restart: unless-stopped
+    # Mismas protecciones que la red regtest: usuario sin privilegios, sistema de archivos de
+    # solo lectura (solo el volumen de datos es escribible), sin capacidades.
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config", "/etc/quantic.toml", "--network", "mainnet"]
+    environment: { RUST_LOG: "info" }
+    # Solo el P2P. El RPC (127.0.0.1:9734 dentro del contenedor) no se publica:
+    #   docker compose -f docker/docker-compose.mainnet.yml -p quantic-mainnet exec nodo \
+    #     quantic-cli --network mainnet rpc getblockchaininfo
+    ports: ["9733:9733/tcp"]
+    volumes:
+      - ../config/mainnet.toml:/etc/quantic.toml:ro
+      - datos:/home/quantic/.quantic
+volumes:
+  datos: {}
