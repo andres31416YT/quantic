@@ -3110,6 +3110,7 @@ dependencies = [
  "ruint",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "toml",
  "tracing",

@@ -3,6 +3,7 @@
 
 pub mod auxblock;
 pub mod compact;
+pub mod mempool_file;
 pub mod pool;
 pub mod presync;
 pub mod relay;

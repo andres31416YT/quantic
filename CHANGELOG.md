@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Mempool persistente (`mempool.dat`).** Al apagar, el nodo guarda su mempool en la carpeta de
+  su red, con versión, bytes mágicos de la red y SHA3-384, en escritura atómica (temporal +
+  `fsync` + `rename`, 0600). Al arrancar la recarga **revalidando cada tx** contra el UTXO actual
+  con la misma `Mempool::accept` que una tx de la red: firmas, tarifa base y propina mínima,
+  bloqueos por tiempo, madurez de la coinbase, límites de paquete y tope de memoria. Un archivo
+  corrupto, truncado, de otra red, de otra versión, más grande que la mempool configurada,
+  guardado hace más de 14 días o con hora futura se descarta entero; una tx que entró hace más de
+  10 080 bloques no se recarga. Se desactiva con `persistmempool = false`.
+- `fee_estimates.dat` se escribe con la misma escritura atómica (ahora con `fsync`).
 - **Archivos de despliegue por red (no se levanta nada).**
   - `config/{mainnet,testnet,regtest}.toml.example` reemplazan a `quantic.toml.example`;
     `config/quantic-seeder.{mainnet,testnet}.toml.example` reemplazan a

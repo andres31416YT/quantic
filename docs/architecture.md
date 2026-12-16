@@ -26,6 +26,12 @@ Lo que usan las capas 2 vive en las capas de consenso y en la cartera. Diseño c
   propio para la versión ≥ 2 (`sighash.rs`).
 - `quantic-mempool`: paquetes 1+1 por debajo de la base (TRUC), CPFP y full-RBF. Los compromisos
   se publican con un hijo que gasta el ancla.
+- `quantic-mempool::persist` y `quantic-node::mempool_file`: `mempool.dat` en la carpeta de la
+  red (`persistmempool`, activo por defecto). Se guarda al apagar (temporal + `fsync` +
+  `rename`, 0600) con versión, red y SHA3-384; al arrancar, cada tx vuelve a pasar por
+  `Mempool::accept` contra el UTXO actual (firmas, tarifa, bloqueos, madurez y límites). Un
+  archivo dañado, de otra red o de hace más de 14 días se descarta entero; una tx que entró hace
+  más de 10 080 bloques, también.
 - `quantic-wallet::policy`: `multisig`, `htlc`, `channel_to_self`, `tree2`, `sign_part` y
   `combine`.
 

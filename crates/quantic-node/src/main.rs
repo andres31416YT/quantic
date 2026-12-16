@@ -190,12 +190,9 @@ fn load_fee_estimates(path: &Path) -> anyhow::Result<Option<quantic_mempool::Fee
     Ok(Some(quantic_mempool::FeeEstimator::decode(&bytes)?))
 }
 
-/// Guarda `fee_estimates.dat` de forma atómica (archivo temporal + rename).
+/// Guarda `fee_estimates.dat` de forma atómica (temporal + `fsync` + `rename`).
 fn save_fee_estimates(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let tmp = path.with_extension("dat.tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(quantic_node::mempool_file::write_atomic(path, bytes)?)
 }
 
 /// Crea la carpeta de datos de la red; en Unix, solo accesible por el usuario (0700) si es nueva.
@@ -361,6 +358,27 @@ async fn main() -> anyhow::Result<()> {
         Ok(None) => {}
         Err(e) => warn!("{e}; se empieza sin estimaciones"),
     }
+    let mempool_path = quantic_node::mempool_file::path(&cfg.datadir);
+    if cfg.persistmempool {
+        let max = u64::try_from(cfg.mempool_mb.saturating_mul(1024 * 1024)).unwrap_or(u64::MAX);
+        match quantic_node::mempool_file::load(
+            &mempool_path,
+            &chain.lock(),
+            &mut mp,
+            unix_now(),
+            max,
+        ) {
+            Ok(Some(s)) => info!(
+                leidas = s.read,
+                aceptadas = s.accepted,
+                caducas = s.expired,
+                descartadas = s.read - s.accepted - s.expired,
+                "mempool.dat recargada y revalidada"
+            ),
+            Ok(None) => {}
+            Err(e) => warn!("{e}; se empieza con la mempool vacía"),
+        }
+    }
     let mempool = Arc::new(parking_lot::Mutex::new(mp));
     let (announce_tx, announce_rx) = mpsc::channel(4096);
     let node = node::Node::new(
@@ -404,11 +422,18 @@ async fn main() -> anyhow::Result<()> {
         quantic_node::relay::RelayConfig::default(),
     ));
     shutdown_signal().await;
-    info!("apagando: se guardan peers.dat, anchors.dat y fee_estimates.dat");
+    info!("apagando: se guardan peers.dat, anchors.dat, fee_estimates.dat y mempool.dat");
     sync.abort();
     connman.shutdown();
     if let Err(e) = save_fee_estimates(&fee_path, &mempool.lock().estimator().encode()) {
         warn!("no se pudo guardar fee_estimates.dat: {e}");
+    }
+    if cfg.persistmempool {
+        let mp = mempool.lock();
+        match quantic_node::mempool_file::save(&mempool_path, &mp, params.magic, unix_now()) {
+            Ok(()) => info!(tx = mp.len(), "mempool.dat guardada"),
+            Err(e) => warn!("no se pudo guardar mempool.dat: {e}"),
+        }
     }
     Ok(())
 }
