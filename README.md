@@ -141,7 +141,12 @@ token RPC se renueva en cada arranque y solo lo puede leer su usuario (0600).
 
 ```bash
 quantic-cli new-wallet                                  # crea una frase de 24 palabras
-QUANTIC_MNEMONIC="…" quantic-cli --network mainnet address --account 0 --index 0
+export QUANTIC_MNEMONIC="…"                             # la frase solo va en el entorno
+quantic-cli --network regtest address --account 0 --index 0
+quantic-cli --network regtest saldo                     # confirmado, inmaduro y sin confirmar
+quantic-cli --network regtest listar-utxo               # monedas, confirmadas y en la mempool
+quantic-cli --network regtest historial                 # movimientos de la cartera
+quantic-cli --network regtest enviar rqt1… 1.5 [--tarifa <quanta/vB>]   # pide «si» antes de enviar
 quantic-cli --network <red> rpc <método> [parámetros JSON…]
 ```
 
@@ -149,6 +154,12 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
   tenga controla los fondos. `new-wallet` solo la muestra; no guarda nada.
 - `address` deriva con SLIP-0021/SLIP-0027 ([`docs/cartera.md`](docs/cartera.md)): el HRP sale
   de `--network` (`qt`, `tqt`, `rqt`), o de `--hrp`, que tiene que coincidir con la red.
+- `saldo`, `listar-utxo`, `historial` y `enviar` (`--cuenta`, `--json`) no guardan nada: derivan
+  20 direcciones de recepción y 20 de cambio (más si hay usadas cerca del final) y le preguntan
+  al nodo con `scanutxos` y `scanhistory`. `enviar` usa solo monedas confirmadas y maduras,
+  rechaza direcciones de otra red, firma con Schnorr + ML-DSA-87 y muestra destino, monto,
+  tarifa y cambio antes de pedir «si». Ninguno imprime la frase ni las llaves.
+  [`docs/cartera.md`](docs/cartera.md#cartera-en-la-línea-de-comandos).
 - `rpc` encuentra el puerto y la cookie de la red. `--rpc <url>`, `--token` (o
   `QUANTIC_RPC_TOKEN`) y `--datadir` los cambian.
 - Métodos: `getblockchaininfo`, `getblock`, `getblockhash`, `getrawtransaction`,

@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Cartera en `quantic-cli`:** `saldo` (confirmado, inmaduro y sin confirmar), `listar-utxo`,
+  `historial` y `enviar <dirección> <monto> [--tarifa]`, con `--cuenta` y `--json`. Deriva con
+  SLIP-0021/SLIP-0027 (20 direcciones de recepción y 20 de cambio, más si hace falta), firma cada
+  entrada con Schnorr + ML-DSA-87 (hoja A; la dirección compromete también la hoja SLH-DSA de
+  recuperación), rechaza direcciones de otra red diciendo de cuál son, usa solo monedas
+  confirmadas y maduras, nunca paga menos que la tarifa mínima y pide «si» antes de enviar. No
+  guarda nada en disco y no imprime ni registra la frase ni las llaves (la frase se borra de la
+  memoria con `zeroize`). `quantic-cli` es ahora también una biblioteca (`quantic_cli`).
+- **RPC `scanutxos` y `scanhistory`** (solo lectura, por compromisos, hasta 1.000 por llamada):
+  monedas sin gastar y movimientos, con lo de la mempool. Recorren el UTXO y la cadena activa.
 - **Mempool persistente (`mempool.dat`).** Al apagar, el nodo guarda su mempool en la carpeta de
   su red, con versión, bytes mágicos de la red y SHA3-384, en escritura atómica (temporal +
   `fsync` + `rename`, 0600). Al arrancar la recarga **revalidando cada tx** contra el UTXO actual

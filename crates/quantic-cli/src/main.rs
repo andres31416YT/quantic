@@ -1,10 +1,16 @@
 //! quantic-cli — llama al RPC de quanticd y opera la cartera local.
-use std::path::{Path, PathBuf};
+use std::{io::BufRead, path::PathBuf};
 
 use clap::{Parser, Subcommand};
+use quantic_cli::{
+    cartera::{self, Cartera, Envio},
+    monto::{format_qtic, format_signed, parse_qtic},
+    rpc::Rpc,
+};
 use quantic_consensus::{ChainParams, Network};
 use quantic_wallet::{Wallet, WalletPath, address, builder::commitment};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(name = "quantic-cli", version, about = "Cliente de Quantic")]
@@ -46,6 +52,44 @@ enum Cmd {
         #[arg(long)]
         hrp: Option<String>,
     },
+    /// Saldo de la cartera de QUANTIC_MNEMONIC: confirmado (gastable), inmaduro (coinbase de
+    /// menos de 100 bloques) y sin confirmar (neto de la mempool).
+    Saldo {
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
+    /// Monedas de la cartera, confirmadas y en la mempool.
+    ListarUtxo {
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
+    /// Transacciones que pagan a la cartera o gastan sus monedas.
+    Historial {
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
+    /// Envía `monto` QTIC (hasta 8 decimales) a una dirección de la red. Muestra el resumen y
+    /// pide confirmación («si») antes de enviar.
+    Enviar {
+        destino: String,
+        monto: String,
+        /// Tarifa total en quanta por vbyte (base + propina). Si falta: la de `estimatefee 6`
+        /// o, sin datos, la mínima. Nunca menos que la mínima.
+        #[arg(long)]
+        tarifa: Option<u64>,
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
+}
+
+#[derive(clap::Args)]
+struct CarteraArgs {
+    /// Cuenta (la misma de `address --account`).
+    #[arg(long, default_value_t = 0)]
+    cuenta: u32,
+    /// Salida en JSON (para scripts).
+    #[arg(long)]
+    json: bool,
 }
 
 /// Red pedida: `--network`, o la del `--hrp` (para que `address --hrp rqt` siga sirviendo sola),
@@ -79,27 +123,6 @@ fn pick_network(network: Option<&str>, hrp: Option<&str>) -> anyhow::Result<Chai
     }
 }
 
-/// Expande un `~` inicial con la carpeta del usuario (como `quanticd`).
-fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
-    let Ok(rest) = path.strip_prefix("~") else {
-        return Ok(path.to_path_buf());
-    };
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("--datadir usa `~` pero no hay HOME definido"))?;
-    Ok(PathBuf::from(home).join(rest))
-}
-
-/// `<datadir>/<red>/.cookie` (mainnet: `<datadir>/.cookie`), igual que la escribe `quanticd`.
-fn cookie_path(datadir: &Path, n: Network) -> PathBuf {
-    let dir = match n.data_subdir() {
-        Some(sub) => datadir.join(sub),
-        None => datadir.to_path_buf(),
-    };
-    dir.join(".cookie")
-}
-
 /// Parámetros de `rpc`: cada uno se lee como JSON (números, `true`, listas…) y, si no es JSON
 /// válido, como texto. `@archivo` pasa el contenido del archivo como texto, sin espacios ni
 /// saltos de línea a los costados.
@@ -121,41 +144,8 @@ async fn main() -> anyhow::Result<()> {
     match cli.cmd {
         Cmd::Rpc { method, params } => {
             let net = pick_network(cli.network.as_deref(), None)?;
-            let url = cli
-                .rpc
-                .unwrap_or_else(|| format!("http://127.0.0.1:{}", net.rpc_port));
-            let token = match cli.token {
-                Some(t) => t,
-                None => {
-                    let path = cookie_path(&expand_home(&cli.datadir)?, net.network);
-                    std::fs::read_to_string(&path)
-                        .map_err(|e| {
-                            anyhow::anyhow!(
-                                "no se pudo leer la cookie RPC {} ({e}): ¿está corriendo quanticd \
-                                 en {}? Pase --token, --datadir o --network",
-                                path.display(),
-                                net.network.name()
-                            )
-                        })?
-                        .trim()
-                        .to_string()
-                }
-            };
-            let params = parse_params(&params)?;
-            let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-            let http = reqwest::Client::new()
-                .post(&url)
-                .bearer_auth(&token)
-                .json(&body)
-                .send()
-                .await?;
-            if http.status() == reqwest::StatusCode::UNAUTHORIZED {
-                anyhow::bail!(
-                    "token RPC rechazado: pase --token o QUANTIC_RPC_TOKEN con el contenido de <datadir>/.cookie"
-                );
-            }
-            let http = http.error_for_status()?;
-            let resp: Value = http.json().await?;
+            let rpc = Rpc::for_network(&net, cli.rpc, cli.token, &cli.datadir)?;
+            let resp = rpc.call_raw(&method, parse_params(&params)?).await?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
         }
         Cmd::NewWallet => {
@@ -179,6 +169,235 @@ async fn main() -> anyhow::Result<()> {
             // La ruta va a stderr: stdout queda solo con la dirección, para los scripts.
             eprintln!("{path}");
             println!("{a}");
+        }
+        Cmd::Saldo { c } => {
+            cartera_cmd(
+                Accion::Saldo,
+                c,
+                cli.network,
+                cli.rpc,
+                cli.token,
+                cli.datadir,
+            )
+            .await?
+        }
+        Cmd::ListarUtxo { c } => {
+            cartera_cmd(
+                Accion::ListarUtxo,
+                c,
+                cli.network,
+                cli.rpc,
+                cli.token,
+                cli.datadir,
+            )
+            .await?
+        }
+        Cmd::Historial { c } => {
+            cartera_cmd(
+                Accion::Historial,
+                c,
+                cli.network,
+                cli.rpc,
+                cli.token,
+                cli.datadir,
+            )
+            .await?
+        }
+        Cmd::Enviar {
+            destino,
+            monto,
+            tarifa,
+            c,
+        } => {
+            let a = Accion::Enviar {
+                destino,
+                monto,
+                tarifa,
+            };
+            cartera_cmd(a, c, cli.network, cli.rpc, cli.token, cli.datadir).await?
+        }
+    }
+    Ok(())
+}
+
+/// Frase de QUANTIC_MNEMONIC, borrada de la memoria al soltarla. Nunca se imprime.
+fn frase() -> anyhow::Result<Zeroizing<String>> {
+    std::env::var("QUANTIC_MNEMONIC")
+        .map(Zeroizing::new)
+        .map_err(|_| anyhow::anyhow!("defina QUANTIC_MNEMONIC con la frase de 24 palabras"))
+}
+
+/// Pide «si» por la entrada estándar.
+fn confirmar(e: &Envio) -> anyhow::Result<bool> {
+    eprintln!("Resumen del envío:");
+    eprintln!("  destino:  {}", e.destino);
+    eprintln!("  monto:    {} QTIC", format_qtic(e.monto));
+    eprintln!(
+        "  tarifa:   {} QTIC ({} quanta/vB × {} vB)",
+        format_qtic(e.tarifa),
+        e.tasa,
+        e.vsize
+    );
+    match &e.direccion_cambio {
+        Some(d) => eprintln!("  cambio:   {} QTIC a {d}", format_qtic(e.cambio)),
+        None => eprintln!("  cambio:   ninguno (lo que sobra va a la tarifa)"),
+    }
+    eprintln!("  entradas: {}", e.entradas);
+    eprint!("¿Enviar? Escriba «si» para confirmar: ");
+    let mut l = String::new();
+    std::io::stdin().lock().read_line(&mut l)?;
+    let r = l.trim().to_lowercase();
+    Ok(r == "si" || r == "sí")
+}
+
+/// Comando de cartera.
+enum Accion {
+    Saldo,
+    ListarUtxo,
+    Historial,
+    Enviar {
+        destino: String,
+        monto: String,
+        tarifa: Option<u64>,
+    },
+}
+
+async fn cartera_cmd(
+    accion: Accion,
+    args: CarteraArgs,
+    network: Option<String>,
+    url: Option<String>,
+    token: Option<String>,
+    datadir: PathBuf,
+) -> anyhow::Result<()> {
+    let net = pick_network(network.as_deref(), None)?;
+    let json_out = args.json;
+    let rpc = Rpc::for_network(&net, url, token, &datadir)?;
+    let mut w = Cartera::new(net.clone(), &frase()?, args.cuenta)?;
+    match accion {
+        Accion::Saldo => {
+            w.historial(&rpc).await?;
+            let s = cartera::saldo(&w.monedas(&rpc).await?);
+            if json_out {
+                println!(
+                    "{}",
+                    json!({
+                        "confirmado": s.confirmado,
+                        "inmaduro": s.inmaduro,
+                        "sin_confirmar": s.sin_confirmar as i64,
+                    })
+                );
+            } else {
+                println!(
+                    "confirmado:    {} QTIC (gastable)",
+                    format_qtic(s.confirmado)
+                );
+                println!(
+                    "inmaduro:      {} QTIC (coinbase de menos de {} bloques)",
+                    format_qtic(s.inmaduro),
+                    net.coinbase_maturity
+                );
+                println!(
+                    "sin confirmar: {} QTIC (neto de la mempool)",
+                    format_signed(s.sin_confirmar)
+                );
+            }
+        }
+        Accion::ListarUtxo => {
+            w.historial(&rpc).await?;
+            let ms = w.monedas(&rpc).await?;
+            if json_out {
+                let v: Vec<Value> = ms
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "txid": m.outpoint.txid.to_string(),
+                            "vout": m.outpoint.vout,
+                            "value": m.value,
+                            "height": m.height,
+                            "confirmations": m.confirmations,
+                            "coinbase": m.coinbase,
+                            "mature": m.mature,
+                            "spent_in_mempool": m.spent_in_mempool,
+                        })
+                    })
+                    .collect();
+                println!("{}", Value::Array(v));
+            } else {
+                for m in &ms {
+                    let mut notas = Vec::new();
+                    if m.height.is_none() {
+                        notas.push("sin confirmar");
+                    }
+                    if m.coinbase {
+                        notas.push("coinbase");
+                    }
+                    if m.height.is_some() && !m.mature {
+                        notas.push("inmadura");
+                    }
+                    if m.spent_in_mempool {
+                        notas.push("gastada en la mempool");
+                    }
+                    println!(
+                        "{}:{}  {} QTIC  {} conf.  {}",
+                        m.outpoint.txid,
+                        m.outpoint.vout,
+                        format_qtic(m.value),
+                        m.confirmations,
+                        notas.join(", ")
+                    );
+                }
+                if ms.is_empty() {
+                    println!("(sin monedas)");
+                }
+            }
+        }
+        Accion::Historial => {
+            let (movs, _) = w.historial(&rpc).await?;
+            if json_out {
+                let v: Vec<Value> = movs
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "txid": m.txid,
+                            "height": m.height,
+                            "confirmations": m.confirmations,
+                            "coinbase": m.coinbase,
+                            "received": m.received,
+                            "sent": m.sent,
+                        })
+                    })
+                    .collect();
+                println!("{}", Value::Array(v));
+            } else {
+                for m in &movs {
+                    let donde = m
+                        .height
+                        .map_or("mempool".to_string(), |h| format!("altura {h}"));
+                    println!(
+                        "{donde:>14}  {}  {} QTIC{}",
+                        m.txid,
+                        format_signed(m.neto()),
+                        if m.coinbase { "  (coinbase)" } else { "" }
+                    );
+                }
+                if movs.is_empty() {
+                    println!("(sin movimientos)");
+                }
+            }
+        }
+        Accion::Enviar {
+            destino,
+            monto,
+            tarifa,
+        } => {
+            let monto = parse_qtic(&monto).map_err(|e| anyhow::anyhow!(e))?;
+            let e = w.preparar_envio(&rpc, &destino, monto, tarifa).await?;
+            if !confirmar(&e)? {
+                anyhow::bail!("cancelado: no se envió nada");
+            }
+            let txid = cartera::enviar(&rpc, &e).await?;
+            println!("{txid}");
         }
     }
     Ok(())
@@ -208,6 +427,8 @@ mod tests {
 
     #[test]
     fn cookie_en_la_carpeta_de_la_red() {
+        use quantic_cli::rpc::cookie_path;
+        use std::path::Path;
         let d = Path::new("/d");
         assert_eq!(
             cookie_path(d, Network::Mainnet),

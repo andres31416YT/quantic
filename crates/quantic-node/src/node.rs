@@ -274,6 +274,18 @@ impl RpcBackend for Node {
                     .map(tip_json)
                     .collect(),
             )),
+            "scanutxos" | "scanhistory" => {
+                let cs = quantic_node::cartera::parse_commitments(params.first())
+                    .map_err(RpcError::invalid)?;
+                let c = self.chain.lock();
+                let mp = self.mempool.lock();
+                if method == "scanutxos" {
+                    quantic_node::cartera::scan_utxos(&c, &mp, &cs)
+                } else {
+                    quantic_node::cartera::scan_history(&c, &mp, &cs)
+                }
+                .map_err(RpcError::invalid)
+            }
             "generatetoaddress" => self.generate(params),
             // Con 2 parámetros (id, auxpow) entrega, como en Namecoin; si no, pide trabajo.
             "getauxblock" if params.len() >= 2 => self.submit_aux(params),

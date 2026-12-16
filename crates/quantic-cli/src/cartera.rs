@@ -1,0 +1,619 @@
+//! Cartera de referencia sobre el RPC del nodo, sin archivo propio: todo sale de la frase de
+//! 24 palabras y de lo que responde `quanticd` (`scanutxos`, `scanhistory`).
+//!
+//! * **Llaves:** SLIP-0021/SLIP-0027 (`docs/cartera.md`), ruta
+//!   `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/cambio/índice`. Cada dirección compromete la
+//!   hoja A (híbrida Schnorr BIP-340 + ML-DSA-87) y la hoja B (recuperación SLH-DSA de la red).
+//!   Un gasto normal firma con la hoja A: Schnorr **y** ML-DSA-87, las dos obligatorias.
+//! * **Direcciones:** se revisan 20 de recepción y 20 de cambio; si se usa alguna cerca del
+//!   final, se siguen derivando hasta tener 20 seguidas sin usar.
+//! * **Envío:** solo monedas confirmadas, maduras y que no gasta ya otra tx de la mempool. El
+//!   cambio va a la primera dirección de cambio sin usar; un cambio menor que
+//!   [`CAMBIO_MINIMO`] va a la tarifa.
+//! * Ni la frase ni las llaves se imprimen ni se guardan: los tipos que las contienen no
+//!   implementan `Debug` ni `Display`.
+use std::collections::{HashMap, HashSet};
+
+use quantic_consensus::{ChainParams, Network};
+use quantic_crypto::ids;
+use quantic_primitives::{Amount, Encodable, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+use quantic_wallet::{
+    AccountKeys, Wallet, WalletPath, address,
+    builder::{commitment, sign_input},
+};
+use serde_json::{Value, json};
+
+use crate::rpc::Rpc;
+
+/// Direcciones seguidas sin usar que se revisan después de la última usada.
+pub const GAP: u32 = 20;
+/// Un cambio menor que esto (en quanta) no se crea: va a la tarifa.
+pub const CAMBIO_MINIMO: u64 = 1_000;
+/// Tope de vbytes de una tx estándar (política de la mempool).
+pub const MAX_VSIZE: u64 = 100_000;
+/// Propina mínima de retransmisión (quanta por vbyte).
+pub const PROPINA_MINIMA: u64 = 1;
+
+/// Una dirección de la cartera.
+#[derive(Clone)]
+pub struct Direccion {
+    /// Ruta.
+    pub path: WalletPath,
+    /// Compromiso (lo que va en la salida).
+    pub commitment: Hash48,
+    /// ¿Rama de cambio?
+    pub change: bool,
+    /// Índice en su rama.
+    pub index: u32,
+}
+
+/// Una moneda de la cartera, confirmada o en la mempool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moneda {
+    /// Salida.
+    pub outpoint: OutPoint,
+    /// Valor en quanta.
+    pub value: u64,
+    /// Compromiso.
+    pub commitment: Hash48,
+    /// Altura del bloque; `None` si está en la mempool.
+    pub height: Option<u64>,
+    /// Confirmaciones (0 en la mempool).
+    pub confirmations: u64,
+    /// ¿Coinbase?
+    pub coinbase: bool,
+    /// ¿Gastable por madurez? (siempre en las que no son coinbase)
+    pub mature: bool,
+    /// ¿La gasta ya una tx de la mempool?
+    pub spent_in_mempool: bool,
+}
+
+/// Saldo en quanta.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Saldo {
+    /// Confirmado y gastable (maduro y sin gastar en la mempool).
+    pub confirmado: u64,
+    /// Coinbase confirmada que todavía no madura.
+    pub inmaduro: u64,
+    /// Neto de la mempool: lo que entra sin confirmar menos lo confirmado que ya se gasta.
+    pub sin_confirmar: i128,
+}
+
+/// Movimiento del historial.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Movimiento {
+    /// txid.
+    pub txid: String,
+    /// Altura; `None` si está en la mempool.
+    pub height: Option<u64>,
+    /// Confirmaciones.
+    pub confirmations: u64,
+    /// ¿Coinbase?
+    pub coinbase: bool,
+    /// Recibido por la cartera (quanta).
+    pub received: u64,
+    /// Gastado de la cartera (quanta).
+    pub sent: u64,
+}
+
+impl Movimiento {
+    /// Neto para la cartera.
+    pub fn neto(&self) -> i128 {
+        i128::from(self.received) - i128::from(self.sent)
+    }
+}
+
+/// Transacción firmada, lista para confirmar y enviar.
+pub struct Envio {
+    /// La tx.
+    pub tx: Transaction,
+    /// Dirección de destino.
+    pub destino: String,
+    /// Monto al destino (quanta).
+    pub monto: u64,
+    /// Tarifa total (quanta).
+    pub tarifa: u64,
+    /// Tasa pedida (quanta por vbyte).
+    pub tasa: u64,
+    /// Cambio (quanta, 0 si no hay).
+    pub cambio: u64,
+    /// Dirección de cambio, si hay.
+    pub direccion_cambio: Option<String>,
+    /// Entradas.
+    pub entradas: usize,
+    /// vbytes.
+    pub vsize: u64,
+}
+
+/// Lee una dirección de destino de la red `p`. Una dirección de otra red se rechaza con un
+/// mensaje que dice de qué red es.
+pub fn decodificar_destino(p: &ChainParams, s: &str) -> anyhow::Result<Hash48> {
+    if let Some(c) = address::decode(p.hrp, s) {
+        return Ok(c);
+    }
+    for n in Network::ALL {
+        let o = ChainParams::for_network(n);
+        if o.network != p.network && address::decode(o.hrp, s).is_some() {
+            anyhow::bail!(
+                "la dirección es de {} ({}1…), pero la red es {} ({}1…): no se envía",
+                o.network.name(),
+                o.hrp,
+                p.network.name(),
+                p.hrp
+            );
+        }
+    }
+    anyhow::bail!("dirección inválida para {}: {s}", p.network.name())
+}
+
+fn hex48(v: &Value) -> anyhow::Result<Hash48> {
+    v.as_str()
+        .and_then(|s| hex::decode(s).ok())
+        .and_then(|b| Hash48::from_slice(&b))
+        .ok_or_else(|| anyhow::anyhow!("respuesta del nodo con un hash inválido"))
+}
+
+fn num(v: &Value) -> anyhow::Result<u64> {
+    v.as_u64()
+        .ok_or_else(|| anyhow::anyhow!("respuesta del nodo con un número inválido"))
+}
+
+/// Saldo de una lista de monedas.
+pub fn saldo(monedas: &[Moneda]) -> Saldo {
+    let mut s = Saldo::default();
+    for m in monedas {
+        match m.height {
+            Some(_) => {
+                if m.spent_in_mempool {
+                    s.sin_confirmar -= i128::from(m.value);
+                } else if m.mature {
+                    s.confirmado += m.value;
+                } else {
+                    s.inmaduro += m.value;
+                }
+            }
+            None => {
+                if !m.spent_in_mempool {
+                    s.sin_confirmar += i128::from(m.value);
+                }
+            }
+        }
+    }
+    s
+}
+
+/// Cartera de una frase y una cuenta en una red.
+pub struct Cartera {
+    params: ChainParams,
+    wallet: Wallet,
+    account: u32,
+    direcciones: Vec<Direccion>,
+}
+
+impl Cartera {
+    /// Abre la cartera de `phrase` (24 palabras) en la red `params`.
+    pub fn new(params: ChainParams, phrase: &str, account: u32) -> anyhow::Result<Self> {
+        let wallet = Wallet::from_mnemonic(phrase, "")?;
+        let mut c = Self {
+            params,
+            wallet,
+            account,
+            direcciones: Vec::new(),
+        };
+        c.derivar(false, GAP)?;
+        c.derivar(true, GAP)?;
+        Ok(c)
+    }
+
+    /// Parámetros de la red.
+    pub fn params(&self) -> &ChainParams {
+        &self.params
+    }
+
+    fn cuantas(&self, change: bool) -> u32 {
+        self.direcciones
+            .iter()
+            .filter(|d| d.change == change)
+            .count() as u32
+    }
+
+    fn llaves(&self, path: &WalletPath) -> anyhow::Result<AccountKeys> {
+        // Hoja de recuperación estándar de la red (S6), la misma de `address`.
+        Ok(self.wallet.keys(path, self.params.recovery_params)?)
+    }
+
+    /// Deriva la rama hasta tener `n` direcciones.
+    fn derivar(&mut self, change: bool, n: u32) -> anyhow::Result<()> {
+        for index in self.cuantas(change)..n {
+            let coin = self.params.bip44_coin_type;
+            let path = if change {
+                WalletPath::change(coin, self.account, index)?
+            } else {
+                WalletPath::receive(coin, self.account, index)?
+            };
+            let commitment = commitment(&self.llaves(&path)?);
+            self.direcciones.push(Direccion {
+                path,
+                commitment,
+                change,
+                index,
+            });
+        }
+        Ok(())
+    }
+
+    /// Direcciones derivadas.
+    pub fn direcciones(&self) -> &[Direccion] {
+        &self.direcciones
+    }
+
+    /// Dirección en texto (Bech32m con el HRP de la red).
+    pub fn texto(&self, d: &Direccion) -> anyhow::Result<String> {
+        address::encode(self.params.hrp, &d.commitment)
+            .ok_or_else(|| anyhow::anyhow!("hrp inválido"))
+    }
+
+    fn compromisos(&self) -> Vec<Value> {
+        self.direcciones
+            .iter()
+            .map(|d| json!(d.commitment.to_string()))
+            .collect()
+    }
+
+    fn por_compromiso(&self) -> HashMap<Hash48, &Direccion> {
+        self.direcciones.iter().map(|d| (d.commitment, d)).collect()
+    }
+
+    /// Historial y compromisos usados. Extiende las ramas hasta tener [`GAP`] direcciones sin
+    /// usar después de la última usada.
+    pub async fn historial(
+        &mut self,
+        rpc: &Rpc,
+    ) -> anyhow::Result<(Vec<Movimiento>, HashSet<Hash48>)> {
+        loop {
+            let r = rpc
+                .call("scanhistory", vec![json!(self.compromisos())])
+                .await?;
+            let used: HashSet<Hash48> = r["used"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("scanhistory sin `used`"))?
+                .iter()
+                .map(hex48)
+                .collect::<anyhow::Result<_>>()?;
+            let mut extendio = false;
+            for change in [false, true] {
+                let ultima = self
+                    .direcciones
+                    .iter()
+                    .filter(|d| d.change == change && used.contains(&d.commitment))
+                    .map(|d| d.index + 1)
+                    .max()
+                    .unwrap_or(0);
+                if ultima + GAP > self.cuantas(change) {
+                    self.derivar(change, ultima + GAP)?;
+                    extendio = true;
+                }
+            }
+            if extendio {
+                continue;
+            }
+            let movs = r["transactions"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("scanhistory sin `transactions`"))?
+                .iter()
+                .map(|t| {
+                    Ok(Movimiento {
+                        txid: t["txid"].as_str().unwrap_or_default().to_string(),
+                        height: t["height"].as_u64(),
+                        confirmations: t["confirmations"].as_u64().unwrap_or(0),
+                        coinbase: t["coinbase"].as_bool().unwrap_or(false),
+                        received: num(&t["received"])?,
+                        sent: num(&t["sent"])?,
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?;
+            return Ok((movs, used));
+        }
+    }
+
+    /// Monedas de la cartera (confirmadas y en la mempool). Llamar antes a [`Self::historial`]
+    /// para que las ramas cubran todas las direcciones usadas.
+    pub async fn monedas(&self, rpc: &Rpc) -> anyhow::Result<Vec<Moneda>> {
+        let r = rpc
+            .call("scanutxos", vec![json!(self.compromisos())])
+            .await?;
+        let mut out = Vec::new();
+        for (key, confirmed) in [("confirmed", true), ("unconfirmed", false)] {
+            for m in r[key]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("scanutxos sin `{key}`"))?
+            {
+                out.push(Moneda {
+                    outpoint: OutPoint {
+                        txid: hex48(&m["txid"])?,
+                        vout: u32::try_from(num(&m["vout"])?)?,
+                    },
+                    value: num(&m["value"])?,
+                    commitment: hex48(&m["commitment"])?,
+                    height: if confirmed {
+                        Some(num(&m["height"])?)
+                    } else {
+                        None
+                    },
+                    confirmations: m["confirmations"].as_u64().unwrap_or(0),
+                    coinbase: m["coinbase"].as_bool().unwrap_or(false),
+                    mature: if confirmed {
+                        m["mature"].as_bool().unwrap_or(false)
+                    } else {
+                        false
+                    },
+                    spent_in_mempool: m["spent_in_mempool"].as_bool().unwrap_or(true),
+                });
+            }
+        }
+        let mias: HashSet<Hash48> = self.direcciones.iter().map(|d| d.commitment).collect();
+        if out.iter().any(|m| !mias.contains(&m.commitment)) {
+            anyhow::bail!("el nodo devolvió monedas que no son de esta cartera");
+        }
+        Ok(out)
+    }
+
+    /// Tasa mínima que acepta la mempool ahora: tarifa base del próximo bloque + propina mínima.
+    pub async fn tasa_minima(rpc: &Rpc) -> anyhow::Result<u64> {
+        let info = rpc.call("getblockchaininfo", vec![]).await?;
+        let base = num(&info["base_fee"])?;
+        let mp = rpc.call("getmempoolinfo", vec![]).await?;
+        let propina = mp["min_tip_rate"]
+            .as_u64()
+            .unwrap_or(PROPINA_MINIMA)
+            .max(PROPINA_MINIMA);
+        Ok(base.saturating_add(propina))
+    }
+
+    /// Arma y firma el envío de `monto` quanta a `destino`. `tasa`: quanta por vbyte en total
+    /// (base + propina); si falta, la de `estimatefee 6` o, sin datos, la mínima. Nunca menos
+    /// que la mínima. No envía nada.
+    pub async fn preparar_envio(
+        &mut self,
+        rpc: &Rpc,
+        destino: &str,
+        monto: u64,
+        tasa: Option<u64>,
+    ) -> anyhow::Result<Envio> {
+        let dest = decodificar_destino(&self.params, destino)?;
+        if monto == 0 || monto > Amount::MAX_MONEY.0 {
+            anyhow::bail!("monto fuera de rango");
+        }
+        let (_, used) = self.historial(rpc).await?;
+        let minima = Self::tasa_minima(rpc).await?;
+        let tasa = match tasa {
+            Some(t) if t < minima => anyhow::bail!(
+                "--tarifa {t} quanta/vB es menor que la mínima de ahora ({minima}: base del \
+                 próximo bloque + propina mínima)"
+            ),
+            Some(t) => t,
+            None => match rpc.call("estimatefee", vec![json!(6)]).await {
+                Ok(e) => e["fee_rate"].as_u64().unwrap_or(minima).max(minima),
+                Err(_) => minima,
+            },
+        };
+        let mut gastables: Vec<Moneda> = self
+            .monedas(rpc)
+            .await?
+            .into_iter()
+            .filter(|m| m.height.is_some() && m.mature && !m.spent_in_mempool)
+            .collect();
+        gastables.sort_by(|a, b| {
+            b.value
+                .cmp(&a.value)
+                .then(a.outpoint.txid.cmp(&b.outpoint.txid))
+        });
+        let disponible: u64 = gastables.iter().map(|m| m.value).sum();
+        if disponible < monto {
+            anyhow::bail!(
+                "saldo gastable insuficiente: {} QTIC disponibles, se piden {}",
+                crate::monto::format_qtic(disponible),
+                crate::monto::format_qtic(monto)
+            );
+        }
+        let cambio_dir = self
+            .direcciones
+            .iter()
+            .filter(|d| d.change && !used.contains(&d.commitment))
+            .min_by_key(|d| d.index)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("sin dirección de cambio libre"))?;
+        for k in 1..=gastables.len() {
+            let entradas = &gastables[..k];
+            let total: u64 = entradas.iter().map(|m| m.value).sum();
+            // Con cambio.
+            let vs2 = self
+                .firmar(entradas, &[(dest, monto), (cambio_dir.commitment, 1)])?
+                .vsize() as u64;
+            if vs2 > MAX_VSIZE {
+                anyhow::bail!("harían falta demasiadas entradas (más de {MAX_VSIZE} vbytes)");
+            }
+            let tarifa2 = vs2.saturating_mul(tasa);
+            if let Some(cambio) = total
+                .checked_sub(monto)
+                .and_then(|x| x.checked_sub(tarifa2))
+                .filter(|c| *c >= CAMBIO_MINIMO)
+            {
+                let tx =
+                    self.firmar(entradas, &[(dest, monto), (cambio_dir.commitment, cambio)])?;
+                return Ok(Envio {
+                    vsize: tx.vsize() as u64,
+                    tx,
+                    destino: destino.to_string(),
+                    monto,
+                    tarifa: tarifa2,
+                    tasa,
+                    cambio,
+                    direccion_cambio: Some(self.texto(&cambio_dir)?),
+                    entradas: k,
+                });
+            }
+            // Sin cambio: lo que sobra (menos que el mínimo de cambio) va a la tarifa.
+            let vs1 = self.firmar(entradas, &[(dest, monto)])?.vsize() as u64;
+            if total >= monto.saturating_add(vs1.saturating_mul(tasa)) {
+                let tx = self.firmar(entradas, &[(dest, monto)])?;
+                return Ok(Envio {
+                    vsize: tx.vsize() as u64,
+                    tx,
+                    destino: destino.to_string(),
+                    monto,
+                    tarifa: total - monto,
+                    tasa,
+                    cambio: 0,
+                    direccion_cambio: None,
+                    entradas: k,
+                });
+            }
+        }
+        anyhow::bail!(
+            "saldo gastable insuficiente para el monto más la tarifa ({} QTIC disponibles)",
+            crate::monto::format_qtic(disponible)
+        )
+    }
+
+    /// Arma la tx que gasta `entradas` hacia `salidas` y firma cada entrada con la hoja A
+    /// (Schnorr + ML-DSA-87) de su dirección.
+    fn firmar(
+        &self,
+        entradas: &[Moneda],
+        salidas: &[(Hash48, u64)],
+    ) -> anyhow::Result<Transaction> {
+        let mut tx = Transaction {
+            version: 1,
+            inputs: entradas
+                .iter()
+                .map(|m| TxIn {
+                    prevout: m.outpoint,
+                    sequence: u32::MAX,
+                    witness: Witness::default(),
+                })
+                .collect(),
+            outputs: salidas
+                .iter()
+                .map(|(c, v)| TxOut::pay(Amount(*v), *c))
+                .collect(),
+            lock_time: 0,
+            extensions: Vec::new(),
+        };
+        let spent: Vec<TxOut> = entradas
+            .iter()
+            .map(|m| TxOut::pay(Amount(m.value), m.commitment))
+            .collect();
+        let dirs = self.por_compromiso();
+        for (i, m) in entradas.iter().enumerate() {
+            let d = dirs.get(&m.commitment).ok_or_else(|| {
+                anyhow::anyhow!("moneda de una dirección que no es de la cartera")
+            })?;
+            let k = self.llaves(&d.path)?;
+            sign_input(&mut tx, i, &spent, &k)
+                .map_err(|e| anyhow::anyhow!("no se pudo firmar la entrada {i}: {e}"))?;
+        }
+        Ok(tx)
+    }
+}
+
+/// Envía una tx firmada. Devuelve el txid.
+pub async fn enviar(rpc: &Rpc, envio: &Envio) -> anyhow::Result<String> {
+    let hex = hex::encode(envio.tx.to_bytes());
+    let r = rpc.call("sendrawtransaction", vec![json!(hex)]).await?;
+    let txid = ids::txid(&envio.tx).to_string();
+    match r.as_str() {
+        Some(t) if t == txid => Ok(txid),
+        _ => anyhow::bail!("el nodo respondió otro txid: {r}"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn moneda(value: u64, height: Option<u64>, mature: bool, spent: bool) -> Moneda {
+        Moneda {
+            outpoint: OutPoint {
+                txid: Hash48([value as u8; 48]),
+                vout: 0,
+            },
+            value,
+            commitment: Hash48::ZERO,
+            height,
+            confirmations: 0,
+            coinbase: !mature,
+            mature,
+            spent_in_mempool: spent,
+        }
+    }
+
+    #[test]
+    fn saldo_confirmado_inmaduro_y_sin_confirmar() {
+        let s = saldo(&[
+            moneda(100, Some(1), true, false),
+            moneda(50, Some(2), false, false),
+            moneda(30, Some(3), true, true),
+            moneda(20, None, false, false),
+            moneda(5, None, false, true),
+        ]);
+        assert_eq!(
+            s,
+            Saldo {
+                confirmado: 100,
+                inmaduro: 50,
+                sin_confirmar: 20 - 30,
+            }
+        );
+    }
+
+    #[test]
+    fn destino_de_otra_red_se_rechaza() {
+        let main = ChainParams::mainnet();
+        let reg = ChainParams::regtest();
+        let c = Hash48([7; 48]);
+        let a_reg = address::encode(reg.hrp, &c).unwrap();
+        let a_main = address::encode(main.hrp, &c).unwrap();
+        assert_eq!(decodificar_destino(&reg, &a_reg).unwrap(), c);
+        let e = decodificar_destino(&main, &a_reg).unwrap_err().to_string();
+        assert!(e.contains("es de regtest"), "{e}");
+        let e = decodificar_destino(&reg, &a_main).unwrap_err().to_string();
+        assert!(e.contains("es de mainnet"), "{e}");
+        assert!(decodificar_destino(&reg, "rqt1noesunadireccion").is_err());
+        // Un carácter cambiado rompe la suma de control de Bech32m.
+        let mut mal = a_reg.into_bytes();
+        let last = mal.len() - 1;
+        mal[last] = if mal[last] == b'q' { b'p' } else { b'q' };
+        assert!(decodificar_destino(&reg, &String::from_utf8(mal).unwrap()).is_err());
+    }
+
+    /// Las direcciones de la cartera son las de `address` (misma ruta y hoja de recuperación),
+    /// sin repetirse entre recepción y cambio.
+    #[test]
+    fn direcciones_derivadas() {
+        let frase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon art";
+        let p = ChainParams::regtest();
+        let c = Cartera::new(p.clone(), frase, 0).unwrap();
+        assert_eq!(c.direcciones().len(), 2 * GAP as usize);
+        let w = Wallet::from_mnemonic(frase, "").unwrap();
+        let k = w
+            .keys(
+                &WalletPath::receive(p.bip44_coin_type, 0, 3).unwrap(),
+                p.recovery_params,
+            )
+            .unwrap();
+        let d = c
+            .direcciones()
+            .iter()
+            .find(|d| !d.change && d.index == 3)
+            .unwrap();
+        assert_eq!(d.commitment, commitment(&k));
+        let todas: HashSet<Hash48> = c.direcciones().iter().map(|d| d.commitment).collect();
+        assert_eq!(todas.len(), 2 * GAP as usize);
+        assert!(c.texto(d).unwrap().starts_with("rqt1"));
+        assert!(Cartera::new(p, "una frase que no es", 0).is_err());
+    }
+}

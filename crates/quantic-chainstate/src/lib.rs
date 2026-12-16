@@ -139,6 +139,39 @@ impl ChainState {
         self.tip().ok().flatten().map_or(0, |(_, h)| h)
     }
 
+    /// Monedas sin gastar cuyo compromiso está en `commitments` (para la cartera). Recorre todo
+    /// el UTXO: cuesta en proporción a su tamaño. Un registro ilegible es un error, no se salta.
+    pub fn coins_with_commitments(
+        &self,
+        commitments: &HashSet<Hash48>,
+    ) -> Result<Vec<(OutPoint, Coin)>, ChainStateError> {
+        let mut out = Vec::new();
+        let mut bad: Option<DecodeError> = None;
+        self.store.for_each(Column::Utxo, &mut |k, v| {
+            let coin = match decode_coin(v) {
+                Ok(c) => c,
+                Err(e) => {
+                    bad = Some(e);
+                    return false;
+                }
+            };
+            if commitments.contains(&coin.out.commitment) {
+                match OutPoint::from_bytes(k) {
+                    Ok(op) => out.push((op, coin)),
+                    Err(e) => {
+                        bad = Some(e);
+                        return false;
+                    }
+                }
+            }
+            true
+        })?;
+        if let Some(e) = bad {
+            return Err(e.into());
+        }
+        Ok(out)
+    }
+
     /// Aplica un bloque ya validado por `connect_block`.
     pub fn apply_block(
         &self,
