@@ -15,6 +15,8 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Tipo de moneda (cartera) | 9733 | SLIP-0044, ADR-0007 | fijo |
 | Intervalo entre bloques | 120 s | especificación | fijo |
 | Vida media de ASERT | 43200 s (12 h) | S7, ADR-0006 | fijo |
+| Fase de arranque de ASERT | vida media 3600 s (1 h) hasta el bloque 2160 | dificultad-inicial.md (16-dic-2026) | fijo |
+| Ancla de ASERT | `0x1a0099b9` | dificultad-inicial.md (16-dic-2026) | fijo |
 | `pow_limit_bits` | `0x1d00ffff` | especificación | fijo |
 | Sin ajuste de dificultad | no | solo regtest | fijo |
 | Bloque adaptativo | 4–8 MB, mediana de 720 bloques | especificación | fijo |
@@ -43,6 +45,8 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Tipo de moneda (cartera) | 1 | SLIP-0044, ADR-0007 | fijo |
 | Intervalo entre bloques | 120 s | especificación | fijo |
 | Vida media de ASERT | 43200 s (12 h) | S7, ADR-0006 | fijo |
+| Fase de arranque de ASERT | vida media 3600 s (1 h) hasta el bloque 2160 | dificultad-inicial.md (16-dic-2026) | fijo |
+| Ancla de ASERT | los `bits` del génesis | dificultad-inicial.md (16-dic-2026) | fijo |
 | `pow_limit_bits` | `0x1d00ffff` | especificación | fijo |
 | Sin ajuste de dificultad | no | solo regtest | fijo |
 | Bloque adaptativo | 4–8 MB, mediana de 720 bloques | especificación | fijo |
@@ -71,6 +75,8 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Tipo de moneda (cartera) | 1 | SLIP-0044, ADR-0007 | fijo |
 | Intervalo entre bloques | 120 s | especificación | fijo |
 | Vida media de ASERT | 43200 s (12 h) | S7, ADR-0006 | fijo |
+| Fase de arranque de ASERT | no | dificultad-inicial.md (16-dic-2026) | fijo |
+| Ancla de ASERT | los `bits` del génesis | dificultad-inicial.md (16-dic-2026) | fijo |
 | `pow_limit_bits` | `0x207fffff` | especificación | fijo |
 | Sin ajuste de dificultad | sí | solo regtest | fijo |
 | Bloque adaptativo | 4–8 MB, mediana de 720 bloques | especificación | fijo |

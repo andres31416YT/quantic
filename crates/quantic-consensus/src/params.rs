@@ -78,6 +78,14 @@ pub struct ChainParams {
     pub target_spacing: u64,
     /// Vida media de ASERT, segundos (S7).
     pub asert_half_life: u64,
+    /// Vida media de ASERT en la fase de arranque (bloques 1 a `asert_launch_height`).
+    pub asert_launch_half_life: u64,
+    /// Último bloque de la fase de arranque; 0 = sin fase de arranque. Ver
+    /// [`crate::pow::AsertAnchor`].
+    pub asert_launch_height: u64,
+    /// Objetivo inicial de ASERT (ancla de la fase de arranque). `None`: los `bits` del génesis.
+    /// No cambia `pow_limit_bits`: el génesis se sigue minando con el límite.
+    pub asert_anchor_bits: Option<u32>,
     /// Objetivo máximo (dificultad mínima) en formato compacto.
     pub pow_limit_bits: u32,
     /// Sin ajuste de dificultad: todo bloque usa `pow_limit_bits`. **Solo regtest**, para minar
@@ -152,6 +160,14 @@ impl ChainParams {
             // S7: 12 h = 360 bloques, mismo orden en bloques que ASERT de BCH (288). Recupera la
             // cadena ~4 veces más rápido si un pool deja la minería fusionada.
             asert_half_life: 12 * 3600,
+            // Dificultad inicial (decisión del 16-dic-2026, `docs/dificultad-inicial.md`): vida
+            // media de 1 h durante los primeros 2 160 bloques (3 días). La simulación equilibra
+            // el peor caso (testnet, 1 000 EH/s desde el bloque 1) en el bloque ~1 509: queda
+            // ~43 % de margen, y la fase en que la hora pesa más dura solo 3 días.
+            asert_launch_half_life: 3600,
+            asert_launch_height: 2_160,
+            // Ancla de 1 PH/s: bloques de 120 s con 10¹⁵ H/s (dificultad ≈ 2,8·10⁷).
+            asert_anchor_bits: Some(0x1a00_99b9),
             pow_limit_bits: 0x1d00_ffff,
             pow_no_retarget: false,
             min_block_bytes: 4_000_000,
@@ -199,6 +215,9 @@ impl ChainParams {
             checkpoint_signers: lanzamiento::signers(lanzamiento::testnet::CUSTODIOS),
             // Como en BIP-44: todas las redes de prueba usan 1.
             bip44_coin_type: 1,
+            // Sin ancla: arranca en `pow_limit` (monedas sin valor y hashrate de testnet4
+            // incierto); la fase de arranque de 1 h limita lo regalado.
+            asert_anchor_bits: None,
             ..Self::mainnet()
         }
     }
@@ -212,6 +231,8 @@ impl ChainParams {
             hrp: "rqt",
             pow_limit_bits: 0x207f_ffff,
             pow_no_retarget: true,
+            asert_launch_height: 0,
+            asert_anchor_bits: None,
             checkpoint_threshold: 0,
             allow_same_netgroup: true,
             dns_seeds: &[],

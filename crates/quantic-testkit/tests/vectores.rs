@@ -673,3 +673,56 @@ fn vectores_de_genesis() {
         }
     }
 }
+
+/// `spec/vectors/asert.json` (generado por `generadores/asert.py`, independiente): cadenas
+/// enteras de mainnet y testnet con su dificultad bloque a bloque, en la fase de arranque, en la
+/// transición y después. `pow::next_bits` tiene que dar los mismos `bits` en cada altura.
+#[test]
+fn vectores_de_asert() {
+    use quantic_consensus::{
+        ChainParams,
+        pow::{AsertAnchor, next_bits},
+    };
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/asert.json")).unwrap();
+    let par = &v["parametros"];
+    let g = par["genesis_time"].as_u64().unwrap();
+    for red in ["mainnet", "testnet"] {
+        let p = ChainParams::from_name(red).unwrap();
+        assert_eq!(par["target_spacing"], p.target_spacing);
+        assert_eq!(par["asert_half_life"], p.asert_half_life);
+        assert_eq!(par["asert_launch_half_life"], p.asert_launch_half_life);
+        assert_eq!(par["asert_launch_height"], p.asert_launch_height);
+        assert_eq!(par["pow_limit_bits"], format!("{:08x}", p.pow_limit_bits));
+        assert_eq!(
+            par["asert_anchor_bits"][red].as_str(),
+            p.asert_anchor_bits.map(|b| format!("{b:08x}")).as_deref(),
+            "{red}"
+        );
+    }
+    let casos = v["casos"].as_array().unwrap();
+    assert_eq!(casos.len(), 5);
+    for c in casos {
+        let nombre = c["nombre"].as_str().unwrap();
+        let p = ChainParams::from_name(c["red"].as_str().unwrap()).unwrap();
+        let esperados = c["bits"].as_array().unwrap();
+        let mut a = AsertAnchor::new(g, p.pow_limit_bits);
+        let (mut h, mut t) = (0u64, g);
+        for tramo in c["tramos"].as_array().unwrap() {
+            let (n, dt) = (tramo[0].as_u64().unwrap(), tramo[1].as_u64().unwrap());
+            for _ in 0..n {
+                let bits = next_bits(&p, &a, h, t).unwrap();
+                assert_eq!(
+                    format!("{bits:08x}"),
+                    esperados[h as usize].as_str().unwrap(),
+                    "{nombre}: bloque {}",
+                    h + 1
+                );
+                h += 1;
+                t += dt;
+                a.observe(&p, h, t, bits);
+            }
+        }
+        assert_eq!(h as usize, esperados.len(), "{nombre}");
+    }
+}

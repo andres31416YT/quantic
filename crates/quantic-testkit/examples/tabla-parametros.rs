@@ -79,6 +79,32 @@ fn red(out: &mut String, p: &ChainParams) {
     );
     fila(
         out,
+        "Fase de arranque de ASERT",
+        if p.asert_launch_height == 0 {
+            "no".into()
+        } else {
+            format!(
+                "vida media {} s ({} h) hasta el bloque {}",
+                p.asert_launch_half_life,
+                p.asert_launch_half_life / 3600,
+                p.asert_launch_height
+            )
+        },
+        "dificultad-inicial.md (16-dic-2026)",
+        FIJO,
+    );
+    fila(
+        out,
+        "Ancla de ASERT",
+        match p.asert_anchor_bits {
+            Some(b) => format!("`0x{b:08x}`"),
+            None => "los `bits` del génesis".into(),
+        },
+        "dificultad-inicial.md (16-dic-2026)",
+        FIJO,
+    );
+    fila(
+        out,
         "`pow_limit_bits`",
         format!("`0x{:08x}`", p.pow_limit_bits),
         "especificación",

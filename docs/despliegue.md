@@ -94,8 +94,11 @@ Orden estricto. Cada paso con **[autorización]** espera el visto bueno del resp
    (`config/quantic-seeder.testnet.toml.example`), con DNSSEC y los dominios del plan
    ([`seeder.md`](seeder.md)). Comprobar que las zonas responden firmadas.
 8. **[autorización] Nodos** según el plan de infraestructura: `quanticd@testnet` o
-   `docker/docker-compose.testnet.yml`, en regiones, proveedores y ASN distintos. `ExecStartPre`
-   vuelve a correr `--verificar-lanzamiento`.
+   `docker/docker-compose.testnet.yml`, en regiones, proveedores y ASN distintos. Justo antes,
+   a mano: `quanticd --network testnet --verificar-lanzamiento` (con la hora del génesis: tiene
+   que estar en el futuro o ser de hace ≤ 2 h; [`dificultad-inicial.md`](dificultad-inicial.md)).
+   `ExecStartPre` vuelve a correr `--verificar-lanzamiento --ya-arrancada`, que omite solo la
+   hora, para que los nodos puedan reiniciar después del arranque.
 9. **Minería fusionada con testnet4** de Bitcoin: pools piloto con `getauxblock` /
    `submitauxblock` ([`mineria-fusionada.md`](mineria-fusionada.md)). El primer bloque después
    del génesis llega por fusión.

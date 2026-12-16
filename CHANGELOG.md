@@ -4,6 +4,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
 ## [Sin publicar]
 
+### Cambiado (consenso)
+- **Dificultad inicial** ([`docs/dificultad-inicial.md`](docs/dificultad-inicial.md)). ASERT
+  tiene ahora un ancla por red (`asert_anchor_bits`): mainnet arranca en `0x1a0099b9` (1 PH/s);
+  testnet, sin ancla, en `pow_limit`. En mainnet y testnet la vida media es de 1 h hasta el
+  bloque 2 160 y después de 12 h, volviendo a anclar en el bloque 2 160 para que la dificultad
+  no salte. Con 1 000 EH/s al lanzar, mainnet regala 597 bloques en vez de 16 070, y testnet
+  1 339. `chain.rs` y la presincronización de encabezados usan la misma función
+  (`pow::next_bits`), con una prueba que lo comprueba; vectores independientes en
+  `spec/vectors/asert.json`. `pow_limit` no cambia.
+- **La hora del génesis tiene que ser la del arranque real:** `quanticd --verificar-lanzamiento`
+  falla si el génesis es de hace más de 2 h y dice cuántos bloques regalaría.
+  `--ya-arrancada` omite esa comprobación (la usan las unidades de systemd para poder reiniciar
+  después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
+
 ### Añadido
 - **Cartera en `quantic-cli`:** `saldo` (confirmado, inmaduro y sin confirmar), `listar-utxo`,
   `historial` y `enviar <dirección> <monto> [--tarifa]`, con `--cuenta` y `--json`. Deriva con

@@ -16,7 +16,7 @@ use quantic_consensus::{
     emission::subsidy,
     fees::{MIN_BASE_FEE, base_fee_target, next_base_fee},
     genesis::genesis,
-    pow::{block_work, expected_bits, meets_target, target_from_bits},
+    pow::{AsertAnchor, INVALID_BITS, block_work, meets_target, next_bits, target_from_bits},
     reorg::{Branch, ForkDecision, choose},
     validation::{BlockContext, check_block, check_header, connect_block},
 };
@@ -565,6 +565,23 @@ impl Chain {
     }
 
     /// Contexto para validar un hijo de `parent`.
+    /// Ancla de ASERT vista desde `parent`: el génesis y, si `parent` ya pasó la altura de la
+    /// transición, la hora del bloque `asert_launch_height − 1` y los `bits` del bloque
+    /// `asert_launch_height` de **su** rama. `None` si falta el génesis en el índice.
+    fn asert_anchor(&self, parent: &BlockIndexEntry) -> Option<AsertAnchor> {
+        let g = self.index.ancestor(&parent.id, 0)?;
+        let mut a = AsertAnchor::new(g.header.time, g.header.bits);
+        let h = self.params.asert_launch_height;
+        if h > 0 && parent.height >= h {
+            for height in [h - 1, h] {
+                if let Some(e) = self.index.ancestor(&parent.id, height) {
+                    a.observe(&self.params, e.height, e.header.time, e.header.bits);
+                }
+            }
+        }
+        Some(a)
+    }
+
     fn derive(&self, parent: &BlockIndexEntry) -> Derived {
         let mut times = Vec::with_capacity(11);
         let mut sizes = Vec::with_capacity(self.params.block_median_window);
@@ -583,13 +600,9 @@ impl Chain {
         }
         times.sort_unstable();
         let mtp = times.get(times.len() / 2).copied().unwrap_or(0);
-        let (gt, gb) = self
-            .index
-            .ancestor(&parent.id, 0)
-            .map_or((0, self.params.pow_limit_bits), |g| {
-                (g.header.time, g.header.bits)
-            });
-        let bits = expected_bits(&self.params, gt, gb, parent.height, parent.header.time);
+        let bits = self.asert_anchor(parent).map_or(INVALID_BITS, |a| {
+            next_bits(&self.params, &a, parent.height, parent.header.time).unwrap_or(INVALID_BITS)
+        });
         let size_limits = limits(&sizes, &self.params);
         let base_fee = if parent.height == 0 {
             MIN_BASE_FEE

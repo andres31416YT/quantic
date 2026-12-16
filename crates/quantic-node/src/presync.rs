@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use quantic_chainstate::{Chain, chain::header_work};
 use quantic_consensus::{
     auxpow::check_auxpow,
-    pow::{expected_bits, meets_target, target_from_bits},
+    pow::{AsertAnchor, meets_target, next_bits, target_from_bits},
     validation::MAX_FUTURE_SECS,
 };
 use quantic_crypto::{
@@ -63,7 +63,7 @@ pub struct Presync {
     start_work: U256,
     min_work: U256,
     salt: [u8; 32],
-    anchor: (u64, u32),
+    anchor: AsertAnchor,
     last: Hash48,
     last_time: u64,
     height: u64,
@@ -101,6 +101,18 @@ impl Presync {
                 chain.entry(&e.header.prev_block)
             };
         }
+        // Ancla de ASERT de la rama de `start`: génesis y, si ya pasó la transición, sus datos.
+        let mut anchor = AsertAnchor::new(g.header.time, g.header.bits);
+        let lh = chain.params().asert_launch_height;
+        if lh > 0 {
+            for height in [lh - 1, lh] {
+                if height <= s.height
+                    && let Some(e) = chain.index().ancestor(start, height)
+                {
+                    anchor.observe(chain.params(), e.height, e.header.time, e.header.bits);
+                }
+            }
+        }
         let elapsed = now
             .saturating_add(MAX_FUTURE_SECS)
             .saturating_sub(s.header.time);
@@ -109,7 +121,7 @@ impl Presync {
             start_work: s.chainwork,
             min_work: chain.params().min_chainwork,
             salt: quantic_crypto::rng::array::<32>().ok()?,
-            anchor: (g.header.time, g.header.bits),
+            anchor,
             last: s.id,
             last_time: s.header.time,
             height: s.height,
@@ -151,7 +163,9 @@ impl Presync {
                 return Step::Invalid("encabezado que no encadena");
             }
             let height = self.height + 1;
-            let bits = expected_bits(p, self.anchor.0, self.anchor.1, self.height, self.last_time);
+            let Some(bits) = next_bits(p, &self.anchor, self.height, self.last_time) else {
+                return Step::Invalid("dificultad incorrecta");
+            };
             if h.bits != bits {
                 return Step::Invalid("dificultad incorrecta");
             }
@@ -187,6 +201,7 @@ impl Presync {
                 self.times.pop_front();
             }
             self.times.push_back(h.time);
+            self.anchor.observe(p, height, h.time, h.bits);
             self.last = id;
             self.last_time = h.time;
             self.height = height;
@@ -376,5 +391,113 @@ mod tests {
             ps.process(&c, &hs, T0 + 100_000),
             Step::Invalid(_)
         ));
+    }
+
+    /// Red de prueba con ajuste de dificultad: el génesis de regtest, ancla propia y fase de
+    /// arranque de 20 bloques, para cruzar la transición minando en CPU.
+    fn params_con_asert(min_work: U256) -> ChainParams {
+        let mut p = ChainParams::regtest();
+        p.pow_no_retarget = false;
+        p.asert_anchor_bits = Some(0x2000_ffff);
+        p.asert_launch_height = 20;
+        p.asert_launch_half_life = 3_600;
+        p.min_chainwork = min_work;
+        p
+    }
+
+    /// 60 bloques minados por `chain.rs` (su plantilla lleva los `bits` que calcula), con
+    /// intervalos irregulares para que la dificultad se mueva en las dos fases.
+    fn cadena_con_asert() -> (Vec<quantic_primitives::Block>, u64) {
+        let mut src = Chain::open(
+            Arc::new(MemoryStore::default()),
+            params_con_asert(U256::ZERO),
+        )
+        .unwrap();
+        let mut t = T0;
+        let mut out = Vec::new();
+        for i in 0..60u64 {
+            t += [20, 300, 60, 200, 5, 400, 120, 90][i as usize % 8];
+            let mut b = src
+                .block_template(Hash48([3; 48]), Vec::new(), 0, t)
+                .unwrap();
+            let target = target_from_bits(b.header.bits).unwrap();
+            while !meets_target(&sha256d(&b.header.to_bytes()), target) {
+                b.header.nonce += 1;
+            }
+            src.process_block(&b, t + 10).unwrap();
+            out.push(b);
+        }
+        (out, t)
+    }
+
+    /// `chain.rs` (que minó y validó la cadena) y `presync.rs` (que la revisa encabezado por
+    /// encabezado) calculan la misma dificultad en las dos fases y en la transición, empiecen
+    /// desde el génesis, desde antes o desde después de la transición. Un `bits` distinto en la
+    /// transición lo rechazan los dos.
+    #[test]
+    fn presync_y_cadena_dan_la_misma_dificultad() {
+        let (blocks, t_fin) = cadena_con_asert();
+        let bits: std::collections::BTreeSet<u32> = blocks.iter().map(|b| b.header.bits).collect();
+        assert!(bits.len() > 5, "la dificultad tiene que moverse: {bits:x?}");
+        let hs: Vec<HeaderEntry> = blocks
+            .iter()
+            .map(|b| HeaderEntry {
+                header: b.header.clone(),
+                aux_pow: None,
+            })
+            .collect();
+        let now = t_fin + 1_000;
+        // Sin llegar nunca al trabajo mínimo: presync revisa todos y pide más.
+        for desde in [0usize, 10, 19, 20, 30] {
+            let mut c = Chain::open(
+                Arc::new(MemoryStore::default()),
+                params_con_asert(U256::MAX >> 1),
+            )
+            .unwrap();
+            for b in &blocks[..desde] {
+                c.process_block(b, now).unwrap();
+            }
+            let start = c.tip().unwrap().id;
+            let mut ps = Presync::new(&c, &start, now).unwrap();
+            let step = ps.process(&c, &hs[desde..], now);
+            // Todos pasaron: pide más o termina por poco trabajo, nunca `Invalid`.
+            assert!(
+                matches!(step, Step::More(_) | Step::LowWork),
+                "desde {desde}: {step:?}"
+            );
+        }
+        // El bloque 21 (primero de la fase normal) con otros bits: lo rechazan presync y la
+        // cadena.
+        let mut malo = hs[20].header.clone();
+        malo.bits = if malo.bits == 0x2000_ffff {
+            0x2000_fffe
+        } else {
+            0x2000_ffff
+        };
+        let target = target_from_bits(malo.bits).unwrap();
+        while !meets_target(&sha256d(&malo.to_bytes()), target) {
+            malo.nonce += 1;
+        }
+        let mut c = Chain::open(
+            Arc::new(MemoryStore::default()),
+            params_con_asert(U256::MAX >> 1),
+        )
+        .unwrap();
+        for b in &blocks[..20] {
+            c.process_block(b, now).unwrap();
+        }
+        let start = c.tip().unwrap().id;
+        let mut ps = Presync::new(&c, &start, now).unwrap();
+        let step = ps.process(
+            &c,
+            &[HeaderEntry {
+                header: malo.clone(),
+                aux_pow: None,
+            }],
+            now,
+        );
+        assert_eq!(step, Step::Invalid("dificultad incorrecta"));
+        assert!(c.accept_header(&malo, None, now).is_err());
+        assert!(c.accept_header(&hs[20].header, None, now).is_ok());
     }
 }
