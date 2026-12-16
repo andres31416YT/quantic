@@ -39,6 +39,11 @@ struct Args {
     /// Conexión manual permanente, fuera del límite de salientes (se puede repetir).
     #[arg(long)]
     addnode: Vec<String>,
+    /// Solo lista lo que falta para lanzar la red (✓ / ✗) y termina: 0 si está lista, 1 si
+    /// falta algo. No abre la base, no escucha en ningún puerto, no se conecta a nadie y no
+    /// escribe nada en disco.
+    #[arg(long)]
+    verificar_lanzamiento: bool,
 }
 
 /// Resuelve `ip`, `ip:puerto` o `host[:puerto]` (con el puerto de la red si falta).
@@ -95,24 +100,51 @@ fn retry_addnodes(connman: Arc<ConnMan>, pending: Vec<String>, default_port: u16
     }
 }
 
-/// Semillas mínimas de mainnet: sin ellas un nodo nuevo no tiene forma de encontrar pares.
-const MIN_DNS_SEEDS: usize = 3;
-/// Lista fija mínima de mainnet.
-const MIN_FIXED_SEEDS: usize = 6;
+/// Imprime las comprobaciones de lanzamiento de la red. Devuelve `true` si está lista.
+fn print_launch_checks(
+    params: &ChainParams,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<bool> {
+    let checks = quantic_consensus::lanzamiento::comprobaciones_lanzamiento(params);
+    writeln!(out, "Lanzamiento de {}:", params.network.name())?;
+    if checks.is_empty() {
+        writeln!(
+            out,
+            "✓ red local: no necesita ceremonia, génesis público ni semillas"
+        )?;
+    }
+    for c in &checks {
+        writeln!(out, "{c}")?;
+    }
+    let ok = checks.iter().all(|c| c.ok);
+    writeln!(
+        out,
+        "{}",
+        if ok {
+            "Lista para lanzar."
+        } else {
+            "NO está lista para lanzar."
+        }
+    )?;
+    Ok(ok)
+}
 
-/// Un binario de producción no arranca mainnet sin forma de encontrar pares: hacen falta al
-/// menos 3 semillas DNS o 6 direcciones fijas.
-fn check_bootstrap(params: &ChainParams) -> anyhow::Result<()> {
-    if cfg!(feature = "production")
-        && params.network == quantic_consensus::Network::Mainnet
-        && params.dns_seeds.len() < MIN_DNS_SEEDS
-        && params.fixed_seeds.len() < MIN_FIXED_SEEDS
-    {
+/// Un binario de producción no arranca testnet ni mainnet si falta algo para lanzarlas
+/// (génesis, 7 custodios, ≥ 3 semillas DNS **y** ≥ 6 fijas, …). Sin `production`, testnet
+/// sigue arrancando sin cadena, para desarrollo; mainnet ya exige `production`.
+fn check_launch(params: &ChainParams, production: bool) -> anyhow::Result<()> {
+    if !production {
+        return Ok(());
+    }
+    let falta = quantic_consensus::lanzamiento::pendientes_lanzamiento(params);
+    if !falta.is_empty() {
+        let lista: Vec<String> = falta.iter().map(ToString::to_string).collect();
         anyhow::bail!(
-            "mainnet sin semillas: hacen falta ≥ {MIN_DNS_SEEDS} semillas DNS o ≥ {MIN_FIXED_SEEDS} \
-             direcciones fijas en ChainParams (hay {} y {})",
-            params.dns_seeds.len(),
-            params.fixed_seeds.len()
+            "{} no está lista para lanzar; falta:\n  {}\n(quanticd --verificar-lanzamiento \
+             --network {} lo lista)",
+            params.network.name(),
+            lista.join("\n  "),
+            params.network.name()
         );
     }
     Ok(())
@@ -213,6 +245,13 @@ async fn main() -> anyhow::Result<()> {
     if let Some(n) = args.network {
         cfg.network = n;
     }
+    if args.verificar_lanzamiento {
+        // Antes de tocar nada: solo lee parámetros compilados y los imprime.
+        let params = ChainParams::from_name(&cfg.network)
+            .ok_or_else(|| anyhow::anyhow!("red desconocida: {}", cfg.network))?;
+        let ok = print_launch_checks(&params, &mut std::io::stdout().lock())?;
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     cfg.connect.extend(args.connect);
     cfg.addnode.extend(args.addnode);
     let params = ChainParams::from_name(&cfg.network).ok_or_else(|| {
@@ -228,7 +267,7 @@ async fn main() -> anyhow::Result<()> {
             "mainnet exige compilar con --features production (RocksDB + verificación doble)"
         );
     }
-    check_bootstrap(&params)?;
+    check_launch(&params, cfg!(feature = "production"))?;
     // Una dirección de minería mal escrita se detecta al arrancar, no al primer getauxblock.
     let mining_to = match &cfg.mining_address {
         Some(a) => Some(
@@ -379,24 +418,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regtest_y_testnet_arrancan_sin_semillas() {
-        assert!(check_bootstrap(&ChainParams::regtest()).is_ok());
-        assert!(check_bootstrap(&ChainParams::testnet()).is_ok());
+    fn regtest_arranca_siempre() {
+        assert!(check_launch(&ChainParams::regtest(), true).is_ok());
+        assert!(check_launch(&ChainParams::regtest(), false).is_ok());
     }
 
-    /// Falla a propósito mientras mainnet no tenga semillas: así no se puede dar por bueno un
-    /// binario de producción de mainnet sin forma de arrancar. Correr con
-    /// `cargo test -p quantic-node --features production`.
-    #[cfg(feature = "production")]
+    /// Sin `production`, testnet arranca sin cadena (desarrollo). Con `production`, ni testnet
+    /// ni mainnet arrancan mientras falte algo, y el error dice qué.
     #[test]
-    fn mainnet_de_produccion_tiene_semillas() {
-        let p = ChainParams::mainnet();
+    fn produccion_no_arranca_redes_pendientes() {
+        assert!(check_launch(&ChainParams::testnet(), false).is_ok());
+        for p in [ChainParams::testnet(), ChainParams::mainnet()] {
+            let e = check_launch(&p, true).unwrap_err().to_string();
+            assert!(
+                e.contains("génesis definido") && e.contains("semillas"),
+                "{e}"
+            );
+            assert!(e.contains("--verificar-lanzamiento"), "{e}");
+        }
+    }
+
+    #[test]
+    fn lista_de_comprobaciones() {
+        let mut out = Vec::new();
+        assert!(!print_launch_checks(&ChainParams::testnet(), &mut out).unwrap());
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.starts_with("Lanzamiento de testnet:"), "{s}");
         assert!(
-            p.dns_seeds.len() >= MIN_DNS_SEEDS || p.fixed_seeds.len() >= MIN_FIXED_SEEDS,
-            "mainnet tiene {} semillas DNS y {} fijas",
-            p.dns_seeds.len(),
-            p.fixed_seeds.len()
+            s.contains("✗ génesis definido") && s.contains("✓ tipo de moneda"),
+            "{s}"
         );
-        assert!(check_bootstrap(&p).is_ok());
+        assert!(s.trim_end().ends_with("NO está lista para lanzar."), "{s}");
+        let mut out = Vec::new();
+        assert!(print_launch_checks(&ChainParams::regtest(), &mut out).unwrap());
+    }
+
+    /// Fallan a propósito hasta la ceremonia (custodios, génesis y semillas). Las corre a mano
+    /// `.github/workflows/lanzamiento.yml`:
+    /// `cargo test -p quantic-node --features production -- --ignored listo_para_lanzar`.
+    #[test]
+    #[ignore = "PENDIENTE(usuario): falla hasta la ceremonia"]
+    fn mainnet_listo_para_lanzar() {
+        let p = ChainParams::mainnet();
+        let falta = quantic_consensus::lanzamiento::pendientes_lanzamiento(&p);
+        assert!(falta.is_empty(), "mainnet: falta {falta:?}");
+        assert!(check_launch(&p, true).is_ok());
+    }
+
+    /// Igual que [`mainnet_listo_para_lanzar`], para testnet.
+    #[test]
+    #[ignore = "PENDIENTE(usuario): falla hasta la ceremonia"]
+    fn testnet_listo_para_lanzar() {
+        let p = ChainParams::testnet();
+        let falta = quantic_consensus::lanzamiento::pendientes_lanzamiento(&p);
+        assert!(falta.is_empty(), "testnet: falta {falta:?}");
+        assert!(check_launch(&p, true).is_ok());
     }
 }
