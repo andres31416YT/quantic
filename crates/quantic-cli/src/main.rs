@@ -35,7 +35,7 @@ enum Cmd {
     NewWallet,
     /// Muestra la dirección `index` de una frase (lee la frase de QUANTIC_MNEMONIC).
     /// Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/"0"/índice` (SLIP-0027, `docs/cartera.md`);
-    /// la moneda sale de la red del `hrp` (9733 en mainnet, 1 en testnet y regtest). La ruta se
+    /// la moneda sale de la red (`--network` o `--hrp`: 9733 en mainnet, 1 en testnet y regtest). La ruta se
     /// imprime en stderr y la dirección en stdout.
     Address {
         #[arg(long, default_value_t = 0)]
