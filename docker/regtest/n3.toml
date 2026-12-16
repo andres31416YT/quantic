@@ -1,8 +1,8 @@
 # Nodo n3 de la red regtest de 4 nodos en anillo (n3 → n4).
 network    = "regtest"
-datadir    = "/home/quantic/.quantic"
+datadir    = "/home/quantic/.quantic"   # la cadena va en /home/quantic/.quantic/regtest/
 listen     = "0.0.0.0:29733"
-rpc_listen = "127.0.0.1:29734"
+rpc_listen = "127.0.0.1:29734"          # el predeterminado de regtest; solo localhost
 addnode    = ["n4:29733"]
 dnsseed    = false
 fixedseeds = false

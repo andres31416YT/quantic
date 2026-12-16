@@ -166,6 +166,22 @@ fn save_fee_estimates(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Crea la carpeta de datos de la red; en Unix, solo accesible por el usuario (0700) si es nueva.
+fn create_private_dir(dir: &Path) -> anyhow::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+        .map_err(|e| anyhow::anyhow!("no se pudo crear {}: {e}", dir.display()))
+}
+
 /// Escribe el token RPC en `<datadir>/.cookie`; en Unix solo lo puede leer el usuario (0600).
 /// Se reemplaza en cada arranque, así un token viejo deja de servir.
 fn write_cookie(datadir: &Path, token: &str) -> anyhow::Result<PathBuf> {
@@ -199,12 +215,14 @@ async fn main() -> anyhow::Result<()> {
     }
     cfg.connect.extend(args.connect);
     cfg.addnode.extend(args.addnode);
-    let params = match cfg.network.as_str() {
-        "mainnet" => ChainParams::mainnet(),
-        "testnet" => ChainParams::testnet(),
-        "regtest" => ChainParams::regtest(),
-        other => anyhow::bail!("red desconocida: {other}"),
-    };
+    let params = ChainParams::from_name(&cfg.network).ok_or_else(|| {
+        anyhow::anyhow!(
+            "red desconocida: {} (use mainnet, testnet o regtest)",
+            cfg.network
+        )
+    })?;
+    // Desde aquí `cfg.datadir` es la carpeta de la red (`<datadir>/testnet`, …).
+    let endpoints = cfg.for_network(&params)?;
     if params.network == quantic_consensus::Network::Mainnet && !cfg!(feature = "production") {
         anyhow::bail!(
             "mainnet exige compilar con --features production (RocksDB + verificación doble)"
@@ -219,6 +237,7 @@ async fn main() -> anyhow::Result<()> {
         ),
         None => None,
     };
+    create_private_dir(&cfg.datadir)?;
     let chain = Chain::open(open_store(&cfg)?, params.clone())?;
     // Un nodo que ya podó no tiene los bloques viejos: no puede volver a anunciarse como
     // archivo. Para eso hay que borrar el directorio de datos y sincronizar desde cero.
@@ -229,14 +248,20 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::warn!("esta red no tiene génesis todavía: el nodo corre sin cadena"),
     }
     let height = Arc::new(AtomicU64::new(chain.height()));
-    info!(network = cfg.network, p2p = %cfg.listen, rpc = %cfg.rpc_listen, "iniciando quanticd");
+    info!(
+        network = cfg.network,
+        datadir = %cfg.datadir.display(),
+        p2p = %endpoints.listen,
+        rpc = %endpoints.rpc,
+        "iniciando quanticd"
+    );
 
     // P2P: gestor de conexiones (≥ 10 salientes completas + 2 solo-bloques, entrantes, libreta).
     let banman = Arc::new(BanMan::load(&cfg.datadir.join("banlist.dat"), unix_now()));
     let ctx = PeerContext {
         params: params.clone(),
         height,
-        addr_from: cfg.listen,
+        addr_from: endpoints.listen,
         relay: true,
         nonces: Arc::new(LocalNonces::default()),
         banman,
@@ -266,7 +291,7 @@ async fn main() -> anyhow::Result<()> {
         addnode: addnodes,
         seeds: resolve(&cfg.seeds, port).await,
         datadir: Some(cfg.datadir.clone()),
-        advertise: (!cfg.listen.ip().is_unspecified()).then_some(cfg.listen),
+        advertise: (!endpoints.listen.ip().is_unspecified()).then_some(endpoints.listen),
         dns_seeds: params.dns_seeds.iter().map(|s| (*s).to_string()).collect(),
         fixed_seeds: params.fixed_seeds.to_vec(),
         dnsseed: cfg.dnsseed,
@@ -286,7 +311,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let (tx, rx) = mpsc::channel(1024);
     let connman = ConnMan::start(ctx, cm_cfg, tx);
-    connman.listen(TcpListener::bind(cfg.listen).await?);
+    connman.listen(TcpListener::bind(endpoints.listen).await?);
     retry_addnodes(connman.clone(), pending, port);
 
     let chain = Arc::new(parking_lot::Mutex::new(chain));
@@ -316,7 +341,7 @@ async fn main() -> anyhow::Result<()> {
     let cookie = write_cookie(&cfg.datadir, &token)?;
     info!(cookie = %cookie.display(), "token RPC escrito");
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
-    let rpc_addr = cfg.rpc_listen;
+    let rpc_addr = endpoints.rpc;
     tokio::spawn(async move {
         if let Err(e) = quantic_rpc::serve(rpc_addr, rpc_node, token).await {
             error!("RPC detenido: {e}");

@@ -182,6 +182,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Carpeta de datos, puertos y cookie separados por red.** Antes las tres redes usaban
+  `~/.quantic` y los puertos de mainnet aunque se pasara `--network testnet`. Ahora:
+  - mainnet usa `<datadir>/`, testnet `<datadir>/testnet/` y regtest `<datadir>/regtest/`
+    (cadena, `peers.dat`, `banlist.dat`, `anchors.dat`, `.cookie` y `fee_estimates.dat`);
+  - `listen` y `rpc_listen` son opcionales: si faltan, P2P es el puerto de la red y RPC
+    `127.0.0.1:<P2P + 1>` (9734 / 19734 / 29734, nuevo campo `ChainParams::rpc_port`);
+  - un puerto de otra red en el TOML, o P2P y RPC en el mismo puerto, impide arrancar;
+  - `quantic-cli --network <red>` fija la URL del RPC, lee la cookie de `<datadir>/<red>/` si
+    no hay `--token` y da el HRP de `address`. `--rpc`, `--token` y `--hrp` explícitos siguen
+    valiendo; un `--hrp` de otra red falla.
+
+  Una base de regtest guardada en `~/.quantic/chain` por una versión anterior queda en la
+  carpeta de mainnet: muévala a `~/.quantic/regtest/` o bórrela.
 - **Cartera: derivación SLIP-0021 + SLIP-0027 (reemplaza el KMAC256 propio de #64; ADR 0007).**
   - Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/<esquema>/cambio/índice/<insumo>`, con
     SLIP-0021 sin variantes (HMAC-SHA512) y los esquemas de SLIP-0027: `"ML-DSA-87"` (`"seed"`)
@@ -310,6 +323,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **Marca de red en la base de datos.** `Chain::open` guarda los bytes mágicos de la red
+  (`META_NETWORK`) y no abre una base marcada con otra (`ChainError::WrongNetwork`). Vale también
+  sin génesis: antes una base de testnet abierta como mainnet antes de la ceremonia no se
+  notaba. Una base sin marca (de versiones anteriores) se marca al abrirla si su génesis coincide.
+- **RPC fuera de localhost solo con permiso explícito.** Antes solo lo decía un comentario: un
+  `rpc_listen` que no sea de loopback ya no arranca salvo con `rpc_allow_remote = true`, y
+  entonces avisa en el registro. El caso por defecto (127.0.0.1) no cambia.
 - `serde_json` 1.0.154 → 1.0.157: RUSTSEC-2026-0649 (validación omitida en `RawValue`),
   RUSTSEC-2026-0650 (un `Value` de entrada no confiable puede desbordar la pila; afecta al RPC,
   que parsea JSON de afuera) y RUSTSEC-2026-0659. `serde` 1.0.229 (retirada de crates.io) →

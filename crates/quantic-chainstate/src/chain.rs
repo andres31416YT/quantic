@@ -41,6 +41,9 @@ pub const MAX_LOCATOR: usize = 101;
 
 const META_SAFE_MODE: &[u8] = b"safe_mode";
 const META_PRUNE_HEIGHT: &[u8] = b"prune_height";
+/// Bytes mágicos de la red dueña de la base. Se guardan al abrir por primera vez, haya o no
+/// génesis: sin esto, una base de testnet abierta como mainnet antes del génesis no se notaría.
+const META_NETWORK: &[u8] = b"network";
 /// Bloques que la poda nunca borra: 2 días a 120 s. Mucho más que la reorganización máxima
 /// (20), así que siempre se puede deshacer lo que el consenso permite deshacer.
 pub const MIN_BLOCKS_TO_KEEP: u64 = 1_440;
@@ -72,6 +75,9 @@ pub enum ChainError {
     /// La base de datos es de otra red.
     #[error("el génesis guardado no es el de esta red")]
     WrongGenesis,
+    /// La base de datos está marcada como de otra red (bytes mágicos guardados).
+    #[error("la base de datos es de otra red (bytes mágicos {0:02x?})")]
+    WrongNetwork([u8; 4]),
     /// Operación solo para regtest.
     #[error("solo en regtest")]
     RegtestOnly,
@@ -203,6 +209,16 @@ fn block_vbytes(b: &Block) -> u64 {
 impl Chain {
     /// Abre (o crea, con el génesis de la red) la cadena sobre `store`.
     pub fn open(store: Arc<dyn KvStore>, params: ChainParams) -> Result<Self, ChainError> {
+        // La marca de red va antes que nada: una base de otra red no se lee ni se toca.
+        let stored_network = store.get(Column::Meta, META_NETWORK)?;
+        if let Some(m) = &stored_network
+            && m.as_slice() != params.magic.as_slice()
+        {
+            let mut found = [0u8; 4];
+            let n = m.len().min(4);
+            found[..n].copy_from_slice(&m[..n]);
+            return Err(ChainError::WrongNetwork(found));
+        }
         let state = ChainState::new(store.clone());
         let mut c = Self {
             params,
@@ -258,6 +274,14 @@ impl Chain {
             && !c.index.set_tip(&tip)
         {
             return Err(ChainError::WrongGenesis);
+        }
+        // Base nueva, o de antes de la marca que ya pasó la comprobación del génesis.
+        if stored_network.is_none() {
+            store.write(vec![Op::Put(
+                Column::Meta,
+                META_NETWORK.to_vec(),
+                c.params.magic.to_vec(),
+            )])?;
         }
         if let Some(b) = store.get(Column::Meta, META_SAFE_MODE)? {
             c.safe_mode = Some(SafeMode::from_bytes(&b)?);
@@ -1252,11 +1276,45 @@ mod tests {
     }
 
     #[test]
+    /// La marca de red vale también sin génesis: una base abierta una vez como testnet (que
+    /// todavía no tiene cadena) no se puede abrir como regtest ni como mainnet, y al revés.
+    fn marca_de_red_sin_genesis() {
+        let store: Arc<dyn KvStore> = Arc::new(MemoryStore::default());
+        let t = Chain::open(store.clone(), ChainParams::testnet()).unwrap();
+        assert!(t.tip().is_none());
+        drop(t);
+        assert!(matches!(
+            Chain::open(store.clone(), ChainParams::regtest()),
+            Err(ChainError::WrongNetwork(m)) if m == *b"QTI\x02"
+        ));
+        assert!(matches!(
+            Chain::open(store.clone(), ChainParams::mainnet()),
+            Err(ChainError::WrongNetwork(_))
+        ));
+        // La regtest rechazada no escribió nada: sigue siendo de testnet.
+        assert!(Chain::open(store.clone(), ChainParams::testnet()).is_ok());
+        assert!(matches!(
+            Chain::open(store.clone(), ChainParams::regtest()),
+            Err(ChainError::WrongNetwork(_))
+        ));
+        // Una base de antes de la marca (con datos y sin marca) se marca al abrirla bien.
+        let (_c, legacy) = open();
+        legacy
+            .write(vec![Op::Delete(Column::Meta, META_NETWORK.to_vec())])
+            .unwrap();
+        assert!(Chain::open(legacy.clone(), ChainParams::regtest()).is_ok());
+        assert_eq!(
+            legacy.get(Column::Meta, META_NETWORK).unwrap().as_deref(),
+            Some(&b"QTI\x03"[..])
+        );
+    }
+
+    #[test]
     fn otra_red_o_sin_genesis() {
         let (_c, store) = open();
         assert!(matches!(
             Chain::open(store, ChainParams::testnet()),
-            Err(ChainError::WrongGenesis)
+            Err(ChainError::WrongNetwork(m)) if m == *b"QTI\x03"
         ));
         let mut m = Chain::open(Arc::new(MemoryStore::default()), ChainParams::mainnet()).unwrap();
         assert!(m.tip().is_none());

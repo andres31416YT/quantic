@@ -44,7 +44,7 @@ rpc() {
   local n=$1
   shift
   $C exec -T "$n" sh -c \
-    'quantic-cli --rpc http://127.0.0.1:29734 --token "$(cat /home/quantic/.quantic/.cookie)" rpc "$@"' _ "$@" |
+    'quantic-cli --network regtest --datadir /home/quantic/.quantic rpc "$@"' _ "$@" |
     python3 -c 'import json,sys; r=json.load(sys.stdin)
 if "error" in r: sys.exit("RPC: " + json.dumps(r["error"]))
 v=r["result"]; print(v if isinstance(v,str) else json.dumps(v))'
@@ -103,8 +103,8 @@ echo "== Construyendo y levantando 4 nodos"
 $C build
 $C up -d
 for n in n1 n2 n3 n4; do wait_until 60 "RPC de $n" rpc "$n" getconnectioncount; done
-ADDR=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt | tail -n 1)
-ADDR2=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli address --hrp rqt --index 1 | tail -n 1)
+ADDR=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli --network regtest address | tail -n 1)
+ADDR2=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli --network regtest address --hrp rqt --index 1 | tail -n 1)
 [ "$ADDR" != "$ADDR2" ] || die "las dos direcciones de minado son iguales"
 for pair in "n1 n2" "n2 n3" "n3 n4" "n4 n1"; do
   # shellcheck disable=SC2086
