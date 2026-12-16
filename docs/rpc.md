@@ -7,7 +7,7 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 
 | Método | Parámetros | Devuelve |
 | --- | --- | --- |
-| `getblockchaininfo` | – | red, altura, punta, trabajo acumulado, encabezados, modo seguro, tarifa base, `pruned`, `pruneheight` (0 = nada podado), `size_on_disk` (bytes de bloques guardados) |
+| `getblockchaininfo` | – | red, altura (`blocks`), punta, trabajo acumulado, `headers` (altura del mejor encabezado válido: igual a `blocks` si está sincronizado, mayor mientras faltan cuerpos), modo seguro, tarifa base, `pruned`, `pruneheight` (0 = nada podado), `size_on_disk` (bytes de bloques guardados) |
 | `pruneblockchain` | altura | poda a mano hasta esa altura, como mucho la punta menos 1.440; devuelve la altura podada. Solo con `prune_mb` > 0. Ver [poda.md](poda.md) |
 | `getbestblockhash` | – | id de la punta activa |
 | `getblockhash` | altura | id en la cadena activa |
