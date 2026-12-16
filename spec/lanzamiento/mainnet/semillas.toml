@@ -1,0 +1,26 @@
+# Semillas de mainnet. PENDIENTE(usuario): plan de infraestructura.
+# Se llena SOLO con autorización explícita del responsable del proyecto; después se corre
+#   scripts/semillas-a-rust.py mainnet
+# que valida las reglas y escribe crates/quantic-consensus/src/lanzamiento/mainnet/semillas.rs.
+#
+# Reglas (las comprueba el script):
+#   - ≥ 3 [[dns]], con dnssec = true, de operadores distintos y registradores distintos;
+#   - ≥ 6 [[fija]], públicas, puerto 9733, sin repetir;
+#   - máx. 2 [[fija]] por /16 (IPv4) o /32 (IPv6);
+#   - [[fija]] en ≥ 4 ASN distintos.
+#
+# Formato de cada entrada (sin valores reales hasta que el responsable los dé):
+#   [[dns]]
+#   dominio     = "..."      # minúsculas
+#   operador    = "..."
+#   registrador = "..."
+#   dnssec      = true
+#
+#   [[fija]]
+#   ip       = "..."
+#   puerto   = 9733
+#   asn      = 0
+#   operador = "..."
+
+dns = []
+fija = []

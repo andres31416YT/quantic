@@ -11,6 +11,7 @@ quantic-primitives.workspace = true
 quantic-crypto.workspace = true
 quantic-script.workspace = true
 thiserror.workspace = true
+hex.workspace = true
 rayon.workspace = true
 ruint.workspace = true
 

@@ -1,0 +1,119 @@
+//! Parámetros congelados: cada valor de consenso y de red de las tres redes (S1–S13, fijados el
+//! 5-dic-2026), escrito a mano. Si esta prueba falla, alguien cambió un parámetro: hay que
+//! decidirlo a propósito y cambiar aquí el valor, en el mismo PR, con su justificación. Lo que
+//! vive fuera de `quantic-consensus` (S12 mempool, S13 cartera) se congela en
+//! `quantic-testkit/tests/parametros_congelados.rs`.
+#![allow(clippy::unwrap_used)]
+
+use quantic_consensus::{
+    ChainParams, Network, emission, fees, genesis, lanzamiento, validation::MAX_FUTURE_SECS,
+};
+use quantic_crypto::slhdsa;
+use quantic_primitives::Amount;
+use ruint::aliases::U256;
+
+/// Lo que comparten las tres redes.
+fn comunes(p: &ChainParams) {
+    let n = p.network;
+    assert_eq!(p.target_spacing, 120, "{n:?}: espaciado");
+    assert_eq!(p.asert_half_life, 43_200, "{n:?}: S7 vida media de ASERT");
+    assert_eq!(p.min_block_bytes, 4_000_000, "{n:?}: bloque mínimo");
+    assert_eq!(p.max_block_bytes, 8_000_000, "{n:?}: bloque máximo");
+    assert_eq!(p.block_median_window, 720, "{n:?}: ventana de la mediana");
+    assert_eq!(p.min_chainwork, U256::ZERO, "{n:?}: 0 hasta el génesis");
+    assert_eq!(p.max_reorg_depth, 20, "{n:?}: reorganización máxima");
+    assert_eq!(p.coinbase_maturity, 100, "{n:?}: madurez de la coinbase");
+    assert_eq!(p.checkpoint_interval, 30, "{n:?}: intervalo de checkpoints");
+    assert_eq!(
+        p.checkpoint_validity, 262_800,
+        "{n:?}: validez de checkpoints"
+    );
+    assert_eq!(p.reveal_delay, 21, "{n:?}: S8 espera del commit");
+    assert_eq!(p.emergency_from_height, None, "{n:?}: válvula sin activar");
+    assert_eq!(
+        p.recovery_params,
+        slhdsa::Params::Sha2_256s,
+        "{n:?}: S6 hoja de recuperación"
+    );
+    assert_eq!(p.auxpow_tag, b"QNTCBLK:", "{n:?}: S3 etiqueta AuxPoW");
+}
+
+#[test]
+fn mainnet() {
+    let p = ChainParams::mainnet();
+    comunes(&p);
+    assert_eq!(p.network, Network::Mainnet);
+    assert_eq!(p.magic, *b"QTI\x01");
+    assert_eq!((p.default_port, p.rpc_port), (9733, 9734));
+    assert_eq!(p.hrp, "qt");
+    assert_eq!(p.bip44_coin_type, 9733);
+    assert_eq!(p.pow_limit_bits, 0x1d00_ffff);
+    assert!(!p.pow_no_retarget);
+    assert!(!p.allow_same_netgroup);
+    assert_eq!(p.checkpoint_threshold, 5);
+    assert_eq!(p.dns_seeds, lanzamiento::mainnet::DNS_SEEDS);
+    assert_eq!(p.fixed_seeds, lanzamiento::mainnet::FIXED_SEEDS);
+    assert_eq!(
+        p.checkpoint_signers.len(),
+        lanzamiento::mainnet::CUSTODIOS.len()
+    );
+}
+
+#[test]
+fn testnet() {
+    let p = ChainParams::testnet();
+    comunes(&p);
+    assert_eq!(p.network, Network::Testnet);
+    assert_eq!(p.magic, *b"QTI\x02");
+    assert_eq!((p.default_port, p.rpc_port), (19733, 19734));
+    assert_eq!(p.hrp, "tqt");
+    assert_eq!(p.bip44_coin_type, 1);
+    assert_eq!(p.pow_limit_bits, 0x1d00_ffff);
+    assert!(!p.pow_no_retarget);
+    assert!(!p.allow_same_netgroup);
+    assert_eq!(p.checkpoint_threshold, 5);
+    assert_eq!(p.dns_seeds, lanzamiento::testnet::DNS_SEEDS);
+    assert_eq!(p.fixed_seeds, lanzamiento::testnet::FIXED_SEEDS);
+    assert_eq!(
+        p.checkpoint_signers.len(),
+        lanzamiento::testnet::CUSTODIOS.len()
+    );
+}
+
+#[test]
+fn regtest() {
+    let p = ChainParams::regtest();
+    comunes(&p);
+    assert_eq!(p.network, Network::Regtest);
+    assert_eq!(p.magic, *b"QTI\x03");
+    assert_eq!((p.default_port, p.rpc_port), (29733, 29734));
+    assert_eq!(p.hrp, "rqt");
+    assert_eq!(p.bip44_coin_type, 1);
+    assert_eq!(p.pow_limit_bits, 0x207f_ffff);
+    assert!(p.pow_no_retarget);
+    assert!(p.allow_same_netgroup);
+    assert_eq!(p.checkpoint_threshold, 0);
+    assert!(p.dns_seeds.is_empty() && p.fixed_seeds.is_empty());
+    assert!(p.checkpoint_signers.is_empty());
+    assert_eq!(
+        genesis::genesis_spec(Network::Regtest).map(|g| (g.time, g.note)),
+        Some((genesis::REGTEST_GENESIS_TIME, &b"Quantic regtest"[..]))
+    );
+}
+
+/// S1 (emisión), S9 y S10 (tarifa base) y S11 (reloj).
+#[test]
+fn constantes_de_consenso() {
+    assert_eq!(emission::INITIAL_SUBSIDY, 6 * Amount::COIN, "S1");
+    assert_eq!(emission::HALVING_INTERVAL, 1_051_200, "S1: 4 años");
+    assert_eq!(emission::TAIL_SUBSIDY, 30_000_000, "S1: cola 0,3 QTIC");
+    assert_eq!(emission::subsidy(0), 600_000_000);
+    assert_eq!(Amount::MAX_MONEY, Amount(30_000_000 * 100_000_000), "S1");
+    assert_eq!(
+        fees::base_fee_target(8_000_000),
+        4_000_000,
+        "S9: límite / 2"
+    );
+    assert_eq!(fees::MIN_BASE_FEE, 1, "S10");
+    assert_eq!(MAX_FUTURE_SECS, 600, "S11: 10 min");
+}

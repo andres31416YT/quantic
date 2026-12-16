@@ -1,9 +1,13 @@
 //! Parámetros por red, fijados el 5-dic-2026 (S1–S13 en la especificación). Solo S4, los
-//! custodios de checkpoints, sigue abierto hasta la ceremonia de génesis.
+//! custodios de checkpoints, sigue abierto hasta la ceremonia de génesis: sus datos, y los de
+//! las semillas, se generan en [`crate::lanzamiento`]. La prueba `parametros_congelados` fija
+//! cada valor: cambiar uno obliga a cambiarla a propósito.
 use std::net::SocketAddr;
 
 use quantic_crypto::slhdsa;
 use ruint::aliases::U256;
+
+use crate::lanzamiento;
 
 /// Red.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,13 +164,13 @@ impl ChainParams {
             max_reorg_depth: 20,
             coinbase_maturity: 100,
             allow_same_netgroup: false,
-            // TODO(infra): vacías hasta tener los nodos del plan de infraestructura. Un binario
-            // de mainnet con `--features production` no arranca con menos de 3 semillas DNS y 6
-            // fijas, así que no se puede publicar uno sin llenarlas.
-            dns_seeds: &[],
-            fixed_seeds: &[],
+            // Datos generados en `lanzamiento/mainnet/` (PENDIENTE(usuario) hasta el plan de
+            // infraestructura). Un binario de producción no arranca sin 3 semillas DNS y 6 fijas.
+            dns_seeds: lanzamiento::mainnet::DNS_SEEDS,
+            fixed_seeds: lanzamiento::mainnet::FIXED_SEEDS,
             auxpow_tag: b"QNTCBLK:",
-            checkpoint_signers: Vec::new(), // SUPUESTO S4: se cargan en la ceremonia de génesis
+            // S4: datos generados en la ceremonia de génesis (`lanzamiento/mainnet/`).
+            checkpoint_signers: lanzamiento::signers(lanzamiento::mainnet::CUSTODIOS),
             checkpoint_threshold: 5,
             checkpoint_interval: 30,
             checkpoint_validity: 262_800,
@@ -189,6 +193,10 @@ impl ChainParams {
             default_port: 19733,
             rpc_port: 19734,
             hrp: "tqt",
+            // Datos propios de testnet (custodios de prueba y semillas): `lanzamiento/testnet/`.
+            dns_seeds: lanzamiento::testnet::DNS_SEEDS,
+            fixed_seeds: lanzamiento::testnet::FIXED_SEEDS,
+            checkpoint_signers: lanzamiento::signers(lanzamiento::testnet::CUSTODIOS),
             // Como en BIP-44: todas las redes de prueba usan 1.
             bip44_coin_type: 1,
             ..Self::mainnet()
@@ -208,6 +216,7 @@ impl ChainParams {
             allow_same_netgroup: true,
             dns_seeds: &[],
             fixed_seeds: &[],
+            checkpoint_signers: Vec::new(),
             bip44_coin_type: 1,
             ..Self::mainnet()
         }
