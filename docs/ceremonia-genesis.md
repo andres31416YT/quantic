@@ -69,8 +69,28 @@ nunca la semilla.
 2. Se acuerdan la hora y el mensaje del génesis. El mensaje debe incluir algo que **no se podía
    conocer antes** del día (por ejemplo, el id de un bloque reciente de Bitcoin) para demostrar
    que el génesis no se preparó con antelación. Máximo recomendado: 80 bytes en ASCII.
-3. El coordinador prepara el commit que carga `custodios.json`, la hora y el mensaje en
-   `params.rs` y `genesis.rs`, y la prueba que fija el hash resultante. No se publica todavía.
+3. El coordinador calcula el génesis sin conexión y prepara el commit, que solo pega datos.
+   No se publica todavía:
+
+   ```sh
+   # custodios.json → spec/lanzamiento/<red>/custodios.json; valida 7 llaves distintas y
+   # escribe lanzamiento/<red>/custodios.rs con su SHA3-384 (el que se leyó en voz alta)
+   scripts/custodios-a-rust.py <red>
+
+   # id del génesis: hora y mensaje acordados (o --note-hex con los bytes exactos)
+   quantic-ckp genesis --network <red> --time <unix> --note "<mensaje>"
+   ```
+
+   `quantic-ckp genesis` imprime en JSON la hora, el mensaje (texto y hex), el nonce, las
+   raíces, el encabezado y el id; no escribe archivos ni toca el código. Valida que el mensaje
+   sea ASCII imprimible de 1 a 80 bytes y que la hora no sea anterior al 5-dic-2026. Si ningún
+   nonce de 32 bits cumple la dificultad con esa hora (con `0x1d00ffff` pasa en ~37 % de las
+   horas), lo dice y hay que acordar otra hora, por ejemplo un segundo después. Con la
+   dificultad de testnet y mainnet tarda minutos.
+
+   Hora, mensaje e id van a `spec/lanzamiento/<red>/genesis.toml` y a `genesis_spec` en
+   `crates/quantic-consensus/src/genesis.rs`: `genesis()` comprueba al armar el bloque que dé
+   ese id. `quanticd --verificar-lanzamiento --network <red>` tiene que salir con 0.
 
 ### 3.4 Prueba de posesión y aceptación
 
@@ -111,7 +131,7 @@ custodios y una persona ajena al proyecto, y que publiquen su resultado.
 | Qué | Cómo |
 |---|---|
 | **El código es el publicado** | Compilar desde la etiqueta firmada y comparar las sumas SHA3-384 de `quanticd` y `quantic-ckp` |
-| **El id del génesis** | (a) `quanticd --network mainnet` (compilado con `--features production`) sin datos, y `getblockhash 0`. (b) Con una implementación independiente: armar la coinbase y el encabezado a partir de la hora, el mensaje y `pow_limit_bits` (formato en `consensus-rules.md`, C1–C3; etiquetas `QTC-GENESIS-v1`, `QTC-TXID-v1`, `QTC-WTXID-v1`, `QTC-MERKLE-v1`, `QTC-BLOCK-v1`), buscar el primer `nonce` y comparar. Los generadores Python de `spec/vectors/generadores/` ya implementan las piezas |
+| **El id del génesis** | (a) `quantic-ckp genesis --network mainnet --time <hora> --note-hex <mensaje en hex>` con el binario compilado desde la etiqueta. (b) Con la implementación independiente en Python, sin código Rust: `python3 spec/vectors/generadores/genesis.py --bits 1d00ffff --time <hora> --note "<mensaje>"`. Arma la coinbase y el encabezado según `consensus-rules.md` (C1–C3, C5; etiquetas `QTC-GENESIS-v1`, `QTC-TXID-v1`, `QTC-WTXID-v1`, `QTC-MERKLE-v1`, `QTC-BLOCK-v1`), busca el primer `nonce` y da el id. Con esa dificultad, en Python puede tardar horas. Ya reproduce byte a byte el génesis de regtest y dos casos `PRUEBA-NO-USAR` (`spec/vectors/genesis.json`, verificado en cada PR). (c) Una vez publicado el binario, `quanticd --network mainnet` sin datos y `getblockhash 0` |
 | **El mensaje** | Que el texto publicado sea exactamente los bytes del génesis (`getblock <id> 2`, testigo de la coinbase), y que el dato "no conocible antes" (id de bloque de Bitcoin) sea real y de ese día |
 | **Las llaves de los custodios** | (a) `custodios.json` publicado = el que está en `params.rs` del commit (comparar SHA3-384). (b) `quantic-ckp verify --network mainnet --signers custodios.json --threshold 7 @aceptacion.hex` sale con código 0. (c) Cada custodio confirma, en su propio canal (sección 2), el SHA3-384 de **su** llave pública |
 | **Un nodo en marcha usa esos custodios** | `getcheckpointstatus`: 7 custodios, umbral 5 |

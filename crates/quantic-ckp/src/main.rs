@@ -64,6 +64,24 @@ enum Cmd {
         block: String,
         sigs: Vec<String>,
     },
+    /// Calcula sin conexión el génesis de una red con esa hora y ese mensaje (ceremonia §3.3 y
+    /// verificación §4). Imprime JSON; no escribe archivos ni cambia el código. El mensaje va
+    /// en `--note` (texto) o `--note-hex`: ASCII imprimible, 1 a 80 bytes.
+    Genesis {
+        #[arg(long)]
+        network: String,
+        /// Hora del encabezado, segundos Unix (UTC).
+        #[arg(long)]
+        time: u64,
+        #[arg(
+            long,
+            conflicts_with = "note_hex",
+            required_unless_present = "note_hex"
+        )]
+        note: Option<String>,
+        #[arg(long)]
+        note_hex: Option<String>,
+    },
     /// Verifica un checkpoint (hex, o `@archivo`). Con `--signers` usa esa lista de llaves
     /// públicas (JSON) en vez de la de la red, y `--threshold` cambia el umbral.
     Verify {
@@ -166,6 +184,26 @@ fn main() -> anyhow::Result<()> {
             let cp = combine(height, block_id(&block)?, sigs)?;
             eprintln!("{} firmas", cp.sigs.len());
             println!("{}", hex::encode(cp.to_bytes()));
+        }
+        Cmd::Genesis {
+            network: n,
+            time,
+            note,
+            note_hex,
+        } => {
+            let p = network(&n)?;
+            let note = match (note, note_hex) {
+                (Some(t), None) => t.into_bytes(),
+                (None, Some(h)) => hex::decode(h.trim()).context("--note-hex no es hex")?,
+                _ => bail!("use --note o --note-hex (uno de los dos)"),
+            };
+            if p.network != quantic_consensus::Network::Regtest {
+                eprintln!("Calculando el génesis de {n}: con su dificultad puede tardar minutos…");
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&quantic_ckp::genesis_json(&p, time, &note)?)?
+            );
         }
         Cmd::Verify {
             network: n,

@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Herramientas del génesis para la ceremonia.**
+  - `quantic-ckp genesis --network <red> --time <unix> --note <texto>|--note-hex <hex>`
+    calcula sin conexión el génesis con `genesis::build_from` e imprime en JSON hora, mensaje,
+    nonce, raíces, encabezado e id. No escribe archivos.
+  - `spec/vectors/generadores/genesis.py`: implementación independiente en Python (sin código
+    Rust) que arma coinbase, raíces, encabezado y nonce desde `consensus-rules.md`. Escribe
+    `spec/vectors/genesis.json` con el génesis de regtest y dos casos `PRUEBA-NO-USAR` con la
+    dificultad de testnet y mainnet. `scripts/verificar-generadores.sh` lo corre en cada PR, y
+    `vectores_de_genesis` comprueba que Rust da los mismos bytes.
+  - `docs/ceremonia-genesis.md` §3.3 y §4 tienen los comandos exactos.
 - **`quanticd --verificar-lanzamiento [--network <red>]`.** Lista con ✓ / ✗ lo que falta para
   lanzar la red y termina con 0 si está lista o 1 si falta algo. No abre la base, no escucha en
   ningún puerto, no se conecta a nadie y no escribe en disco (lo prueba
