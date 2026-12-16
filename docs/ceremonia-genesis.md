@@ -14,13 +14,16 @@ laxos.
 
 | Dato | Dónde queda | Cómo se obtiene |
 |---|---|---|
-| Llaves públicas de los 7 custodios (ML-DSA-87 + SLH-DSA-SHA2-256s) | `ChainParams::checkpoint_signers` | `quantic-ckp keygen` de cada custodio |
+| Llaves públicas de los 7 custodios (ML-DSA-87 + SLH-DSA-SHA2-256s) | `spec/lanzamiento/<red>/custodios.json` → `scripts/custodios-a-rust.py` → `lanzamiento/<red>/custodios.rs` (`checkpoint_signers`) | `quantic-ckp keygen` de cada custodio |
 | Umbral | `checkpoint_threshold` (5, ya fijo) | — |
-| Hora del génesis | constante en `genesis.rs` | se acuerda antes, en UTC, redondeada |
-| Mensaje del génesis (`note`) | constante en `genesis.rs` | se acuerda antes; ver 3.2 |
-| Id (hash) del génesis | prueba que lo fija, como la de regtest | se **calcula**: es determinista |
+| Hora del génesis | `spec/lanzamiento/<red>/genesis.toml` y `genesis_spec` en `genesis.rs` | se acuerda antes, en UTC, redondeada |
+| Mensaje del génesis (`note`) | ídem | se acuerda antes; ver 3.2 |
+| Id (hash) del génesis | ídem: `genesis()` comprueba que el bloque armado dé ese id | se **calcula**: es determinista |
 | `min_chainwork` | `params.rs` | 0 hasta el génesis; después del lanzamiento se fija en cada versión con el trabajo de la cadena real |
-| Semillas DNS y fijas | `params.rs` | vacías (TODO) hasta tener los nodos del plan de infraestructura; ver `seeder.md`. El binario de producción no arranca sin 3 semillas DNS y 6 fijas |
+| Semillas DNS y fijas | `spec/lanzamiento/<red>/semillas.toml` → `scripts/semillas-a-rust.py` → `lanzamiento/<red>/semillas.rs` | `PENDIENTE(usuario)` hasta tener los nodos del plan de infraestructura; ver `seeder.md`. El binario de producción no arranca sin 3 semillas DNS y 6 fijas |
+
+Todo lo que se fija en la ceremonia es un dato en [`spec/lanzamiento/`](../spec/lanzamiento/README.md):
+no se toca lógica. Estado de cada valor en [`parametros-lanzamiento.md`](parametros-lanzamiento.md).
 
 El génesis es determinista: `build(params, hora, note)` arma la coinbase (que paga a
 `H("QTC-GENESIS-v1" ‖ note)`, sin preimagen conocida, y nunca entra al UTXO), calcula las raíces

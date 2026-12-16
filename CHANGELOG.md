@@ -5,6 +5,24 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Añadido
+- **Lanzamiento como datos por red, con marcadores `PENDIENTE(usuario)`.** El día de la ceremonia
+  solo se pegan datos:
+  - `genesis::GenesisSpec { time, note, id }` y `genesis_spec(red)`: regtest con su id fijado;
+    testnet y mainnet `None` (pendientes). `genesis()` comprueba que el bloque armado dé el id
+    fijado. `genesis::build_from` (para la herramienta de la ceremonia) devuelve error en vez de
+    buscar sin fin si ningún nonce de 32 bits cumple el objetivo con esa hora, y valida el
+    mensaje (ASCII imprimible, 1–80 bytes) y la hora (≥ 5-dic-2026);
+  - `quantic-consensus::lanzamiento::{mainnet, testnet}`: custodios (`CUSTODIOS`,
+    `CUSTODIOS_SHA3_384`) y semillas (`DNS_SEEDS`, `FIXED_SEEDS`), vacíos. Los generan
+    `scripts/custodios-a-rust.py` (exactamente 7 custodios, llaves distintas y del largo
+    correcto) y `scripts/semillas-a-rust.py` (≥ 3 DNS con DNSSEC de operadores y registradores
+    distintos, ≥ 6 fijas públicas, máx. 2 por /16, ≥ 4 ASN), desde las plantillas de
+    `spec/lanzamiento/<red>/`. Pruebas en `scripts/pruebas/` con datos `PRUEBA-NO-USAR`;
+  - prueba `parametros_congelados` (en `quantic-consensus` y, para S12 y S13, en
+    `quantic-testkit`): fija cada valor de las tres redes;
+  - `docs/parametros-lanzamiento.md`, generado por
+    `cargo run -p quantic-testkit --example tabla-parametros`. El trabajo `vectors` del CI lo
+    regenera y falla si difiere.
 - **CI: los generadores Python de los vectores se verifican en cada PR.**
   `scripts/verificar-generadores.sh` corre todos los generadores de `spec/vectors/generadores/`
   y falla si alguno falla, si cambia un archivo de `spec/vectors/` o si aparece uno nuevo. Un

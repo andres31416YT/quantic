@@ -44,9 +44,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.0
+        with: { components: rustfmt }
       - run: cargo test -p quantic-testkit --test vectores
       # Los generadores Python independientes reproducen cada vector byte a byte.
       - run: bash scripts/verificar-generadores.sh
+      # La tabla de parámetros de lanzamiento se genera del código: tiene que coincidir.
+      - run: |
+          cargo run -q -p quantic-testkit --example tabla-parametros > docs/parametros-lanzamiento.md
+          git diff --exit-code -- docs/parametros-lanzamiento.md
+      # Scripts de la ceremonia (custodios y semillas a Rust), con datos PRUEBA-NO-USAR.
+      - run: python3 -m unittest discover -s scripts/pruebas -v
       # Vectores ACVP/Wycheproof y prueba diferencial con las dos implementaciones de ML-DSA.
       - run: cargo test --release -p quantic-crypto --features dual-verify
   integration:

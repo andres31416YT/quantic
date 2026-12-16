@@ -10,6 +10,7 @@ pub mod commit_reveal;
 pub mod emission;
 pub mod fees;
 pub mod genesis;
+pub mod lanzamiento;
 pub mod params;
 pub mod pow;
 pub mod reorg;

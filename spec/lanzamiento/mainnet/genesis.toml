@@ -1,0 +1,7 @@
+# Génesis de mainnet. PENDIENTE(usuario): se fija en la ceremonia (docs/ceremonia-genesis.md §3.3).
+# Se llena SOLO con autorización explícita del responsable del proyecto. El id NO se elige: se
+# calcula con `quantic-ckp genesis` y se comprueba con spec/vectors/generadores/genesis.py.
+hora_utc        = "PENDIENTE(usuario)"   # segundos Unix, UTC
+mensaje         = "PENDIENTE(usuario)"   # ASCII imprimible, 1 a 80 bytes, con un dato del día
+id              = "PENDIENTE(usuario)"   # calculado, 96 caracteres hex
+fecha_ceremonia = "PENDIENTE(usuario)"   # AAAA-MM-DD
