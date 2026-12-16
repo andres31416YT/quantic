@@ -615,3 +615,61 @@ fn vectores_externos_slip_0027() {
     }
     assert_eq!((casos, insumos, llaves), (148, 346, 3));
 }
+
+/// C18: génesis armados por `spec/vectors/generadores/genesis.py` (implementación independiente)
+/// y por `genesis::build_from`, byte a byte. Los casos `PRUEBA-NO-USAR` usan la dificultad de
+/// testnet y mainnet con hora y mensaje ficticios: no son el génesis de ninguna red.
+#[test]
+fn vectores_de_genesis() {
+    use quantic_consensus::{ChainParams, Network, genesis};
+    use quantic_crypto::ids;
+    use quantic_primitives::Encodable;
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/genesis.json")).unwrap();
+    let casos = v["casos"].as_array().unwrap();
+    assert_eq!(casos.len(), 3);
+    for c in casos {
+        let nombre = c["nombre"].as_str().unwrap();
+        let p = ChainParams::from_name(c["parametros"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            format!("{:08x}", p.pow_limit_bits),
+            c["bits"].as_str().unwrap(),
+            "{nombre}"
+        );
+        let note = c["note"].as_str().unwrap().as_bytes();
+        assert_eq!(hex::encode(note), c["note_hex"].as_str().unwrap());
+        if p.network != Network::Regtest {
+            assert!(note.starts_with(b"PRUEBA-NO-USAR"), "{nombre}");
+        }
+        let b = genesis::build_from(&p, c["time"].as_u64().unwrap(), note).unwrap();
+        let cb = &b.txs[0];
+        let s = |k: &str| c[k].as_str().unwrap().to_string();
+        assert_eq!(hex::encode(cb.to_bytes()), s("coinbase"), "{nombre}");
+        assert_eq!(ids::txid(cb).to_string(), s("coinbase_txid"), "{nombre}");
+        assert_eq!(ids::wtxid(cb).to_string(), s("coinbase_wtxid"), "{nombre}");
+        assert_eq!(
+            b.header.merkle_root.to_string(),
+            s("merkle_root"),
+            "{nombre}"
+        );
+        assert_eq!(
+            b.header.witness_root.to_string(),
+            s("witness_root"),
+            "{nombre}"
+        );
+        assert_eq!(
+            u64::from(b.header.nonce),
+            c["nonce"].as_u64().unwrap(),
+            "{nombre}"
+        );
+        assert_eq!(hex::encode(b.header.to_bytes()), s("header"), "{nombre}");
+        assert_eq!(ids::block_id(&b.header).to_string(), s("id"), "{nombre}");
+        if p.network == Network::Regtest {
+            assert_eq!(
+                genesis::genesis(&p),
+                Some(b),
+                "el génesis de regtest es este"
+            );
+        }
+    }
+}

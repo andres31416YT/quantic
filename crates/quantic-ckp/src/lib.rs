@@ -234,10 +234,71 @@ pub fn network(name: &str) -> anyhow::Result<ChainParams> {
     })
 }
 
+/// Calcula sin conexión el génesis de `p` con esa hora y ese mensaje (paso 3.3 y verificación
+/// §4 de `docs/ceremonia-genesis.md`) y lo describe en JSON: hora, mensaje en texto y hex,
+/// `bits`, nonce, raíces, txid de la coinbase, encabezado e id. No escribe nada.
+pub fn genesis_json(p: &ChainParams, time: u64, note: &[u8]) -> anyhow::Result<serde_json::Value> {
+    use quantic_consensus::genesis;
+    use quantic_crypto::ids;
+    let b = genesis::build_from(p, time, note).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let cb = b.txs.first().context("el génesis no tiene coinbase")?;
+    Ok(serde_json::json!({
+        "network": p.network.name(),
+        "time": time,
+        "note": String::from_utf8_lossy(note),
+        "note_hex": hex::encode(note),
+        "bits": format!("{:08x}", b.header.bits),
+        "nonce": b.header.nonce,
+        "coinbase_txid": ids::txid(cb).to_string(),
+        "merkle_root": b.header.merkle_root.to_string(),
+        "witness_root": b.header.witness_root.to_string(),
+        "header": hex::encode(b.header.to_bytes()),
+        "id": ids::block_id(&b.header).to_string(),
+    }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Solo regtest y mensajes `PRUEBA-NO-USAR`: nunca valores de testnet ni de mainnet.
+    #[test]
+    fn genesis_de_prueba_en_regtest() {
+        let p = ChainParams::regtest();
+        let t = quantic_consensus::genesis::REGTEST_GENESIS_TIME + 86_400;
+        let j = genesis_json(&p, t, b"PRUEBA-NO-USAR genesis de regtest").unwrap();
+        assert_eq!(j["network"], "regtest");
+        assert_eq!(j["time"], t);
+        assert_eq!(j["note"], "PRUEBA-NO-USAR genesis de regtest");
+        assert_eq!(
+            j["note_hex"],
+            hex::encode("PRUEBA-NO-USAR genesis de regtest")
+        );
+        assert_eq!(j["bits"], "207fffff");
+        let b = quantic_consensus::genesis::build_from(&p, t, b"PRUEBA-NO-USAR genesis de regtest")
+            .unwrap();
+        assert_eq!(
+            j["id"],
+            quantic_crypto::ids::block_id(&b.header).to_string()
+        );
+        assert_eq!(j["header"].as_str().unwrap().len(), 2 * 164);
+        // Determinista: la misma entrada da el mismo id; otra hora, otro.
+        let j2 = genesis_json(&p, t, b"PRUEBA-NO-USAR genesis de regtest").unwrap();
+        assert_eq!(j, j2);
+        let j3 = genesis_json(&p, t + 1, b"PRUEBA-NO-USAR genesis de regtest").unwrap();
+        assert_ne!(j["id"], j3["id"]);
+    }
+
+    #[test]
+    fn genesis_rechaza_datos_malos() {
+        let p = ChainParams::regtest();
+        let t = quantic_consensus::genesis::REGTEST_GENESIS_TIME;
+        assert!(genesis_json(&p, t, b"").is_err());
+        assert!(genesis_json(&p, t, &[b'P'; 81]).is_err());
+        assert!(genesis_json(&p, t, b"PRUEBA-NO-USAR\n").is_err());
+        assert!(genesis_json(&p, t - 1, b"PRUEBA-NO-USAR").is_err());
+    }
 
     /// Red regtest con 7 custodios deterministas y umbral 5.
     fn ceremony() -> (ChainParams, Vec<CustodianKey>) {
