@@ -1,6 +1,8 @@
 # Sembrador DNS (opcional). Uso:
 #   docker compose -f docker/docker-compose.seeder.yml up -d
-# Antes: copie config/quantic-seeder.toml.example a config/quantic-seeder.toml y ajústelo.
+# Antes: copie config/quantic-seeder.<red>.toml.example a config/quantic-seeder.toml y llene los
+# valores PENDIENTE(usuario) del plan de infraestructura. Levantarlo en un servidor requiere la
+# autorización explícita del responsable del proyecto (docs/despliegue.md).
 services:
   seeder:
     build: { context: .., dockerfile: docker/Dockerfile.seeder }

@@ -148,7 +148,7 @@ quantic/
 ├── spec/vectors/                 # vectores JSON de consenso
 ├── fuzz/                         # cargo-fuzz (Cargo.toml · fuzz_targets/)
 ├── simulacion-red/               # modelos en Python que fijaron los parámetros (scripts + resultados/)
-├── config/quantic.toml.example
+├── config/{mainnet,testnet,regtest}.toml.example
 ├── docker/ Dockerfile · docker-compose.regtest.yml
 └── scripts/ check.sh · package.sh
 ```
@@ -248,7 +248,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `spec/vectors/` | Vectores JSON que cualquier otra implementación debe reproducir |
 | `simulacion-red/` | Simulación de capacidad, propagación, defensas, tarifas y minería fusionada; ver su README |
 | `fuzz/` | Objetivos cargo-fuzz: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW |
-| `config/quantic.toml.example` | Todas las opciones con valores seguros |
+| `config/{mainnet,testnet,regtest}.toml.example` | Todas las opciones con valores seguros, una por red (ver `despliegue.md`) |
 | `docker/` | Imagen de dos etapas con usuario sin privilegios; red regtest de 4 nodos |
 | `scripts/` | `check.sh` (lo mismo que CI) y `package.sh` (binarios + `SHA3-384SUMS-<objetivo>`) |
 

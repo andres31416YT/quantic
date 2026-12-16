@@ -1,0 +1,13 @@
+# Sembrador DNS de testnet. Ver docs/seeder.md y docs/despliegue.md.
+# PENDIENTE(usuario): zona, servidor de nombres, responsable y semillas iniciales salen del
+# plan de infraestructura (spec/lanzamiento/testnet/semillas.toml). No lo levante sin
+# autorización explícita del responsable del proyecto.
+network      = "testnet"
+zone         = "PENDIENTE(usuario)"   # zona delegada a este servidor, con punto final
+ns           = "PENDIENTE(usuario)"   # nombre de este servidor (registro NS), con punto final
+mbox         = "PENDIENTE(usuario)"   # responsable, formato SOA, con punto final
+dns_listen   = "0.0.0.0:5353"         # sin privilegios; el 53 se publica afuera (Docker o NAT)
+datadir      = "/var/lib/quantic-seeder/testnet"   # zsk.pk8 (llave de la zona) y seeds.dat
+seeds        = []                     # PENDIENTE(usuario): "ip:19733" para empezar a rastrear
+concurrency  = 64                     # sondeos simultáneos (1-1024)
+refresh_secs = 30                     # cada cuánto se rearma y refirma la zona

@@ -1,0 +1,63 @@
+# quanticd por red: quanticd@mainnet, quanticd@testnet o quanticd@regtest.
+# Ver docs/despliegue.md. Instalar (como root):
+#   useradd --system --home-dir /var/lib/quantic --shell /usr/sbin/nologin quantic
+#   install -m 0755 quanticd /usr/local/bin/
+#   install -d -m 0755 /etc/quantic
+#   install -m 0644 config/<red>.toml.example /etc/quantic/<red>.toml
+#     y en él: datadir = "/var/lib/quantic/<red>"
+#   install -m 0644 contrib/systemd/quanticd@.service /etc/systemd/system/
+#   systemctl daemon-reload
+# Arrancar testnet o mainnet requiere autorización explícita del responsable del proyecto: hasta
+# la ceremonia de génesis, ExecStartPre (--verificar-lanzamiento) impide que arranquen.
+[Unit]
+Description=Quantic: nodo completo (%i)
+Documentation=https://github.com/andres31416YT/quantic/blob/main/docs/despliegue.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=quantic
+Group=quantic
+# /var/lib/quantic/%i, solo del usuario quantic. Los datos de testnet y regtest quedan en su
+# subcarpeta (/var/lib/quantic/testnet/testnet/…), como con cualquier datadir.
+StateDirectory=quantic/%i
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/local/bin/quanticd --config /etc/quantic/%i.toml --network %i --verificar-lanzamiento
+ExecStart=/usr/local/bin/quanticd --config /etc/quantic/%i.toml --network %i
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+# Endurecimiento: el nodo solo escribe en su carpeta y solo usa red IP y sockets locales.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/quantic/%i
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target

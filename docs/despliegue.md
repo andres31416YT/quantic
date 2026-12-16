@@ -1,0 +1,150 @@
+# Despliegue por red
+
+**Cada paso que publica algo o arranca una red pública requiere la autorización explícita del
+responsable del proyecto.** Eso incluye la ceremonia de génesis, llenar `spec/lanzamiento/`,
+crear una etiqueta `v*` (que publica binarios por `release.yml`), levantar semillas o nodos en
+servidores, abrir puertos a Internet y tocar DNS o dominios.
+
+Estado hoy: regtest está disponible; testnet y mainnet **no están lanzadas**. Lo que falta para
+cada una está en [`parametros-lanzamiento.md`](parametros-lanzamiento.md) y lo lista
+`quanticd --verificar-lanzamiento --network <red>`. Hasta que la lista salga completa, un
+binario de producción no arranca testnet ni mainnet.
+
+Archivos de despliegue (ninguno se levanta solo):
+
+| Archivo | Qué es |
+|---|---|
+| `config/{mainnet,testnet,regtest}.toml.example` | Configuración del nodo por red |
+| `config/quantic-seeder.{mainnet,testnet}.toml.example` | Sembrador DNS por red (zona `PENDIENTE(usuario)`) |
+| `contrib/systemd/quanticd@.service` | Nodo con systemd, una instancia por red, endurecido |
+| `contrib/systemd/quantic-seeder@.service` | Sembrador con systemd, una instancia por red |
+| `docker/docker-compose.{testnet,mainnet}.yml` | Un nodo por red en Docker (el CI solo los valida) |
+| `docker/docker-compose.regtest.yml` | Red regtest de 4 nodos ([`regtest.md`](regtest.md)) |
+
+## 1. Puertos y cortafuegos
+
+| Red | P2P (abrir a Internet) | RPC (nunca abrir) | Carpeta de datos | DNS 53 |
+|---|---|---|---|---|
+| mainnet | 9733/tcp | 127.0.0.1:9734 | `<datadir>/` | solo en las semillas |
+| testnet | 19733/tcp | 127.0.0.1:19734 | `<datadir>/testnet/` | solo en las semillas |
+| regtest | 29733/tcp (solo local) | 127.0.0.1:29734 | `<datadir>/regtest/` | — |
+
+- **P2P:** entrada TCP abierta en el puerto de la red. Sin ella el nodo igual funciona (solo
+  salientes), pero no ayuda a la red.
+- **RPC:** no va cifrado. Solo escucha en 127.0.0.1. Un `rpc_listen` fuera de localhost no arranca
+  sin `rpc_allow_remote = true`; si lo necesita, póngalo detrás de un túnel (SSH, WireGuard) y no
+  lo publique. En Docker el RPC no se publica: se usa con `docker compose exec`.
+- **DNS:** solo los servidores de semillas abren 53/udp y 53/tcp, redirigidos al 5353 del
+  sembrador (que corre sin privilegios).
+- Salida: el nodo necesita conectarse a cualquier IP en el puerto P2P de su red y resolver DNS.
+
+## 2. Regtest (local)
+
+Red local, sin valor y sin semillas. No necesita autorización.
+
+Un nodo en su máquina:
+
+```sh
+cargo build --release -p quantic-node -p quantic-cli
+target/release/quanticd --network regtest &        # datos en ~/.quantic/regtest/
+ADDR=$(QUANTIC_MNEMONIC="<24 palabras de prueba>" target/release/quantic-cli --network regtest address)
+target/release/quantic-cli --network regtest rpc generatetoaddress 10 "\"$ADDR\""
+target/release/quantic-cli --network regtest rpc getblockchaininfo
+```
+
+Detenerlo: Ctrl-C (o `kill` de su PID). Para empezar de cero, borre `~/.quantic/regtest/`.
+
+Red de 4 nodos en Docker, que se levanta, prueba y baja sola:
+
+```sh
+scripts/regtest-4-nodos.sh
+```
+
+Con systemd, si quiere un regtest persistente en una máquina de pruebas: `config/regtest.toml.example`
+en `/etc/quantic/regtest.toml` y `systemctl start quanticd@regtest`.
+
+## 3. Testnet
+
+Orden estricto. Cada paso con **[autorización]** espera el visto bueno del responsable.
+
+1. **Puerta de la fase 0:** auditoría externa sin hallazgos críticos abiertos
+   ([`audit-scope.md`](audit-scope.md), [`testnet.md`](testnet.md)).
+2. **[autorización] Ceremonia de testnet** con custodios de prueba
+   ([`ceremonia-genesis.md`](ceremonia-genesis.md), criterios de S4 relajados).
+3. **[autorización] Llenar `spec/lanzamiento/testnet/`:** `custodios.json`, `semillas.toml` y
+   `genesis.toml` ([`spec/lanzamiento/README.md`](../spec/lanzamiento/README.md)).
+4. Pasar los datos a Rust y comprobar, en un PR con CI verde:
+
+   ```sh
+   scripts/custodios-a-rust.py testnet
+   scripts/semillas-a-rust.py testnet
+   # hora, mensaje e id en genesis_spec (crates/quantic-consensus/src/genesis.rs)
+   cargo test --workspace
+   cargo run -p quantic-testkit --example tabla-parametros > docs/parametros-lanzamiento.md
+   scripts/verificar-lanzamiento.sh testnet        # tiene que salir con 0
+   ```
+
+   Y a mano el flujo `Lanzamiento` (`.github/workflows/lanzamiento.yml`), que corre
+   `testnet_listo_para_lanzar` con `production`.
+5. **Verificación independiente** del génesis (`ceremonia-genesis.md` §4): `quantic-ckp genesis`
+   y `spec/vectors/generadores/genesis.py` dan el mismo id.
+6. **[autorización] Etiqueta firmada `v…`**: dispara `release.yml`, que publica los binarios con
+   sus sumas y atestaciones. Nadie crea la etiqueta sin el visto bueno.
+7. **[autorización] Semillas:** sembradores DNS con `quantic-seeder@testnet`
+   (`config/quantic-seeder.testnet.toml.example`), con DNSSEC y los dominios del plan
+   ([`seeder.md`](seeder.md)). Comprobar que las zonas responden firmadas.
+8. **[autorización] Nodos** según el plan de infraestructura: `quanticd@testnet` o
+   `docker/docker-compose.testnet.yml`, en regiones, proveedores y ASN distintos. `ExecStartPre`
+   vuelve a correr `--verificar-lanzamiento`.
+9. **Minería fusionada con testnet4** de Bitcoin: pools piloto con `getauxblock` /
+   `submitauxblock` ([`mineria-fusionada.md`](mineria-fusionada.md)). El primer bloque después
+   del génesis llega por fusión.
+10. **Monitoreo** desde el primer bloque (`testnet.md` §3): bifurcaciones, reorganizaciones,
+    tiempo entre bloques, mempool, pares, checkpoints y reparto de la minería.
+
+## 4. Mainnet
+
+1. **Criterios de salida de la fase 1** cumplidos ([`testnet.md`](testnet.md) §5).
+2. **[autorización] Ceremonia de mainnet** con los 7 custodios definitivos (S4 completo).
+3. **[autorización]** Llenar `spec/lanzamiento/mainnet/` y pasar los datos a Rust como en
+   testnet (paso 4, con `mainnet`). `scripts/verificar-lanzamiento.sh mainnet` sale con 0 y el
+   flujo `Lanzamiento` pasa.
+4. Revisar [`parametros-lanzamiento.md`](parametros-lanzamiento.md): ningún
+   `PENDIENTE(usuario)` en mainnet.
+
+Orden del día del lanzamiento (cada paso, **[autorización]**):
+
+1. **Publicar binarios:** etiqueta firmada → `release.yml` (sumas SHA3-384 y atestaciones).
+2. **Verificación independiente:** el equipo auditor, dos custodios y una persona ajena
+   compilan desde la etiqueta, comparan sumas y reproducen el génesis
+   (`ceremonia-genesis.md` §4). Si alguna comprobación falla, se detiene todo.
+3. **Semillas y nodos arriba:** sembradores `quantic-seeder@mainnet` con DNSSEC y nodos
+   `quanticd@mainnet` del plan de infraestructura. Comprobar que se encuentran entre sí y que
+   `getpeerinfo` muestra ≥ 10 salientes y ≤ 2 por /16.
+4. **Primer bloque minado por fusión:** un pool con Bitcoin mainnet entrega el bloque 1 por
+   `submitauxblock`; se confirma en todos los nodos de monitoreo.
+
+## 5. Si algo falla en las primeras 24 h
+
+- **Reorganización:** hasta 20 bloques se sigue la rama con más trabajo y se avisa (≥ 3 bloques
+  ya es una alerta de monitoreo). Revisar `getchaintips` en varios nodos para ver si es una
+  carrera normal o un ataque.
+- **Modo seguro** (`getsafemode`): una rama válida con más trabajo divergió más de 20 bloques, o
+  una rama oculta sin el doble de trabajo. El nodo **no** reorganiza solo. Se avisa en el canal
+  público, se identifica la rama y se analiza la causa. Hoy **no hay** un comando RPC para salir
+  del modo seguro (`Chain::clear_safe_mode` existe pero no se expone): la salida es una decisión
+  explícita (checkpoint firmado por los custodios o versión nueva), nunca un atajo para
+  "destrabar" sin ese análisis.
+- **División de consenso** (una rama `invalid` en un nodo y `active` en otro): se detiene la
+  minería piloto, se pide a los pools que paren, se publica el aviso y se analiza qué regla
+  difiere. Se arregla con una versión nueva; si la cadena no se puede salvar, testnet se
+  reinicia (`testnet.md` §4) y mainnet sigue el procedimiento de emergencia de la QIP que
+  corresponda.
+- **Volver a una versión anterior:** solo si la nueva no cambió el formato de la base. Detener
+  el servicio, reinstalar el binario anterior verificado (sumas de su release) y arrancar. Si la
+  base ya se migró, sincronizar desde cero en una carpeta nueva. Nunca se reutiliza una carpeta de
+  otra red: la marca de red de la base lo impide.
+- **Semillas caídas:** los nodos usan la lista fija tras 60 s; levantar la semilla de respaldo
+  de otro operador. Sin DNSSEC válido, las respuestas se descartan (no se relaja).
+- **Checkpoints:** si hace falta un checkpoint de emergencia, 5 de 7 custodios firman con
+  `quantic-ckp` sin conexión ([`checkpoints.md`](checkpoints.md)).

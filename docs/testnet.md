@@ -29,9 +29,10 @@ Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
 - **Custodios de prueba:** 7 llaves con `quantic-ckp`. Sin ellas, el umbral 5 hace imposible
   cualquier checkpoint y esa defensa no se prueba. Los criterios de S4 se relajan (pueden ser
   miembros del proyecto), pero se sigue el procedimiento completo para ensayarlo.
-- **Semillas:** al menos 3 semillas DNS con DNSSEC y 6 direcciones fijas (`seeder.md`). El
-  mínimo solo lo exige el binario de mainnet, pero testnet lo cumple igual. Hoy están vacías en
-  `params.rs`, con un TODO, hasta tener los nodos del plan de infraestructura.
+- **Semillas:** al menos 3 semillas DNS con DNSSEC **y** 6 direcciones fijas (`seeder.md`). Un
+  binario de producción no arranca testnet ni mainnet sin ellas. Hoy están vacías, marcadas
+  `PENDIENTE(usuario)`, en `spec/lanzamiento/testnet/semillas.toml` (y su `.rs` generado),
+  hasta tener los nodos del plan de infraestructura.
 - **`min_chainwork`:** 0 hasta el génesis. Después del lanzamiento se fija en cada versión con el
   trabajo de la cadena real, igual que en mainnet.
 - **Minería fusionada:** con **testnet4** de Bitcoin (decidido; `getauxblock` /

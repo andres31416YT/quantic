@@ -1,0 +1,30 @@
+# Configuración de quanticd para regtest. Copie a donde quiera y arranque con
+#   quanticd --config <archivo>
+# Todo valor que falte toma un predeterminado seguro. Ver docs/despliegue.md.
+
+network    = "regtest"
+# Carpeta base. Los datos de regtest van en ~/.quantic/regtest/ (cadena, peers.dat, banlist.dat,
+# anchors.dat, fee_estimates.dat y la cookie RPC .cookie).
+datadir    = "~/.quantic"
+
+# P2P: si falta, 0.0.0.0:29733 (todas las interfaces, puerto de regtest). Un puerto de otra red no
+# arranca.
+# listen   = "0.0.0.0:29733"
+
+# RPC: si falta, 127.0.0.1:29734. Nunca lo publique: no va cifrado. Fuera de localhost solo
+# arranca con rpc_allow_remote = true (detrás de un túnel o cortafuegos, bajo su riesgo).
+# rpc_listen       = "127.0.0.1:29734"
+# rpc_allow_remote = false
+
+outbound   = 10        # conexiones salientes; mínimo 10 (los valores menores se ignoran)
+seeds      = []        # pares extra: "ip", "ip:puerto" o "host[:puerto]"
+connect    = []        # solo conectar a estos (pruebas): desactiva la libreta y las semillas
+addnode    = []        # conexiones manuales permanentes; no cuentan en el límite de salientes
+dnsseed    = false     # regtest no tiene semillas
+fixedseeds = false
+prune_mb   = 0         # 0 = nodo archivo; si poda, mínimo efectivo 11 520 MB (2 días). docs/poda.md
+mempool_mb = 300       # tope de la mempool
+
+# Dirección que cobra los bloques de getauxblock sin dirección (minería fusionada,
+# docs/mineria-fusionada.md). Prefijo de regtest: rqt1…
+# mining_address = ""

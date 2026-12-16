@@ -1,0 +1,58 @@
+# Sembrador DNS por red: quantic-seeder@mainnet o quantic-seeder@testnet.
+# Ver docs/seeder.md y docs/despliegue.md. Instalar (como root):
+#   useradd --system --home-dir /var/lib/quantic-seeder --shell /usr/sbin/nologin quantic-seeder
+#   install -m 0755 quantic-seeder quanticd /usr/local/bin/
+#   install -m 0644 config/quantic-seeder.<red>.toml.example /etc/quantic/quantic-seeder.<red>.toml
+#     (con los valores del plan de infraestructura: hoy son PENDIENTE(usuario))
+#   install -m 0644 contrib/systemd/quantic-seeder@.service /etc/systemd/system/
+# Escucha en 5353 sin privilegios (dns_listen); el 53 público se redirige en el cortafuegos
+# (p. ej. nftables: udp/tcp dport 53 redirect to :5353). Así no necesita ninguna capacidad.
+# Levantar una semilla requiere autorización explícita del responsable del proyecto.
+[Unit]
+Description=Quantic: sembrador DNS (%i)
+Documentation=https://github.com/andres31416YT/quantic/blob/main/docs/seeder.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=quantic-seeder
+Group=quantic-seeder
+StateDirectory=quantic-seeder/%i
+StateDirectoryMode=0700
+UMask=0077
+# Sin red lanzada no hay nada que sembrar: misma verificación que el nodo.
+ExecStartPre=/usr/local/bin/quanticd --network %i --verificar-lanzamiento
+ExecStart=/usr/local/bin/quantic-seeder --config /etc/quantic/quantic-seeder.%i.toml
+Restart=on-failure
+RestartSec=30
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/quantic-seeder/%i
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target
