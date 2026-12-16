@@ -241,6 +241,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **README:** estado de cada red (regtest disponible; testnet y mainnet no lanzadas, con lo que
+  falta), requisitos, compilación, cómo ejecutar un nodo por red con comandos copiables,
+  configuración (opciones, carpetas, puertos y cookie por red), cartera y CLI, Docker, minería
+  fusionada, custodios y despliegue. Aclara que sin `production` la cadena vive en memoria.
 - **Carpeta de datos, puertos y cookie separados por red.** Antes las tres redes usaban
   `~/.quantic` y los puertos de mainnet aunque se pasara `--network testnet`. Ahora:
   - mainnet usa `<datadir>/`, testnet `<datadir>/testnet/` y regtest `<datadir>/regtest/`
