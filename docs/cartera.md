@@ -114,7 +114,21 @@ Las frases de los vectores son públicas: **nunca se deben usar con fondos reale
 ```text
 quantic-cli address --hrp qt --account 0 --index 0          # pide la frase sin eco
 quantic-cli address --hrp tqt --index 3 --frase-archivo ~/.frase-pruebas   # archivo 0600
+quantic-cli --network testnet address --listar 20            # índice, dirección y si ya recibió fondos
 ```
+
+`address` le pregunta al nodo (`scanhistory`) si la dirección ya recibió fondos, en un bloque o
+en la mempool, y lo avisa: reutilizarla enlaza los pagos. La frase se borra antes de consultar.
+Sin nodo dice que no pudo consultarlo y da la dirección igual; `--sin-nodo` no lo intenta.
+
+## Frase nueva
+
+`new-wallet` crea 24 palabras con entropía del sistema y solo las muestra en una terminal: con
+la salida redirigida a un archivo, una tubería o un registro se niega, porque ahí quedarían en
+claro. Después de pulsar Enter borra la pantalla y el historial de la terminal y pide 3
+palabras al azar, sin eco; si una no coincide, falla y la frase no debe usarse (no quedó
+guardada en ningún lado). `--archivo <ruta>` (solo Unix) la escribe en un archivo **nuevo** con
+permisos 0600, sin mostrarla: para pruebas o para pasarla a un medio seguro.
 
 En Rust: `Wallet::keys(&WalletPath::receive(params.bip44_coin_type, cuenta, índice)?, params.recovery_params)`.
 
@@ -162,4 +176,10 @@ quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <qua
   enviar muestra destino, monto, tarifa, cambio y entradas, y solo sigue si se escribe «si».
 - **Secretos:** la frase se borra de la memoria al terminar (`zeroize`) y ningún comando la
   imprime ni la registra, ni las llaves. Los tipos que las contienen no implementan `Debug`.
+- **Nodo:** por defecto el de esta máquina, con la cookie de la red. El token RPC nunca va como
+  argumento ni del entorno (`QUANTIC_RPC_TOKEN` se ignora con un aviso): `--token-archivo`
+  (0600) o `--pedir-token` (sin eco). El cliente solo habla HTTP, sin cifrar: un `--rpc` que no
+  es 127.0.0.0/8, `::1` o `localhost` se rechaza salvo con `--rpc-remoto-sin-cifrar`, que avisa
+  que el token y todas las direcciones de la cartera viajan en claro. Para un nodo en otra
+  máquina, un túnel cifrado: `ssh -L 19734:127.0.0.1:19734 <servidor>`.
 

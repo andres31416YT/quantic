@@ -17,14 +17,18 @@ fn frase_y_contrasena_vuelven_en_zeroizing() {
     borra_al_soltar::<Zeroizing<String>>();
 }
 
-/// Ningún comando lee la frase por otro lado: `main.rs` no toca el entorno y `address`, como
+/// Ningún comando lee la frase por otro lado: `main.rs` no lee el entorno y `address`, como
 /// los comandos de cartera, la lee con `FraseArgs::leer` (que usa `secreto`). Antes `address`
 /// la guardaba en un `String` que no se borraba.
 #[test]
 fn address_y_la_cartera_leen_la_frase_con_secreto() {
     let main = include_str!("../src/main.rs");
-    assert!(
-        !main.contains("env::var"),
+    // Del entorno, main.rs solo mira si QUANTIC_RPC_TOKEN está definida (para avisar que se
+    // ignora); nunca lee un valor.
+    assert_eq!(
+        main.matches("env::var").count(),
+        main.matches("env::var_os(\"QUANTIC_RPC_TOKEN\").is_some()")
+            .count(),
         "main.rs lee el entorno directamente"
     );
     assert!(

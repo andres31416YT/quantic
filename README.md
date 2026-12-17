@@ -73,7 +73,7 @@ En otra terminal:
 
 ```bash
 quantic-cli() { target/release/quantic-cli "$@"; }
-quantic-cli new-wallet                         # frase de 24 palabras de PRUEBA (en regtest no vale nada)
+quantic-cli new-wallet                         # frase de PRUEBA (en regtest no vale nada); pide 3 palabras
 ADDR=$(quantic-cli --network regtest address)  # pide la frase sin eco; rqt1…; la ruta sale por stderr
 quantic-cli --network regtest rpc generatetoaddress 10 "\"$ADDR\""
 quantic-cli --network regtest rpc getblockchaininfo   # altura ("blocks": 10), punta, tarifa base
@@ -139,8 +139,9 @@ token RPC se renueva en cada arranque y solo lo puede leer su usuario (0600).
 ## Cartera y CLI
 
 ```bash
-quantic-cli new-wallet                                  # crea una frase de 24 palabras
+quantic-cli new-wallet                                  # crea una frase de 24 palabras y la comprueba
 quantic-cli --network regtest address --account 0 --index 0   # pide la frase sin eco
+quantic-cli --network regtest address --listar 20       # 20 direcciones y cuáles ya recibieron fondos
 quantic-cli --network regtest saldo                     # confirmado, inmaduro y sin confirmar
 quantic-cli --network regtest listar-utxo               # monedas, confirmadas y en la mempool
 quantic-cli --network regtest historial                 # movimientos de la cartera
@@ -149,7 +150,10 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
 ```
 
 - **La frase de 24 palabras va en papel**, nunca en un archivo, una foto ni la nube. Quien la
-  tenga controla los fondos. `new-wallet` solo la muestra; no guarda nada.
+  tenga controla los fondos. `new-wallet` solo la muestra en una terminal (con la salida
+  redirigida se niega), borra la pantalla y pide 3 palabras al azar para comprobar que quedó
+  bien anotada; no guarda nada. `--archivo <ruta>` (solo Unix, pruebas) la escribe en un
+  archivo nuevo 0600.
 - **De dónde sale la frase:** por defecto se pide **sin eco** en la terminal (nunca por la
   entrada estándar). Sin terminal, `--frase-archivo <ruta>` (solo Unix) la lee de un archivo
   suyo con permisos **0600** (o 0400) y se niega con cualquier otro. `QUANTIC_MNEMONIC` solo se
@@ -157,14 +161,19 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
   BIP-39 sin eco (`--contrasena-archivo`, igual que la frase); otra contraseña es otra cartera.
 - `address` deriva con SLIP-0021/SLIP-0027 ([`docs/cartera.md`](docs/cartera.md)): el HRP sale
   de `--network` (`qt`, `tqt`, `rqt`), o de `--hrp`, que tiene que coincidir con la red.
+  Consulta al nodo si la dirección ya recibió fondos y lo avisa (reutilizarla enlaza los
+  pagos); `--listar N` muestra N con su estado y `--sin-nodo` no consulta.
 - `saldo`, `listar-utxo`, `historial` y `enviar` (`--cuenta`, `--json`) no guardan nada: derivan
   20 direcciones de recepción y 20 de cambio (más si hay usadas cerca del final) y le preguntan
   al nodo con `scanutxos` y `scanhistory`. `enviar` usa solo monedas confirmadas y maduras,
   rechaza direcciones de otra red, firma con Schnorr + ML-DSA-87 y muestra destino, monto,
   tarifa y cambio antes de pedir «si». Ninguno imprime la frase ni las llaves.
   [`docs/cartera.md`](docs/cartera.md#cartera-en-la-línea-de-comandos).
-- `rpc` encuentra el puerto y la cookie de la red. `--rpc <url>`, `--token` (o
-  `QUANTIC_RPC_TOKEN`) y `--datadir` los cambian.
+- `rpc` encuentra el puerto y la cookie de la red; `--datadir` cambia dónde se busca. El token
+  nunca va como argumento ni del entorno: `--token-archivo <ruta>` (0600) o `--pedir-token`
+  (sin eco). `--rpc <url>` solo acepta un nodo de esta máquina (127.0.0.0/8, `::1`,
+  `localhost`); otro se rechaza salvo con `--rpc-remoto-sin-cifrar`, y entonces avisa: el RPC
+  es HTTP sin cifrar. Mejor un túnel `ssh -L` hacia 127.0.0.1.
 - Métodos: `getblockchaininfo`, `getblock`, `getblockhash`, `getrawtransaction`,
   `sendrawtransaction`, `estimatefee`, `getmempoolinfo`, `getpeerinfo`, `getcheckpointstatus`,
   `getauxblock`, `submitauxblock`, `getsafemode` y más. Lista completa en [`docs/rpc.md`](docs/rpc.md).

@@ -1,11 +1,15 @@
 //! quantic-cli — llama al RPC de quanticd y opera la cartera local.
-use std::{io::BufRead, path::PathBuf};
+use std::{
+    io::{BufRead, IsTerminal, Write},
+    path::PathBuf,
+};
 
 use clap::{Parser, Subcommand};
 use quantic_cli::{
     cartera::{self, Cartera, Envio},
     monto::{format_qtic, format_signed, parse_qtic},
-    rpc::Rpc,
+    nueva,
+    rpc::{self, Rpc},
     secreto::{self, FuenteContrasena, FuenteFrase},
 };
 use quantic_consensus::{ChainParams, Network};
@@ -20,17 +24,72 @@ struct Cli {
     /// de `address`. Si falta: la del `--hrp` de `address`, o mainnet.
     #[arg(long)]
     network: Option<String>,
+    #[command(flatten)]
+    r: RpcArgs,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+/// Conexión al RPC del nodo. El token no se acepta como argumento ni del entorno: se ven con
+/// `ps` y en `/proc/<pid>/environ`.
+#[derive(clap::Args)]
+struct RpcArgs {
     /// URL del RPC. Si falta: `http://127.0.0.1:<puerto RPC de la red>` (9734 / 19734 / 29734).
+    /// Solo se acepta un nodo de esta máquina (127.0.0.0/8, ::1, localhost) salvo con
+    /// `--rpc-remoto-sin-cifrar`.
     #[arg(long)]
     rpc: Option<String>,
-    /// Token RPC. Si falta: se lee de `<datadir>/<red>/.cookie`.
-    #[arg(long, env = "QUANTIC_RPC_TOKEN")]
-    token: Option<String>,
+    /// Permite un RPC en otra máquina. PELIGRO: va sin cifrar (HTTP): el token y todas las
+    /// direcciones de la cartera viajan en claro. Mejor un túnel `ssh -L` hacia 127.0.0.1.
+    #[arg(long)]
+    rpc_remoto_sin_cifrar: bool,
+    /// Lee el token RPC de este archivo (solo Unix, suyo, permisos 0600 o 0400). Si no se pasa
+    /// ni esto ni `--pedir-token`: se lee de la cookie `<datadir>/<red>/.cookie`.
+    #[arg(long, value_name = "RUTA")]
+    token_archivo: Option<PathBuf>,
+    /// Pide el token RPC sin eco en la terminal.
+    #[arg(long, conflicts_with = "token_archivo")]
+    pedir_token: bool,
     /// Carpeta de datos base del nodo (la misma `datadir` de su TOML).
     #[arg(long, default_value = "~/.quantic")]
     datadir: PathBuf,
-    #[command(subcommand)]
-    cmd: Cmd,
+}
+
+impl RpcArgs {
+    /// Cliente RPC de la red `net`. La URL se comprueba antes de pedir o leer el token.
+    fn abrir(&self, net: &ChainParams) -> anyhow::Result<Rpc> {
+        if std::env::var_os("QUANTIC_RPC_TOKEN").is_some() {
+            eprintln!(
+                "AVISO: QUANTIC_RPC_TOKEN se ignora (el entorno lo ven otros procesos): use la \
+                 cookie del nodo, --token-archivo o --pedir-token, y haga unset QUANTIC_RPC_TOKEN"
+            );
+        }
+        let url = self
+            .rpc
+            .clone()
+            .unwrap_or_else(|| rpc::url_por_defecto(net));
+        rpc::comprobar_url(&url, self.rpc_remoto_sin_cifrar)?;
+        let token = match (&self.token_archivo, self.pedir_token) {
+            (Some(p), _) => {
+                let t = secreto::leer_archivo_privado(p)?;
+                let t = Zeroizing::new(t.trim().to_string());
+                anyhow::ensure!(!t.is_empty(), "{}: el token está vacío", p.display());
+                Some(t)
+            }
+            (None, true) => Some(secreto::pedir_sin_eco(
+                "Token RPC (no se muestra): ",
+                "--token-archivo <archivo con permisos 0600>",
+            )?),
+            (None, false) => None,
+        };
+        Rpc::for_network(
+            net,
+            Some(url),
+            token,
+            &self.datadir,
+            self.rpc_remoto_sin_cifrar,
+        )
+    }
 }
 
 #[derive(Subcommand)]
@@ -38,12 +97,21 @@ enum Cmd {
     /// Llama un método RPC con parámetros JSON. `@archivo` pasa el contenido del archivo como
     /// texto (para datos grandes, como un checkpoint firmado de ~480 KB en hex).
     Rpc { method: String, params: Vec<String> },
-    /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
-    NewWallet,
+    /// Crea una cartera nueva y muestra la frase de 24 palabras para anotarla en papel. Solo en
+    /// una terminal: con la salida redirigida (archivo, tubería, registro) se niega. Después
+    /// borra la pantalla y pide 3 palabras al azar para comprobar que quedó bien anotada.
+    NewWallet {
+        /// En vez de mostrarla, escribe la frase en este archivo NUEVO con permisos 0600 (solo
+        /// Unix; no pisa uno que exista). Quien lea el archivo controla los fondos: es para
+        /// pruebas o para pasarla a un medio seguro.
+        #[arg(long, value_name = "RUTA")]
+        archivo: Option<PathBuf>,
+    },
     /// Muestra la dirección `index` de una frase (pedida sin eco, o de `--frase-archivo`).
     /// Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/"0"/índice` (SLIP-0027, `docs/cartera.md`);
     /// la moneda sale de la red (`--network` o `--hrp`: 9733 en mainnet, 1 en testnet y regtest). La ruta se
-    /// imprime en stderr y la dirección en stdout.
+    /// imprime en stderr y la dirección en stdout. Consulta al nodo (como los comandos de
+    /// cartera) si la dirección ya recibió fondos, y lo avisa: reutilizarla enlaza los pagos.
     Address {
         #[arg(long, default_value_t = 0)]
         index: u32,
@@ -52,6 +120,13 @@ enum Cmd {
         /// HRP: qt, tqt o rqt. Si falta, el de `--network`. Si no coincide con `--network`, falla.
         #[arg(long)]
         hrp: Option<String>,
+        /// Lista N direcciones desde `--index`, una por línea: índice, dirección y si ya
+        /// recibió fondos (hasta 1000).
+        #[arg(long, value_name = "N")]
+        listar: Option<u32>,
+        /// No consulta al nodo (sin saber si la dirección ya recibió fondos).
+        #[arg(long)]
+        sin_nodo: bool,
         #[command(flatten)]
         s: FraseArgs,
     },
@@ -194,66 +269,81 @@ async fn main() -> anyhow::Result<()> {
     match cli.cmd {
         Cmd::Rpc { method, params } => {
             let net = pick_network(cli.network.as_deref(), None)?;
-            let rpc = Rpc::for_network(&net, cli.rpc, cli.token, &cli.datadir)?;
+            let rpc = cli.r.abrir(&net)?;
             let resp = rpc.call_raw(&method, parse_params(&params)?).await?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
         }
-        Cmd::NewWallet => {
-            let (_, phrase) = Wallet::generate()?;
-            println!("{}", phrase.as_str());
-        }
+        Cmd::NewWallet { archivo } => new_wallet(archivo)?,
         Cmd::Address {
             index,
             account,
             hrp,
+            listar,
+            sin_nodo,
             s,
         } => {
             let params = pick_network(cli.network.as_deref(), hrp.as_deref())?;
-            let hrp = params.hrp;
-            let (frase, contrasena) = s.leer()?;
-            let w = Wallet::from_mnemonic(&frase, &contrasena)?;
-            let path = WalletPath::receive(params.bip44_coin_type, account, index)?;
-            // Hoja de recuperación estándar de la red (S6).
-            let k = w.keys(&path, params.recovery_params)?;
-            let a = address::encode(hrp, &commitment(&k))
-                .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
-            // La ruta va a stderr: stdout queda solo con la dirección, para los scripts.
-            eprintln!("{path}");
-            println!("{a}");
+            let cuantas = listar.unwrap_or(1);
+            anyhow::ensure!((1..=1000).contains(&cuantas), "--listar va de 1 a 1000");
+            // La frase y la cartera se sueltan (y se borran) antes de consultar al nodo.
+            let filas = {
+                let (frase, contrasena) = s.leer()?;
+                let w = Wallet::from_mnemonic(&frase, &contrasena)?;
+                (0..cuantas)
+                    .map(|i| {
+                        let idx = index
+                            .checked_add(i)
+                            .ok_or_else(|| anyhow::anyhow!("índice fuera de rango"))?;
+                        let path = WalletPath::receive(params.bip44_coin_type, account, idx)?;
+                        // Hoja de recuperación estándar de la red (S6).
+                        let c = commitment(&w.keys(&path, params.recovery_params)?);
+                        let a = address::encode(params.hrp, &c)
+                            .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
+                        Ok((idx, path, a, c))
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()?
+            };
+            let recibieron = if sin_nodo {
+                None
+            } else {
+                let cs: Vec<_> = filas.iter().map(|f| f.3).collect();
+                let r = match cli.r.abrir(&params) {
+                    Ok(rpc) => cartera::recibieron(&rpc, &cs).await,
+                    Err(e) => Err(e),
+                };
+                match r {
+                    Ok(u) => Some(u),
+                    Err(e) => {
+                        eprintln!(
+                            "no se pudo consultar al nodo ({e}): no se sabe si ya recibió \
+                             fondos (--sin-nodo para no consultarlo)"
+                        );
+                        None
+                    }
+                }
+            };
+            let estado = |c| cartera::estado_direccion(recibieron.as_ref().map(|u| u.contains(c)));
+            match listar {
+                // stdout solo con la dirección, para los scripts; la ruta y el estado a stderr.
+                None => {
+                    let (_, path, a, c) = &filas[0];
+                    eprintln!("{path}");
+                    if recibieron.is_some() {
+                        eprintln!("{}", estado(c));
+                    }
+                    println!("{a}");
+                }
+                Some(_) => {
+                    eprintln!("{}", filas[0].1);
+                    for (idx, _, a, c) in &filas {
+                        println!("{idx:>5}  {a}  {}", estado(c));
+                    }
+                }
+            }
         }
-        Cmd::Saldo { c } => {
-            cartera_cmd(
-                Accion::Saldo,
-                c,
-                cli.network,
-                cli.rpc,
-                cli.token,
-                cli.datadir,
-            )
-            .await?
-        }
-        Cmd::ListarUtxo { c } => {
-            cartera_cmd(
-                Accion::ListarUtxo,
-                c,
-                cli.network,
-                cli.rpc,
-                cli.token,
-                cli.datadir,
-            )
-            .await?
-        }
-        Cmd::Historial { c } => {
-            cartera_cmd(
-                Accion::Historial,
-                c,
-                cli.network,
-                cli.rpc,
-                cli.token,
-                cli.datadir,
-            )
-            .await?
-        }
+        Cmd::Saldo { c } => cartera_cmd(Accion::Saldo, c, cli.network, &cli.r).await?,
+        Cmd::ListarUtxo { c } => cartera_cmd(Accion::ListarUtxo, c, cli.network, &cli.r).await?,
+        Cmd::Historial { c } => cartera_cmd(Accion::Historial, c, cli.network, &cli.r).await?,
         Cmd::Enviar {
             destino,
             monto,
@@ -265,9 +355,72 @@ async fn main() -> anyhow::Result<()> {
                 monto,
                 tarifa,
             };
-            cartera_cmd(a, c, cli.network, cli.rpc, cli.token, cli.datadir).await?
+            cartera_cmd(a, c, cli.network, &cli.r).await?
         }
     }
+    Ok(())
+}
+
+/// `new-wallet`: con `--archivo`, la frase va a un archivo nuevo 0600; si no, solo a una
+/// terminal, y después se comprueban 3 palabras al azar.
+fn new_wallet(archivo: Option<PathBuf>) -> anyhow::Result<()> {
+    if let Some(p) = archivo {
+        let (_, frase) = Wallet::generate()?;
+        let mut linea = Zeroizing::new(frase.to_string());
+        linea.push('\n');
+        secreto::escribir_archivo_privado_nuevo(&p, &linea)?;
+        eprintln!(
+            "Frase de 24 palabras escrita en {} (permisos 0600). Quien lea ese archivo controla \
+             los fondos: páselo a papel o a un medio seguro y bórrelo (shred -u).",
+            p.display()
+        );
+        return Ok(());
+    }
+    if !std::io::stdout().is_terminal() {
+        anyhow::bail!(
+            "new-wallet no escribe la frase en una salida redirigida (archivo, tubería o \
+             registro): ahí quedaría guardada en claro. Ejecútelo en una terminal y anótela en \
+             papel, o use --archivo <ruta> (archivo nuevo con permisos 0600)"
+        );
+    }
+    let (_, frase) = Wallet::generate()?;
+    eprintln!(
+        "Anote estas 24 palabras EN PAPEL, en orden. Son la única copia: quien las tenga \
+         controla los fondos. No las fotografíe, no las copie al portapapeles ni redirija esta \
+         salida a un archivo."
+    );
+    {
+        let mut out = std::io::stdout().lock();
+        for (i, w) in frase.split_whitespace().enumerate() {
+            writeln!(out, "{:>4}. {w}", i + 1)?;
+        }
+        out.flush()?;
+    }
+    secreto::pedir_sin_eco(
+        "Pulse Enter cuando la haya anotado (se borrará la pantalla): ",
+        "una terminal",
+    )?;
+    // Borra la pantalla y el historial de desplazamiento de la terminal.
+    print!("\x1b[2J\x1b[3J\x1b[H");
+    std::io::stdout().flush()?;
+    eprintln!(
+        "Compruebe lo que anotó: escriba {} palabras de su papel (no se muestran).",
+        nueva::PALABRAS_A_COMPROBAR
+    );
+    let n = frase.split_whitespace().count();
+    let mut respuestas = Vec::new();
+    for pos in nueva::posiciones_al_azar(n)? {
+        let r = secreto::pedir_sin_eco(&format!("Palabra n.º {}: ", pos + 1), "una terminal")?;
+        respuestas.push((pos, r));
+    }
+    let refs: Vec<(usize, &str)> = respuestas.iter().map(|(p, r)| (*p, r.as_str())).collect();
+    if let Err(n) = nueva::comprobar(&frase, &refs) {
+        anyhow::bail!(
+            "la palabra n.º {n} no coincide con la frase. Esta frase NO quedó guardada en \
+             ningún lado y no debe usarse: destruya lo que anotó y ejecute new-wallet de nuevo"
+        );
+    }
+    eprintln!("Comprobado. Guarde el papel en un lugar seguro: no hay otra copia.");
     Ok(())
 }
 
@@ -310,13 +463,11 @@ async fn cartera_cmd(
     accion: Accion,
     args: CarteraArgs,
     network: Option<String>,
-    url: Option<String>,
-    token: Option<String>,
-    datadir: PathBuf,
+    r: &RpcArgs,
 ) -> anyhow::Result<()> {
     let net = pick_network(network.as_deref(), None)?;
     let json_out = args.json;
-    let rpc = Rpc::for_network(&net, url, token, &datadir)?;
+    let rpc = r.abrir(&net)?;
     let mut w = {
         let (frase, contrasena) = args.s.leer()?;
         Cartera::new(net.clone(), &frase, &contrasena, args.cuenta)?

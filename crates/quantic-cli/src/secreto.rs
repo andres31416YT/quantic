@@ -109,12 +109,37 @@ pub fn leer_archivo_privado(path: &Path) -> anyhow::Result<Zeroizing<String>> {
     }
 }
 
-/// Pide un secreto sin eco en la terminal. Sin terminal, falla.
-pub fn pedir_sin_eco(prompt: &str) -> anyhow::Result<Zeroizing<String>> {
+/// Escribe `contenido` en un archivo **nuevo** con permisos 0600 (falla si ya existe). Solo Unix.
+pub fn escribir_archivo_privado_nuevo(path: &Path, contenido: &str) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| anyhow::anyhow!("no se pudo crear {} ({e})", path.display()))?;
+        f.write_all(contenido.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = contenido;
+        anyhow::bail!(
+            "{}: escribir secretos en un archivo solo está disponible en Unix, donde se pueden \
+             exigir permisos 0600",
+            path.display()
+        )
+    }
+}
+
+/// Pide un secreto sin eco en la terminal. Sin terminal, falla y sugiere `alternativa`.
+pub fn pedir_sin_eco(prompt: &str, alternativa: &str) -> anyhow::Result<Zeroizing<String>> {
     let s = rpassword::prompt_password(prompt).map_err(|e| {
         anyhow::anyhow!(
-            "no se pudo pedir sin eco en la terminal ({e}). Sin terminal, use un archivo con \
-             permisos 0600 (--frase-archivo)"
+            "no se pudo pedir sin eco en la terminal ({e}). Sin terminal: {alternativa}"
         )
     })?;
     let s = Zeroizing::new(s);
@@ -145,7 +170,10 @@ pub fn frase_de(
                 FuenteFrase::Archivo(p) => {
                     Zeroizing::new(leer_archivo_privado(p)?.trim().to_string())
                 }
-                _ => pedir_sin_eco("Frase de recuperación (24 palabras; no se muestra): ")?,
+                _ => pedir_sin_eco(
+                    "Frase de recuperación (24 palabras; no se muestra): ",
+                    "--frase-archivo <archivo con permisos 0600>",
+                )?,
             }
         }
     };
@@ -284,6 +312,23 @@ mod tests {
         let p = archivo("c", " clave con espacio \r\n", 0o600);
         let c = contrasena(&FuenteContrasena::Archivo(p)).unwrap();
         assert_eq!(c.as_str(), " clave con espacio ");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archivo_nuevo_0600_y_no_pisa() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = archivo("nuevo", "", 0o600);
+        std::fs::remove_file(&p).unwrap();
+        escribir_archivo_privado_nuevo(&p, "secreto\n").unwrap();
+        let modo = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(modo, 0o600);
+        assert_eq!(leer_archivo_privado(&p).unwrap().as_str(), "secreto\n");
+        let e = escribir_archivo_privado_nuevo(&p, "otro")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no se pudo crear"), "{e}");
+        assert_eq!(leer_archivo_privado(&p).unwrap().as_str(), "secreto\n");
     }
 
     #[test]

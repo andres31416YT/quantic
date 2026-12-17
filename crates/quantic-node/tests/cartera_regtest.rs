@@ -222,4 +222,28 @@ async fn minar_madurar_enviar_y_confirmar() {
         s1.confirmado,
         subsidy(1) + subsidy(2) + subsidy(3) - moneda + envio.cambio
     );
+
+    // `address` marca las direcciones que ya recibieron fondos: la 0 de cada cartera y el
+    // cambio 0 de w1; la 1 de recepción de w1 no.
+    let rec1 = w1
+        .direcciones()
+        .iter()
+        .find(|d| !d.change && d.index == 1)
+        .unwrap()
+        .commitment;
+    let pedidas = [
+        w1.direcciones()[0].commitment,
+        rec1,
+        cambio0.commitment,
+        w2.direcciones()[0].commitment,
+    ];
+    let recibieron = cartera::recibieron(&r, &pedidas).await.unwrap();
+    assert!(recibieron.contains(&pedidas[0]));
+    assert!(!recibieron.contains(&rec1));
+    assert!(recibieron.contains(&pedidas[2]));
+    assert!(recibieron.contains(&pedidas[3]));
+    assert_eq!(
+        cartera::estado_direccion(Some(recibieron.contains(&rec1))),
+        "sin usar"
+    );
 }
