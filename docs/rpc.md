@@ -21,6 +21,11 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
 | `gettxout` | txid, n, [con mempool, por defecto `true`] | salida sin gastar: `value`, `commitment`, `coinbase`, `height`, `confirmations`, `bestblock`; `null` si no existe, ya se gastó o (con mempool) la gasta una tx de la mempool. Solo salidas confirmadas |
 | `sendrawtransaction` | tx en hex | txid |
+| `validateaddress` | dirección | `isvalid`, `address`, `commitment` y `network`; si no es válida en esta red, `isvalid: false` y `error` (dice si es de otra red) |
+| `decoderawtransaction` | tx en hex | la tx como en `getrawtransaction` detallado (lectura estricta: sin bytes de más) |
+| `createrawtransaction` | `[{"txid", "vout", "sequence"?}, …]`, salidas, [locktime] | tx sin firmar en hex (versión 1). Salidas: `[{"dirección": quanta}, …]` (en ese orden) o `{"dirección": quanta, …}` (en orden alfabético de dirección). Montos en quanta, enteros y mayores que 0; direcciones de la red del nodo; hasta 1000 entradas y 1000 salidas, sin entradas repetidas. No comprueba fondos |
+| `createqpsbt` | los de `createrawtransaction` | QPSBT en hex para firmar fuera (`quantic-cli firmar`). Cada entrada tiene que estar en el UTXO o en la mempool, con su bloque guardado (no podado). Las salidas no pueden sumar más que las entradas; lo que sobra es la tarifa |
+| `decodeqpsbt` | QPSBT en hex | `tx`, `inputs` (txid, vout, valor, dirección, compromiso; ruta, hoja y prueba si vienen), `outputs`, `total_in`, `total_out`, `fee`, `size_estimated`, `vsize_estimated` y `feerate_estimated` de la tx ya firmada |
 | `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Sin `addrindex` recorre todo el UTXO; con él, solo esos compromisos. Para la cartera de `quantic-cli` |
 | `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Sin `addrindex` recorre todos los bloques de la cadena activa (en un nodo podado falla si falta alguno); con él, solo los registros de esos compromisos, con la misma respuesta |
 | `getaddressutxos` | lista de direcciones de la red (hasta 1.000) | monedas confirmadas sin gastar, en orden de la cadena: `address`, `txid`, `vout`, `value`, `height`, `confirmations`, `coinbase`, `mature`. Necesita `addrindex` |
@@ -76,4 +81,38 @@ blocknotify = "/usr/local/bin/aviso-bloque %s"
 
 `waitfornewblock` y `waitforblockheight` sirven para lo mismo sin un programa aparte (long
 polling).
+
+## Transacciones sin firmar (QPSBT)
+
+El nodo no tiene llaves. Para pagar desde un servidor de solo vigilancia, la firma se hace en
+otra máquina, sin red:
+
+```sh
+# 1. En el nodo: arma el QPSBT (entradas del UTXO; montos en quanta).
+quantic-cli rpc createqpsbt '[{"txid":"…","vout":1}]' '[{"qt1…":700000000},{"qt1…cambio":299980000}]' \
+  | jq -r .result > pago.qpsbt
+quantic-cli rpc decodeqpsbt "$(cat pago.qpsbt)"     # revisar: tarifa, tamaño, destinos
+# 2. Sin red, con la frase: muestra el resumen, pide «si» y firma.
+quantic-cli firmar pago.qpsbt --salida pago.hex
+# 3. En el nodo: envía.
+quantic-cli rpc sendrawtransaction "$(cat pago.hex)"
+```
+
+Formato `QTC-PSBT-v1` (binario; en el archivo, en hex): la etiqueta, la magia de la red, la tx
+sin firmar y, por cada entrada, el valor, el compromiso gastado, la **tx anterior completa**
+(sin testigos), y opcionalmente la hoja con su prueba Merkle y la ruta en la cartera
+(`crates/quantic-wallet/src/qpsbt.rs`). La lectura es estricta: sin bytes de más ni banderas
+desconocidas, una entrada de datos por entrada, sin entradas repetidas ni testigos.
+
+- **Valor de las entradas:** el firmante calcula el txid de la tx anterior, que tiene que ser el
+  de la entrada, y comprueba que la salida tenga el valor y el compromiso declarados. Un valor
+  falso se rechaza antes de mostrar el resumen, así que la tarifa que se muestra es la real. (El
+  mensaje que se firma ya cubre todos los montos gastados, así que con un valor falso la tx
+  tampoco sería válida; la comprobación evita llegar a firmarla.)
+- **Hoja y prueba:** un nodo de solo vigilancia no conoce las llaves públicas, así que van
+  vacías y el firmante las deriva de la frase. Si vienen, la prueba tiene que llevar de la hoja
+  al compromiso y la hoja tiene que ser la A estándar de esas llaves; si no, no se firma.
+- **Tamaño:** cada entrada firmada con la hoja A lleva unos 7 KB de testigo (llave ML-DSA-87 de
+  2 592 B y firma de 4 627 B, más Schnorr), unos 1 900 vB. Una tx de 50 entradas mide unos
+  95 000 vB, cerca del tope de 100 000 de la política.
 
