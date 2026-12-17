@@ -5,10 +5,9 @@
 //! la terminal de quien corre las pruebas se quedaría esperando la frase.
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
-use std::{
-    path::PathBuf,
-    process::{Command, Output},
-};
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::process::{Command, Output};
 
 use quantic_consensus::ChainParams;
 use quantic_wallet::{Wallet, WalletPath, address, builder::commitment};
