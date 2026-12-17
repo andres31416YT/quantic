@@ -200,7 +200,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::NewWallet => {
             let (_, phrase) = Wallet::generate()?;
-            println!("{phrase}");
+            println!("{}", phrase.as_str());
         }
         Cmd::Address {
             index,

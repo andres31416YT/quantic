@@ -10,6 +10,8 @@
 //! ```
 //!
 //! Toda derivación es endurecida; no hay derivación pública ni xpub.
+use std::borrow::Cow;
+
 use bip39::{Language, Mnemonic};
 use quantic_crypto::{
     CryptoError, hybrid, mldsa, rng, schnorr, slhdsa,
@@ -50,6 +52,14 @@ pub fn schnorr_from_candidates(
     Err(CryptoError::InvalidKey.into())
 }
 
+/// Copia en NFKD (la normalización de BIP-39) que se borra al soltarla. `bip39` normaliza en un
+/// `String` propio que no se borra; así no queda ninguna copia sin borrar.
+fn nfkd(s: &str) -> Zeroizing<String> {
+    let mut cow = Cow::Borrowed(s);
+    Mnemonic::normalize_utf8_cow(&mut cow);
+    Zeroizing::new(cow.into_owned())
+}
+
 /// Cartera desde semilla.
 pub struct Wallet {
     master: Node,
@@ -68,6 +78,11 @@ pub struct AccountKeys {
     slh_pk: Vec<u8>,
 }
 
+// La llave híbrida y la semilla SLH-DSA se borran al soltarse (`slh_pk` es pública).
+impl zeroize::ZeroizeOnDrop for AccountKeys {}
+// El nodo maestro SLIP-0021 se borra al soltarse.
+impl zeroize::ZeroizeOnDrop for Wallet {}
+
 /// Error de cartera.
 #[derive(Debug, thiserror::Error)]
 pub enum WalletError {
@@ -83,23 +98,26 @@ pub enum WalletError {
 }
 
 impl Wallet {
-    /// Genera una frase nueva de 24 palabras con entropía del sistema.
-    pub fn generate() -> Result<(Self, String), WalletError> {
+    /// Genera una frase nueva de 24 palabras con entropía del sistema. La frase vuelve en
+    /// [`Zeroizing`]: se borra de la memoria al soltarla.
+    pub fn generate() -> Result<(Self, Zeroizing<String>), WalletError> {
         let entropy = Zeroizing::new(rng::array::<32>()?);
         let m = Mnemonic::from_entropy_in(Language::English, &entropy[..])
             .map_err(|_| WalletError::BadMnemonic)?;
-        let phrase = m.to_string();
+        let phrase = Zeroizing::new(m.to_string());
         Ok((Self::from_mnemonic(&phrase, "")?, phrase))
     }
 
-    /// Restaura desde la frase (exige 24 palabras) y una contraseña opcional.
+    /// Restaura desde la frase (exige 24 palabras) y una contraseña opcional. Las copias
+    /// normalizadas (NFKD, BIP-39) de la frase y la contraseña se borran al terminar.
     pub fn from_mnemonic(phrase: &str, passphrase: &str) -> Result<Self, WalletError> {
-        let m =
-            Mnemonic::parse_in(Language::English, phrase).map_err(|_| WalletError::BadMnemonic)?;
+        let phrase = nfkd(phrase);
+        let m = Mnemonic::parse_in_normalized(Language::English, &phrase)
+            .map_err(|_| WalletError::BadMnemonic)?;
         if m.word_count() != 24 {
             return Err(WalletError::BadMnemonic);
         }
-        let seed = Zeroizing::new(m.to_seed(passphrase));
+        let seed = Zeroizing::new(m.to_seed_normalized(&nfkd(passphrase)));
         Ok(Self {
             master: Node::master(&seed[..]),
         })
