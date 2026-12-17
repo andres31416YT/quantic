@@ -44,15 +44,22 @@ impl Drop for Nodo {
     }
 }
 
+/// Puerto libre para un nodo. Se eligen por debajo del rango efímero de Linux (32768 y más),
+/// con un contador por proceso: el sistema nunca los da a otra conexión entre la elección y el
+/// arranque del nodo (con el puerto 0, otra prueba en paralelo podía quedárselo y el nodo no
+/// arrancaba).
 fn puerto_libre() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SIGUIENTE: AtomicU32 = AtomicU32::new(0);
+    let base = 20_000 + (std::process::id() % 200) * 40;
     loop {
-        let p = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let n = SIGUIENTE.fetch_add(1, Ordering::SeqCst);
+        let p = u16::try_from(base + n % 4_000).unwrap();
         // Ni los puertos de otra red (que el nodo rechaza).
-        if ![9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
+        if [9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
+            continue;
+        }
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
             return p;
         }
     }
