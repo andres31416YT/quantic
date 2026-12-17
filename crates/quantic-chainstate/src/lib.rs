@@ -6,8 +6,10 @@
 
 pub mod chain;
 pub mod index;
+pub mod indices;
 
 pub use chain::{Chain, ChainError, ChainEvent};
+pub use indices::{AddrEvent, AddrOutput, Indices, TxLocation};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +26,7 @@ use quantic_primitives::{
     Block, Decodable, Encodable, Hash48, OutPoint, TxOut,
     encode::{DecodeError, Reader},
 };
-use quantic_storage::{Column, KvStore, Op, StorageError};
+use quantic_storage::{Column, KvStore, Op, StorageError, for_each_prefix};
 use thiserror::Error;
 
 /// Errores.
@@ -102,15 +104,91 @@ fn decode_coin(b: &[u8]) -> Result<Coin, DecodeError> {
     })
 }
 
+/// Monedas de unos datos de deshacer (`outpoint ‖ salida ‖ altura ‖ coinbase`, repetido).
+pub(crate) fn decode_undo(undo: &[u8]) -> Result<Vec<(OutPoint, Coin)>, DecodeError> {
+    let mut out = Vec::new();
+    let mut r = Reader::new(undo);
+    while !r.is_empty() {
+        let op = OutPoint::decode(&mut r)?;
+        let o = TxOut::decode(&mut r)?;
+        let height = u64::decode(&mut r)?;
+        let coinbase = u8::decode(&mut r)? == 1;
+        out.push((
+            op,
+            Coin {
+                out: o,
+                height,
+                coinbase,
+            },
+        ));
+    }
+    Ok(out)
+}
+
 /// Estado de la cadena sobre un [`KvStore`].
 pub struct ChainState {
     store: Arc<dyn KvStore>,
+    indices: Indices,
 }
 
 impl ChainState {
-    /// Nuevo estado.
+    /// Nuevo estado (sin índices opcionales: los enciende [`Chain::set_indices`]).
     pub fn new(store: Arc<dyn KvStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            indices: Indices::default(),
+        }
+    }
+
+    /// Índices que se mantienen al aplicar y deshacer bloques.
+    pub fn indices(&self) -> Indices {
+        self.indices
+    }
+
+    /// Cambia qué índices se mantienen desde el próximo bloque, **sin reconstruirlos**: el nodo
+    /// usa [`Chain::set_indices`], que reconstruye lo que falta. Esto es para pruebas.
+    pub fn set_indices(&mut self, i: Indices) {
+        self.indices = i;
+    }
+
+    /// Dónde está la tx confirmada `txid` (`txindex`). `None` si no está o el índice está
+    /// apagado.
+    pub fn tx_location(&self, txid: &Hash48) -> Result<Option<TxLocation>, ChainStateError> {
+        if !self.indices.tx {
+            return Ok(None);
+        }
+        match self.store.get(Column::TxIndex, &txid.0)? {
+            Some(b) => Ok(Some(
+                TxLocation::from_bytes(&b).ok_or(DecodeError::Invalid("txindex"))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// Movimientos confirmados del compromiso `c` en orden de la cadena (`addrindex`; vacío si
+    /// está apagado). Un registro ilegible es un error, no se salta.
+    pub fn addr_events(&self, c: &Hash48) -> Result<Vec<AddrEvent>, ChainStateError> {
+        let mut out = Vec::new();
+        if !self.indices.addr {
+            return Ok(out);
+        }
+        let mut bad = false;
+        for_each_prefix(self.store.as_ref(), Column::AddrIndex, &c.0, &mut |k, v| {
+            match indices::decode_addr(k, v) {
+                Some(e) => {
+                    out.push(e);
+                    true
+                }
+                None => {
+                    bad = true;
+                    false
+                }
+            }
+        })?;
+        if bad {
+            return Err(DecodeError::Invalid("addrindex").into());
+        }
+        Ok(out)
     }
 
     /// Punta aplicada: (id, altura). `None` si todavía no se aplicó ningún bloque.
@@ -139,13 +217,27 @@ impl ChainState {
         self.tip().ok().flatten().map_or(0, |(_, h)| h)
     }
 
-    /// Monedas sin gastar cuyo compromiso está en `commitments` (para la cartera). Recorre todo
-    /// el UTXO: cuesta en proporción a su tamaño. Un registro ilegible es un error, no se salta.
+    /// Monedas sin gastar cuyo compromiso está en `commitments` (para la cartera). Con
+    /// `addrindex` lee solo esos compromisos; sin él recorre todo el UTXO y cuesta en proporción
+    /// a su tamaño. Un registro ilegible es un error, no se salta.
     pub fn coins_with_commitments(
         &self,
         commitments: &HashSet<Hash48>,
     ) -> Result<Vec<(OutPoint, Coin)>, ChainStateError> {
         let mut out = Vec::new();
+        if self.indices.addr {
+            for c in commitments {
+                for o in indices::outputs_from_events(&self.addr_events(c)?) {
+                    // El UTXO manda: el índice solo dice dónde mirar.
+                    if o.spent_by.is_none()
+                        && let Some(b) = self.store.get(Column::Utxo, &key(&o.outpoint))?
+                    {
+                        out.push((o.outpoint, decode_coin(&b)?));
+                    }
+                }
+            }
+            return Ok(out);
+        }
         let mut bad: Option<DecodeError> = None;
         self.store.for_each(Column::Utxo, &mut |k, v| {
             let coin = match decode_coin(v) {
@@ -243,6 +335,18 @@ impl ChainState {
             }
         }
         let id = ids::block_id(&b.header);
+        if self.indices.any() {
+            let spent: HashMap<OutPoint, TxOut> =
+                s.spent.iter().map(|(op, c)| (*op, c.out.clone())).collect();
+            batch.extend(indices::block_ops(
+                b,
+                &id,
+                height,
+                &spent,
+                self.indices,
+                false,
+            ));
+        }
         Self::write_commit_lists(lists, &mut batch);
         if !consumed.is_empty() {
             batch.push(Op::Put(Column::Undo, undo_commits_key(&id), consumed));
@@ -308,6 +412,20 @@ impl ChainState {
         }
         let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
         let created: HashSet<Hash48> = b.txs.iter().map(ids::txid).collect();
+        if self.indices.any() {
+            let coins = decode_undo(&undo)?;
+            let list: Vec<(OutPoint, TxOut)> =
+                coins.into_iter().map(|(op, c)| (op, c.out)).collect();
+            let spent = indices::spent_from_undo(b, &list);
+            batch.extend(indices::block_ops(
+                b,
+                &id,
+                prev_tip.1 + 1,
+                &spent,
+                self.indices,
+                true,
+            ));
+        }
         let mut r = Reader::new(&undo);
         while !r.is_empty() {
             let op = OutPoint::decode(&mut r)?;

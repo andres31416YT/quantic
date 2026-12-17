@@ -34,6 +34,7 @@ use tracing::{info, warn};
 use crate::{
     ChainState, ChainStateError,
     index::{BlockIndex, BlockIndexEntry, status},
+    indices::{self, Indices, META_ADDRINDEX, META_TXINDEX},
 };
 
 /// Tope de ids en un localizador (igual que `MAX_LOCATOR` de la red).
@@ -81,6 +82,9 @@ pub enum ChainError {
     /// Operación solo para regtest.
     #[error("solo en regtest")]
     RegtestOnly,
+    /// Índices opcionales (`txindex`, `addrindex`) y poda no conviven.
+    #[error("índices: {0}")]
+    Index(String),
 }
 
 impl From<StorageError> for ChainError {
@@ -459,6 +463,91 @@ impl Chain {
         Ok(())
     }
 
+    /// Enciende o apaga `txindex` y `addrindex`. Uno que se enciende sin estar completo se
+    /// reconstruye desde los bloques de la cadena activa y sus datos de deshacer (por eso un nodo
+    /// podado no puede); uno que se apaga pierde su marca y se reconstruye al volver a
+    /// encenderlo. Llamar después de [`Self::open`] y antes de conectar bloques.
+    pub fn set_indices(&mut self, want: Indices) -> Result<(), ChainError> {
+        if want.any() && self.prune_height()? > 0 {
+            return Err(ChainError::Index(
+                "la base está podada: txindex y addrindex necesitan todos los bloques. Use \
+                 otra carpeta de datos sin prune_mb, o apague los índices"
+                    .into(),
+            ));
+        }
+        let mut need = Indices::default();
+        for (on, meta, slot) in [
+            (want.tx, META_TXINDEX, &mut need.tx),
+            (want.addr, META_ADDRINDEX, &mut need.addr),
+        ] {
+            let built = self.store.get(Column::Meta, meta)?.is_some();
+            if !on && built {
+                self.store
+                    .write(vec![Op::Delete(Column::Meta, meta.to_vec())])?;
+            }
+            *slot = on && !built;
+        }
+        if need.any() {
+            self.rebuild_indices(need)?;
+        }
+        self.state.set_indices(want);
+        Ok(())
+    }
+
+    /// Reconstruye desde cero los índices de `need`.
+    fn rebuild_indices(&mut self, need: Indices) -> Result<(), ChainError> {
+        const LOTE: usize = 20_000;
+        for (on, col) in [(need.tx, Column::TxIndex), (need.addr, Column::AddrIndex)] {
+            if !on {
+                continue;
+            }
+            // Restos de un índice anterior (apagado, o una reconstrucción cortada).
+            let mut keys = Vec::new();
+            self.store.for_each(col, &mut |k, _| {
+                keys.push(k.to_vec());
+                true
+            })?;
+            for chunk in keys.chunks(LOTE) {
+                self.store
+                    .write(chunk.iter().map(|k| Op::Delete(col, k.clone())).collect())?;
+            }
+        }
+        let tip = self.height();
+        info!(
+            ?need,
+            altura = tip,
+            "reconstruyendo índices desde los bloques"
+        );
+        let mut batch = Vec::new();
+        for h in 1..=tip {
+            let id = self
+                .hash_at(h)
+                .ok_or_else(|| ChainError::Index(format!("sin bloque activo en la altura {h}")))?;
+            let b = self
+                .block(&id)?
+                .ok_or_else(|| ChainError::Index(format!("faltan los datos del bloque {h}")))?;
+            let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+            let coins: Vec<(OutPoint, TxOut)> = crate::decode_undo(&undo)?
+                .into_iter()
+                .map(|(op, c)| (op, c.out))
+                .collect();
+            let spent = indices::spent_from_undo(&b, &coins);
+            batch.extend(indices::block_ops(&b, &id, h, &spent, need, false));
+            if batch.len() >= LOTE {
+                self.store.write(std::mem::take(&mut batch))?;
+            }
+        }
+        // La marca va al final: si se corta antes, la próxima vez se reconstruye otra vez.
+        if need.tx {
+            batch.push(Op::Put(Column::Meta, META_TXINDEX.to_vec(), vec![1]));
+        }
+        if need.addr {
+            batch.push(Op::Put(Column::Meta, META_ADDRINDEX.to_vec(), vec![1]));
+        }
+        self.store.write(batch)?;
+        Ok(())
+    }
+
     /// Altura más alta podada (0 = nunca se podó: nodo archivo).
     pub fn prune_height(&self) -> Result<u64, ChainError> {
         Ok(self
@@ -525,6 +614,11 @@ impl Chain {
     }
 
     fn prune_list(&mut self, list: Vec<(u64, Hash48, u64)>) -> Result<usize, ChainError> {
+        if self.state.indices().any() {
+            return Err(ChainError::Index(
+                "con txindex o addrindex no se poda: necesitan todos los bloques".into(),
+            ));
+        }
         let Some(top) = list.iter().map(|(h, _, _)| *h).max() else {
             return Ok(0);
         };
@@ -1624,6 +1718,138 @@ mod tests {
         d.insert_checkpoint(3, other3, other3.0.to_vec(), now)
             .unwrap();
         assert_eq!(d.tip().unwrap().id, cur, "pasa a la única rama compatible");
+    }
+
+    const AMBOS: Indices = Indices {
+        tx: true,
+        addr: true,
+    };
+
+    fn dump(s: &dyn KvStore, col: Column) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut v = Vec::new();
+        s.for_each(col, &mut |k, x| {
+            v.push((k.to_vec(), x.to_vec()));
+            true
+        })
+        .unwrap();
+        v
+    }
+
+    fn cb_txid(c: &Chain, id: &Hash48) -> Hash48 {
+        ids::txid(&c.block(id).unwrap().unwrap().txs[0])
+    }
+
+    /// Reorganización de 3 bloques con los índices encendidos: lo de la rama vieja sale de los
+    /// dos índices y entra lo de la nueva.
+    #[test]
+    fn reorg_de_3_deshace_los_indices() {
+        let (mut c, _) = open();
+        c.set_indices(AMBOS).unwrap();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 3, 1, now);
+        let viejas: Vec<Hash48> = (3..=5)
+            .map(|h| cb_txid(&c, &c.hash_at(h).unwrap()))
+            .collect();
+        for t in &viejas {
+            assert!(c.state().tx_location(t).unwrap().is_some());
+        }
+        assert_eq!(c.state().addr_events(&to(1)).unwrap().len(), 5);
+        let mut cur = fork;
+        for _ in 0..4 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now + 10).unwrap();
+        }
+        let r = c.activate_best_chain(now + 10).unwrap();
+        assert_eq!((r.disconnected, r.connected), (3, 4));
+        assert_ne!(c.tip().unwrap().id, a);
+        for t in &viejas {
+            assert_eq!(c.state().tx_location(t).unwrap(), None, "sigue en txindex");
+        }
+        let ev = c.state().addr_events(&to(1)).unwrap();
+        assert_eq!(ev.iter().map(|e| e.height).collect::<Vec<_>>(), vec![1, 2]);
+        let nuevas = c.state().addr_events(&to(2)).unwrap();
+        assert_eq!(
+            nuevas.iter().map(|e| e.height).collect::<Vec<_>>(),
+            vec![3, 4, 5, 6]
+        );
+        let loc = c.state().tx_location(&cb_txid(&c, &cur)).unwrap().unwrap();
+        assert_eq!((loc.block, loc.height, loc.position), (cur, 6, 0));
+    }
+
+    /// Encender los índices en una cadena que ya existe los reconstruye igual que si hubieran
+    /// estado siempre; apagarlos borra la marca y volver a encenderlos los rehace.
+    #[test]
+    fn reconstruir_da_lo_mismo() {
+        let now = T0 + 100_000;
+        let (mut siempre, s1) = open();
+        siempre.set_indices(AMBOS).unwrap();
+        let (mut despues, s2) = open();
+        for c in [&mut siempre, &mut despues] {
+            let g = c.tip().unwrap().id;
+            extend(c, g, 12, 3, now);
+        }
+        assert!(dump(s2.as_ref(), Column::TxIndex).is_empty());
+        despues.set_indices(AMBOS).unwrap();
+        for col in [Column::TxIndex, Column::AddrIndex] {
+            assert!(!dump(s1.as_ref(), col).is_empty());
+            assert_eq!(dump(s1.as_ref(), col), dump(s2.as_ref(), col), "{col:?}");
+        }
+        // Apagado mientras llegan bloques: al volver a encenderlo, se rehace al día.
+        despues.set_indices(Indices::default()).unwrap();
+        for c in [&mut siempre, &mut despues] {
+            let t = c.tip().unwrap().id;
+            extend(c, t, 3, 4, now);
+        }
+        assert!(
+            despues
+                .state()
+                .tx_location(&cb_txid(&despues, &despues.tip().unwrap().id))
+                .unwrap()
+                .is_none()
+        );
+        despues.set_indices(AMBOS).unwrap();
+        for col in [Column::TxIndex, Column::AddrIndex] {
+            assert_eq!(dump(s1.as_ref(), col), dump(s2.as_ref(), col), "{col:?}");
+        }
+        // Reabrir con la marca puesta no reconstruye (el índice ya está al día).
+        let mut otra = Chain::open(s2.clone(), ChainParams::regtest()).unwrap();
+        s2.write(vec![Op::Put(Column::TxIndex, vec![0xee], vec![1])])
+            .unwrap();
+        otra.set_indices(AMBOS).unwrap();
+        assert_eq!(s2.get(Column::TxIndex, &[0xee]).unwrap(), Some(vec![1]));
+    }
+
+    /// Índices y poda no conviven: ni encender índices en una base podada ni podar con índices.
+    #[test]
+    fn indices_y_poda_no_conviven() {
+        let now = T0 + 400_000;
+        let (mut c, _) = open();
+        let g = c.tip().unwrap().id;
+        extend(&mut c, g, MIN_BLOCKS_TO_KEEP + 5, 1, now);
+        c.set_indices(AMBOS).unwrap();
+        let e = c.prune_up_to(3).unwrap_err().to_string();
+        assert!(e.contains("no se poda"), "{e}");
+        assert_eq!(c.prune_height().unwrap(), 0);
+        c.set_indices(Indices::default()).unwrap();
+        assert!(c.prune_up_to(3).unwrap() > 0);
+        for i in [
+            AMBOS,
+            Indices {
+                tx: true,
+                addr: false,
+            },
+            Indices {
+                tx: false,
+                addr: true,
+            },
+        ] {
+            let e = c.set_indices(i).unwrap_err().to_string();
+            assert!(e.contains("podada"), "{e}");
+        }
+        assert_eq!(c.state().indices(), Indices::default());
     }
 
     #[test]

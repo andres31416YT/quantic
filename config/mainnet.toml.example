@@ -29,6 +29,8 @@ fixedseeds = true      # lista fija de respaldo si las DNS no responden en 60 s
 prune_mb   = 0         # 0 = nodo archivo; si poda, mínimo efectivo 11 520 MB (2 días). docs/poda.md
 mempool_mb = 300       # tope de la mempool
 persistmempool = true  # guardar la mempool al apagar y recargarla (revalidada) al arrancar
+txindex    = false     # índice de tx: getrawtransaction sin id de bloque (no con prune_mb)
+addrindex  = false     # índice de direcciones: getaddress*, scanutxos/scanhistory rápidos (no con prune_mb)
 
 # Dirección que cobra los bloques de getauxblock sin dirección (minería fusionada,
 # docs/mineria-fusionada.md). Prefijo de mainnet: qt1…

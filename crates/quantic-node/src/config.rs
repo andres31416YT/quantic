@@ -44,6 +44,12 @@ pub struct Config {
     pub persistmempool: bool,
     /// Dirección que cobra los bloques de `getauxblock` sin dirección (minería fusionada).
     pub mining_address: Option<String>,
+    /// Índice de transacciones: `getrawtransaction` sin id de bloque. Necesita todos los
+    /// bloques (no se puede con `prune_mb`).
+    pub txindex: bool,
+    /// Índice de direcciones: `getaddress*` y `scanutxos`/`scanhistory` sin barrer la cadena.
+    /// Necesita todos los bloques (no se puede con `prune_mb`).
+    pub addrindex: bool,
 }
 
 impl Default for Config {
@@ -64,6 +70,8 @@ impl Default for Config {
             mempool_mb: 300,
             persistmempool: true,
             mining_address: None,
+            txindex: false,
+            addrindex: false,
         }
     }
 }
@@ -163,6 +171,17 @@ pub fn check_prune_mode(prune_mb: u64, prune_height: u64) -> anyhow::Result<()> 
     Ok(())
 }
 
+/// `txindex` y `addrindex` se reconstruyen desde los bloques: con poda no se puede.
+pub fn check_index_mode(prune_mb: u64, txindex: bool, addrindex: bool) -> anyhow::Result<()> {
+    if prune_mb > 0 && (txindex || addrindex) {
+        anyhow::bail!(
+            "txindex y addrindex necesitan todos los bloques: no se pueden usar con prune_mb = \
+             {prune_mb}. Apague la poda (prune_mb = 0, nodo archivo) o los índices"
+        );
+    }
+    Ok(())
+}
+
 /// Expande un `~` inicial con la carpeta del usuario. El sistema no lo hace por
 /// nosotros: sin esto, `~/.quantic` crearía una carpeta llamada `~` en el directorio actual.
 fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
@@ -193,6 +212,24 @@ mod tests {
 
     fn cfg(toml_text: &str) -> Config {
         toml::from_str(toml_text).unwrap()
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn indices_apagados_por_defecto_y_sin_poda() {
+        let c = Config::default();
+        assert!(!c.txindex && !c.addrindex);
+        let c = cfg("txindex = true\naddrindex = true\n");
+        assert!(c.txindex && c.addrindex);
+        assert!(check_index_mode(0, true, true).is_ok());
+        assert!(check_index_mode(11_520, false, false).is_ok());
+        for (t, a) in [(true, false), (false, true), (true, true)] {
+            let e = check_index_mode(11_520, t, a).unwrap_err().to_string();
+            assert!(
+                e.contains("prune_mb") && e.contains("todos los bloques"),
+                "{e}"
+            );
+        }
     }
 
     /// `mempool.dat` está activo por defecto y se puede apagar desde el TOML.

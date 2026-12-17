@@ -4,6 +4,7 @@
 pub mod auxblock;
 pub mod cartera;
 pub mod compact;
+pub mod indices;
 pub mod mempool_file;
 pub mod pool;
 pub mod presync;

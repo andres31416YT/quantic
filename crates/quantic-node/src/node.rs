@@ -288,6 +288,21 @@ impl RpcBackend for Node {
                 }
                 .map_err(RpcError::invalid)
             }
+            "getaddressutxos" => {
+                let c = self.chain.lock();
+                quantic_node::indices::get_address_utxos(&c, params.first())
+                    .map_err(RpcError::invalid)
+            }
+            "getaddresstxids" => {
+                let c = self.chain.lock();
+                quantic_node::indices::get_address_txids(&c, params).map_err(RpcError::invalid)
+            }
+            "getaddressbalance" => {
+                let c = self.chain.lock();
+                quantic_node::indices::get_address_balance(&c, params.first())
+                    .map_err(RpcError::invalid)
+            }
+            "getindexinfo" => Ok(quantic_node::indices::get_index_info(&self.chain.lock())),
             "generatetoaddress" => self.generate(params),
             // Con 2 parámetros (id, auxpow) entrega, como en Namecoin; si no, pide trabajo.
             "getauxblock" if params.len() >= 2 => self.submit_aux(params),
@@ -585,18 +600,38 @@ impl Node {
         };
         let (tx, block) = match in_block {
             None => {
-                let tx = self
-                    .mempool
-                    .lock()
-                    .get(&txid)
-                    .map(|e| e.tx.clone())
-                    .ok_or_else(|| {
-                        RpcError::invalid(
-                            "no está en la mempool; sin índice de transacciones, para una tx \
-                             confirmada hay que dar el id del bloque (tercer parámetro)",
-                        )
-                    })?;
-                (tx, None)
+                let in_mempool = self.mempool.lock().get(&txid).map(|e| e.tx.clone());
+                match in_mempool {
+                    Some(tx) => (tx, None),
+                    None => {
+                        let c = self.chain.lock();
+                        if !c.state().indices().tx {
+                            return Err(RpcError::invalid(
+                                "no está en la mempool; sin índice de transacciones \
+                                 (txindex = true), para una tx confirmada hay que dar el id \
+                                 del bloque (tercer parámetro)",
+                            ));
+                        }
+                        let loc = c
+                            .state()
+                            .tx_location(&txid)
+                            .map_err(|e| RpcError::invalid(e.to_string()))?
+                            .ok_or_else(|| {
+                                RpcError::invalid("no está en la mempool ni en la cadena activa")
+                            })?;
+                        let b = Self::stored_block(&c, &loc.block)?;
+                        let tx = b
+                            .txs
+                            .into_iter()
+                            .nth(loc.position as usize)
+                            .filter(|t| ids::txid(t) == txid)
+                            .ok_or_else(|| {
+                                RpcError::invalid("txindex no coincide con el bloque")
+                            })?;
+                        let conf = c.height().saturating_sub(loc.height) + 1;
+                        (tx, Some((loc.block, conf)))
+                    }
+                }
             }
             Some(bid) => {
                 let c = self.chain.lock();

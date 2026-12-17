@@ -33,6 +33,7 @@ struct Nodo {
     child: Child,
     dir: PathBuf,
     rpc_port: u16,
+    p2p_port: u16,
 }
 
 impl Drop for Nodo {
@@ -58,6 +59,11 @@ fn puerto_libre() -> u16 {
 }
 
 fn arrancar(nombre: &str) -> Nodo {
+    arrancar_con(nombre, "")
+}
+
+/// Nodo con líneas extra en su configuración.
+fn arrancar_con(nombre: &str, extra: &str) -> Nodo {
     let dir = std::env::temp_dir().join(format!("quantic-cartera-{nombre}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -67,7 +73,7 @@ fn arrancar(nombre: &str) -> Nodo {
         &cfg,
         format!(
             "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{p2p}'\n\
-             rpc_listen = '127.0.0.1:{rpc_port}'\ndnsseed = false\nfixedseeds = false\n",
+             rpc_listen = '127.0.0.1:{rpc_port}'\ndnsseed = false\nfixedseeds = false\n{extra}\n",
             dir.join("datos").display()
         ),
     )
@@ -83,6 +89,7 @@ fn arrancar(nombre: &str) -> Nodo {
         child,
         dir,
         rpc_port,
+        p2p_port: p2p,
     }
 }
 
@@ -368,4 +375,228 @@ async fn varias_entradas_con_cambio_y_sin_cambio() {
         s1.confirmado,
         maduras(105, 103) - a.monto - a.tarifa + monto_b
     );
+}
+
+async fn esperar(desc: &str, mut ok: impl AsyncFnMut() -> bool) {
+    let start = Instant::now();
+    while !ok().await {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "no llegó: {desc}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Lo que responden los dos nodos para estos compromisos, sin el campo que no depende de la
+/// cadena.
+async fn escaneos(r: &Rpc, cs: &[String]) -> (serde_json::Value, serde_json::Value) {
+    (
+        r.call("scanutxos", vec![json!(cs)]).await.unwrap(),
+        r.call("scanhistory", vec![json!(cs)]).await.unwrap(),
+    )
+}
+
+/// Un nodo con `txindex` y `addrindex` y otro sin índices que sincroniza del primero (los dos
+/// en 127.0.0.1): misma cadena, y `scanutxos`/`scanhistory` responden exactamente lo mismo, con
+/// monedas en la mempool, después de un envío con 3 entradas y después de uno sin cambio. Los
+/// RPC nuevos responden con el índice y fallan con un error claro sin él.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn indices_responden_igual_que_el_barrido() {
+    let a = arrancar_con("idx", "txindex = true\naddrindex = true");
+    let ra = rpc(&a).await;
+    let b = arrancar_con("sinidx", &format!("connect = ['127.0.0.1:{}']", a.p2p_port));
+    let rb = rpc(&b).await;
+    let p = ChainParams::regtest();
+    let mut w1 = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let mut w2 = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let a1 = w1.texto(&w1.direcciones()[0]).unwrap();
+    let a2 = w2.texto(&w2.direcciones()[0]).unwrap();
+    let cs: Vec<String> = w1
+        .direcciones()
+        .iter()
+        .chain(w2.direcciones())
+        .map(|d| d.commitment.to_string())
+        .collect();
+    let nadie =
+        quantic_wallet::address::encode(p.hrp, &quantic_primitives::Hash48([9; 48])).unwrap();
+    let igual = async |paso: &str| {
+        esperar(paso, async || {
+            let ta = ra.call("getbestblockhash", vec![]).await.unwrap();
+            let tb = rb.call("getbestblockhash", vec![]).await.unwrap();
+            let ma = ra.call("getrawmempool", vec![]).await.unwrap();
+            let mb = rb.call("getrawmempool", vec![]).await.unwrap();
+            ta == tb && ma == mb
+        })
+        .await;
+        assert_eq!(escaneos(&ra, &cs).await, escaneos(&rb, &cs).await, "{paso}");
+    };
+
+    assert_eq!(
+        ra.call("getindexinfo", vec![]).await.unwrap(),
+        json!({
+            "txindex": {"synced": true, "best_block_height": 0},
+            "addrindex": {"synced": true, "best_block_height": 0},
+        })
+    );
+    assert_eq!(rb.call("getindexinfo", vec![]).await.unwrap(), json!({}));
+    let e = rb
+        .call("getaddressbalance", vec![json!([a1])])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("addrindex está apagado"), "{e}");
+
+    minar(&ra, 103, &a1).await;
+    igual("103 bloques").await;
+
+    // Envío de 13 QTIC con 3 entradas, todavía en la mempool de los dos.
+    w1.historial(&ra).await.unwrap();
+    let envio = w1
+        .preparar_envio(&ra, &a2, 2 * subsidy(1) + QTIC, None)
+        .await
+        .unwrap();
+    assert_eq!(envio.entradas, 3);
+    let txid = cartera::enviar(&ra, &envio).await.unwrap();
+    igual("envío en la mempool").await;
+    minar(&ra, 1, &nadie).await;
+    igual("envío confirmado").await;
+
+    // Con txindex se encuentra sin el id del bloque; sin él, el error lo dice.
+    let tx = ra
+        .call("getrawtransaction", vec![json!(txid), json!(true)])
+        .await
+        .unwrap();
+    assert_eq!(tx["txid"], json!(txid));
+    assert_eq!(tx["confirmations"], json!(1));
+    assert_eq!(
+        tx["blockhash"],
+        ra.call("getbestblockhash", vec![]).await.unwrap()
+    );
+    let e = rb
+        .call("getrawtransaction", vec![json!(txid)])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("txindex"), "{e}");
+
+    // Los RPC de direcciones.
+    let bal = ra
+        .call("getaddressbalance", vec![json!([a2])])
+        .await
+        .unwrap();
+    assert_eq!(
+        bal,
+        json!({"balance": envio.monto, "immature": 0, "received": envio.monto, "height": 104})
+    );
+    let u = ra
+        .call("getaddressutxos", vec![json!([a2, a2])])
+        .await
+        .unwrap();
+    assert_eq!(
+        u.as_array().unwrap().len(),
+        1,
+        "la dirección repetida cuenta una vez"
+    );
+    assert_eq!(
+        (
+            u[0]["txid"].clone(),
+            u[0]["vout"].clone(),
+            u[0]["value"].clone()
+        ),
+        (json!(txid), json!(0), json!(envio.monto))
+    );
+    let t1 = ra.call("getaddresstxids", vec![json!([a1])]).await.unwrap();
+    assert_eq!(t1.as_array().unwrap().len(), 104, "103 coinbase y el envío");
+    assert_eq!(t1[103], json!(txid));
+    let rango = ra
+        .call("getaddresstxids", vec![json!([a1]), json!(104), json!(200)])
+        .await
+        .unwrap();
+    assert_eq!(rango, json!([txid]));
+    let bal1 = ra
+        .call("getaddressbalance", vec![json!([a1])])
+        .await
+        .unwrap();
+    assert_eq!(
+        bal1["immature"],
+        json!((6..=103).map(subsidy).sum::<u64>()),
+        "con la punta en 104 maduraron las coinbase 1 a 5"
+    );
+    let tqt = quantic_wallet::address::encode("tqt", &w2.direcciones()[0].commitment).unwrap();
+    let e = ra
+        .call("getaddressbalance", vec![json!([tqt])])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("dirección inválida para regtest"), "{e}");
+
+    // Envío sin cambio de w2 (el sobrante va a la tarifa).
+    w2.historial(&ra).await.unwrap();
+    let prueba = w2.preparar_envio(&ra, &a1, QTIC, None).await.unwrap();
+    let monto = envio.monto - prueba.vsize * prueba.tasa + 1;
+    let sin_cambio = w2
+        .preparar_envio(&ra, &a1, monto, Some(prueba.tasa))
+        .await
+        .unwrap();
+    assert_eq!(sin_cambio.tx.outputs.len(), 1);
+    cartera::enviar(&ra, &sin_cambio).await.unwrap();
+    igual("envío sin cambio en la mempool").await;
+    minar(&ra, 2, &nadie).await;
+    igual("envío sin cambio confirmado").await;
+    assert_eq!(
+        ra.call("getaddressbalance", vec![json!([a2])])
+            .await
+            .unwrap()["balance"],
+        json!(0)
+    );
+}
+
+/// Con poda, `txindex` o `addrindex` no arrancan: el nodo sale con un error que lo explica.
+#[test]
+fn indices_con_poda_no_arranca() {
+    for idx in ["txindex = true", "addrindex = true"] {
+        let dir = std::env::temp_dir().join(format!("quantic-poda-idx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("q.toml");
+        std::fs::write(
+            &cfg,
+            format!(
+                "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
+                 rpc_listen = '127.0.0.1:{}'\ndnsseed = false\nfixedseeds = false\n\
+                 prune_mb = 20000\n{idx}\n",
+                dir.join("datos").display(),
+                puerto_libre(),
+                puerto_libre()
+            ),
+        )
+        .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_quanticd"))
+            .arg("--config")
+            .arg(&cfg)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            if start.elapsed() > Duration::from_secs(30) {
+                let _ = child.kill();
+                panic!("{idx} con poda arrancó");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut err = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+        assert!(!status.success(), "{idx}");
+        assert!(
+            err.contains("todos los bloques") && err.contains("prune_mb"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
