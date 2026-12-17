@@ -153,6 +153,32 @@ fn hex48(v: &Value) -> anyhow::Result<Hash48> {
         .ok_or_else(|| anyhow::anyhow!("respuesta del nodo con un hash inválido"))
 }
 
+/// Máximo de direcciones por consulta al nodo (`MAX_COMMITMENTS` de `scanutxos` y
+/// `scanhistory`).
+pub const MAX_POR_CONSULTA: usize = 1_000;
+
+/// Cuáles de estos compromisos ya recibieron fondos, en un bloque o en la mempool
+/// (`scanhistory`).
+pub async fn recibieron(rpc: &Rpc, compromisos: &[Hash48]) -> anyhow::Result<HashSet<Hash48>> {
+    let lista: Vec<Value> = compromisos.iter().map(|c| json!(c.to_string())).collect();
+    let r = rpc.call("scanhistory", vec![Value::Array(lista)]).await?;
+    r["used"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("scanhistory sin `used`"))?
+        .iter()
+        .map(hex48)
+        .collect()
+}
+
+/// Estado de una dirección para `address`: `None` si no se pudo consultar el nodo.
+pub fn estado_direccion(recibio: Option<bool>) -> &'static str {
+    match recibio {
+        Some(true) => "YA RECIBIÓ FONDOS: no la reutilice",
+        Some(false) => "sin usar",
+        None => "sin consultar",
+    }
+}
+
 fn num(v: &Value) -> anyhow::Result<u64> {
     v.as_u64()
         .ok_or_else(|| anyhow::anyhow!("respuesta del nodo con un número inválido"))
@@ -537,6 +563,17 @@ pub async fn enviar(rpc: &Rpc, envio: &Envio) -> anyhow::Result<String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+
+    #[test]
+    fn estados_de_address() {
+        assert_eq!(
+            estado_direccion(Some(true)),
+            "YA RECIBIÓ FONDOS: no la reutilice"
+        );
+        assert_eq!(estado_direccion(Some(false)), "sin usar");
+        assert_eq!(estado_direccion(None), "sin consultar");
+    }
+
     use super::*;
 
     fn moneda(value: u64, height: Option<u64>, mature: bool, spent: bool) -> Moneda {

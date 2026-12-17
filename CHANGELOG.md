@@ -431,6 +431,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **Protecciones de uso de la cartera en `quantic-cli`.** `new-wallet` solo muestra la frase en
+  una terminal (con la salida redirigida se niega), borra la pantalla y pide 3 palabras al azar
+  sin eco; `--archivo` la escribe en un archivo nuevo 0600. `address` avisa si la dirección ya
+  recibió fondos (`--listar N`, `--sin-nodo`). `--token` y `QUANTIC_RPC_TOKEN` se quitan: el
+  token sale de la cookie, de `--token-archivo` (0600) o de `--pedir-token` (sin eco), y se
+  borra de la memoria. Un `--rpc` que no es de esta máquina se rechaza salvo con
+  `--rpc-remoto-sin-cifrar`, que avisa que va sin cifrar; `https://` se rechaza siempre (el
+  cliente no tiene TLS).
 - **Las llaves ML-DSA-87 y SLH-DSA se borran de la memoria al soltarlas** (opción `zeroize` de
   `ml-dsa` y `slh-dsa`; antes solo se borraban la llave Schnorr, la semilla y los nodos
   SLIP-0021). También la frase parseada (`zeroize` de `bip39`), las copias normalizadas (NFKD)

@@ -21,7 +21,8 @@ const FRASE: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 fn cli() -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_quantic-cli"));
     c.env_remove("QUANTIC_MNEMONIC")
-        .args(["--network", "regtest", "address"]);
+        // Sin consultar al nodo: estas pruebas no dependen de que haya uno corriendo.
+        .args(["--network", "regtest", "address", "--sin-nodo"]);
     c
 }
 

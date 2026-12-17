@@ -231,9 +231,16 @@ in_mempool() {
 }
 json_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
 rpc_up() { rpc "$1" getblockchaininfo; }
-W2=$($C exec -T n4 quantic-cli new-wallet)
+# Con la salida redirigida, new-wallet se niega a mostrar la frase; con --archivo la deja en
+# un archivo nuevo 0600 del tmpfs. El script la copia para volver a escribirla tras reiniciar.
+if $C exec -T n4 quantic-cli new-wallet >"$OUT/new-wallet.txt" 2>&1; then
+  die "new-wallet mostró la frase con la salida redirigida"
+fi
+grep -q "salida redirigida" "$OUT/new-wallet.txt" || die "new-wallet: $(cat "$OUT/new-wallet.txt")"
+$C exec -T n4 quantic-cli new-wallet --archivo "$(frase_en frase-nueva)" 2>/dev/null
+[ "$($C exec -T n4 stat -c %a "$(frase_en frase-nueva)")" = 600 ] || die "new-wallet --archivo sin 0600"
+W2=$($C exec -T n4 cat "$(frase_en frase-nueva)")
 [ "$(echo "$W2" | wc -w)" = 24 ] || die "new-wallet no dio 24 palabras"
-guardar_frase n4 frase-nueva "$W2"
 DEST=$(cli n4 frase-nueva address 2>/dev/null | tail -n 1)
 DEST_TQT=$($C exec -T n4 quantic-cli --network testnet address --frase-archivo "$(frase_en frase-nueva)" 2>/dev/null | tail -n 1)
 mine n3 101
@@ -270,6 +277,10 @@ wait_until 60 "n4 recibe el bloque 151" same_tip n3 n4
 saldo=$(cli n4 frase-nueva saldo --json)
 [ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo de la cartera nueva: $saldo"
 [ "$(json_field "$saldo" sin_confirmar)" = 0 ] || die "quedó saldo sin confirmar: $saldo"
+# address consulta al nodo: la 0 (DEST) ya recibió fondos, la 1 no.
+cli n4 frase-nueva address --listar 2 2>/dev/null >"$OUT/listar.txt"
+grep -qE "^ +0  $DEST  YA RECIBIÓ FONDOS" "$OUT/listar.txt" || die "address --listar: $(cat "$OUT/listar.txt")"
+grep -qE "^ +1  rqt1[0-9a-z]+  sin usar$" "$OUT/listar.txt" || die "address --listar: $(cat "$OUT/listar.txt")"
 $C restart n4 >/dev/null
 wait_until 60 "RPC de n4 después del segundo reinicio" rpc_up n4
 guardar_frase n4 frase-nueva "$W2"
@@ -288,7 +299,7 @@ cli n3 frase-prueba listar-utxo >"$OUT/utxo-n3.txt"
 grep -q "$TXID" "$OUT/historial-n3.txt" || die "el envío no figura en el historial de n3"
 # Ninguna salida de la cartera ni ningún registro muestra una frase.
 for f in "$OUT/otra-red.txt" "$OUT/cancelado.txt" "$OUT/enviar.txt" "$OUT/historial.json" \
-  "$OUT/historial-n3.txt" "$OUT/utxo-n3.txt"; do
+  "$OUT/historial-n3.txt" "$OUT/utxo-n3.txt" "$OUT/listar.txt"; do
   if grep -qF "$W2" "$f" || grep -qF "abandon abandon" "$f"; then die "una frase aparece en $f"; fi
 done
 if $C logs --no-color | grep -qF "$W2"; then die "la frase aparece en los registros de los nodos"; fi

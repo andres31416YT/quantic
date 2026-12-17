@@ -4,5 +4,6 @@
 
 pub mod cartera;
 pub mod monto;
+pub mod nueva;
 pub mod rpc;
 pub mod secreto;
