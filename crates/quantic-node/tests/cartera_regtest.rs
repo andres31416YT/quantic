@@ -247,3 +247,125 @@ async fn minar_madurar_enviar_y_confirmar() {
         "sin usar"
     );
 }
+
+/// Coinbase maduras de w1 con la punta en `tip` (todas las alturas 1..=`minadas` son suyas):
+/// madura la de la altura h si h + 100 ≤ tip + 1.
+fn maduras(tip: u64, minadas: u64) -> u64 {
+    (1..=minadas.min(tip.saturating_sub(99))).map(subsidy).sum()
+}
+
+/// Envíos con varias entradas y cambio, y sin cambio (el sobrante va a la tarifa), de punta a
+/// punta: lo que arma la cartera, lo que acepta el nodo y los saldos después de confirmar.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn varias_entradas_con_cambio_y_sin_cambio() {
+    let nodo = arrancar("entradas");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut w1 = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let mut w2 = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let a1 = w1.texto(&w1.direcciones()[0]).unwrap();
+    let a2 = w2.texto(&w2.direcciones()[0]).unwrap();
+    // Los bloques de confirmación van a un compromiso que no es de ninguna cartera.
+    let nadie =
+        quantic_wallet::address::encode(p.hrp, &quantic_primitives::Hash48([9; 48])).unwrap();
+    let cambio = |w: &Cartera, i: u32| {
+        let d = w
+            .direcciones()
+            .iter()
+            .find(|d| d.change && d.index == i)
+            .unwrap()
+            .clone();
+        (w.texto(&d).unwrap(), d.commitment)
+    };
+
+    // Punta en 103: maduran las coinbase 1 a 4, todas de 6 QTIC.
+    minar(&r, 103, &a1).await;
+    w1.historial(&r).await.unwrap();
+    let antes = cartera::saldo(&w1.monedas(&r).await.unwrap());
+    assert_eq!(antes.confirmado, maduras(103, 103));
+    assert_eq!(antes.confirmado, 4 * subsidy(1));
+
+    // 1) 13 QTIC con monedas de 6: hacen falta 3 entradas, y sobra para un cambio.
+    let monto = 2 * subsidy(1) + QTIC;
+    let a = w1.preparar_envio(&r, &a2, monto, None).await.unwrap();
+    assert_eq!(a.entradas, 3);
+    assert_eq!(a.tx.inputs.len(), 3);
+    assert_eq!(a.tx.outputs.len(), 2);
+    assert_eq!(a.monto + a.tarifa + a.cambio, 3 * subsidy(1));
+    assert_eq!(a.tarifa, a.vsize * a.tasa);
+    assert!(a.cambio >= cartera::CAMBIO_MINIMO);
+    let (dir_cambio0, c0) = cambio(&w1, 0);
+    assert_eq!(a.direccion_cambio.as_deref(), Some(dir_cambio0.as_str()));
+    assert_eq!(a.tx.outputs[1].commitment, c0);
+    assert_eq!(a.tx.outputs[1].value.0, a.cambio);
+    // Cada entrada lleva su firma híbrida (Schnorr + ML-DSA-87) y gasta una moneda distinta.
+    for i in &a.tx.inputs {
+        assert_eq!(i.witness.0[2].len(), 64 + 4_627);
+    }
+    let mut prev: Vec<_> = a.tx.inputs.iter().map(|i| i.prevout).collect();
+    prev.dedup();
+    assert_eq!(prev.len(), 3);
+    let txid_a = cartera::enviar(&r, &a).await.unwrap();
+    minar(&r, 1, &nadie).await;
+    assert_eq!(r.call("getrawmempool", vec![]).await.unwrap(), json!([]));
+
+    // w1: le queda lo maduro menos lo que salió; el cambio, confirmado y gastable.
+    let (h1, usadas) = w1.historial(&r).await.unwrap();
+    assert!(usadas.contains(&c0));
+    let mov = h1.iter().find(|m| m.txid == txid_a).unwrap();
+    assert_eq!(mov.neto(), -i128::from(a.monto + a.tarifa));
+    let s1 = cartera::saldo(&w1.monedas(&r).await.unwrap());
+    assert_eq!(s1.confirmado, maduras(104, 103) - a.monto - a.tarifa);
+    assert_eq!(s1.sin_confirmar, 0);
+    // w2 recibió 13 QTIC en una sola moneda.
+    w2.historial(&r).await.unwrap();
+    let ms2 = w2.monedas(&r).await.unwrap();
+    assert_eq!(ms2.len(), 1);
+    assert_eq!(cartera::saldo(&ms2).confirmado, monto);
+
+    // El próximo envío de w1 manda el cambio a la siguiente dirección de cambio.
+    let siguiente = w1.preparar_envio(&r, &a2, QTIC, None).await.unwrap();
+    let (dir_cambio1, _) = cambio(&w1, 1);
+    assert_eq!(
+        siguiente.direccion_cambio.as_deref(),
+        Some(dir_cambio1.as_str())
+    );
+
+    // 2) Sin cambio: w2 manda su moneda de 13 QTIC dejando 1 quanta menos que la tarifa con
+    //    cambio. Con cambio no alcanza (el cambio sería negativo); sin cambio sí, y el sobrante
+    //    va a la tarifa.
+    let prueba = w2.preparar_envio(&r, &a1, QTIC, None).await.unwrap();
+    assert_eq!(prueba.entradas, 1);
+    let tasa = prueba.tasa;
+    let tarifa_con_cambio = prueba.vsize * tasa;
+    let monto_b = monto - tarifa_con_cambio + 1;
+    let b = w2
+        .preparar_envio(&r, &a1, monto_b, Some(tasa))
+        .await
+        .unwrap();
+    assert_eq!(b.entradas, 1);
+    assert_eq!(b.tx.outputs.len(), 1);
+    assert_eq!(b.cambio, 0);
+    assert_eq!(b.direccion_cambio, None);
+    assert_eq!(b.tarifa, monto - monto_b);
+    assert!(
+        b.tarifa >= b.vsize * tasa,
+        "la tarifa paga al menos la tasa"
+    );
+    assert!(b.tarifa - b.vsize * tasa < cartera::CAMBIO_MINIMO);
+    let txid_b = cartera::enviar(&r, &b).await.unwrap();
+    minar(&r, 1, &nadie).await;
+    assert_eq!(r.call("getrawmempool", vec![]).await.unwrap(), json!([]));
+    let (h2, _) = w2.historial(&r).await.unwrap();
+    let mov = h2.iter().find(|m| m.txid == txid_b).unwrap();
+    assert_eq!(mov.neto(), -i128::from(monto));
+    assert_eq!(
+        cartera::saldo(&w2.monedas(&r).await.unwrap()),
+        cartera::Saldo::default()
+    );
+    let s1 = cartera::saldo(&w1.monedas(&r).await.unwrap());
+    assert_eq!(
+        s1.confirmado,
+        maduras(105, 103) - a.monto - a.tarifa + monto_b
+    );
+}

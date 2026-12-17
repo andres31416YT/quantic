@@ -297,6 +297,11 @@ PY
 cli n3 frase-prueba historial >"$OUT/historial-n3.txt"
 cli n3 frase-prueba listar-utxo >"$OUT/utxo-n3.txt"
 grep -q "$TXID" "$OUT/historial-n3.txt" || die "el envío no figura en el historial de n3"
+# listar-utxo: el cambio del envío (salida 1, ya confirmado y sin notas) y la línea de total.
+grep -qE "^$TXID:1  [0-9]+\.[0-9]{8} QTIC  [0-9]+ conf\.$" "$OUT/utxo-n3.txt" ||
+  die "listar-utxo no muestra el cambio $TXID:1: $(grep "$TXID" "$OUT/utxo-n3.txt")"
+tail -n 1 "$OUT/utxo-n3.txt" | grep -qE "^total: [0-9]+\.[0-9]{8} QTIC en [0-9]+ monedas; gastable ahora: [0-9]+\.[0-9]{8} QTIC$" ||
+  die "listar-utxo sin la línea de total: $(tail -n 1 "$OUT/utxo-n3.txt")"
 # Ninguna salida de la cartera ni ningún registro muestra una frase.
 for f in "$OUT/otra-red.txt" "$OUT/cancelado.txt" "$OUT/enviar.txt" "$OUT/historial.json" \
   "$OUT/historial-n3.txt" "$OUT/utxo-n3.txt" "$OUT/listar.txt"; do

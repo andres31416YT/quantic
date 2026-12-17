@@ -164,6 +164,9 @@ quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <qua
 - **Datos:** el nodo responde con `scanutxos` (recorre el UTXO) y `scanhistory` (recorre los
   bloques de la cadena activa y la mempool). Solo recibe compromisos, nunca llaves. Cuestan en
   proporción al UTXO y a la cadena; en un nodo podado `historial` falla si falta un bloque.
+- **Monedas:** `listar-utxo` muestra una por línea, `txid:vout  monto QTIC  N conf.` y, si
+  hay, notas (`sin confirmar`, `coinbase`, `inmadura`, `gastada en la mempool`), y al final
+  `total: … QTIC en N monedas; gastable ahora: … QTIC`. Con `--json`, los mismos campos.
 - **Saldo:** *confirmado* es lo gastable (maduro y sin gastar en la mempool); *inmaduro*, las
   coinbase de menos de 100 bloques; *sin confirmar*, el neto de la mempool (lo que entra menos lo
   confirmado que ya se gasta).
