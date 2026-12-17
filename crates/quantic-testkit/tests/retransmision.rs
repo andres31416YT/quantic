@@ -99,6 +99,7 @@ async fn node(connect: Vec<SocketAddr>, relay: bool, rcfg: RelayConfig) -> Node 
             mempool: mempool.clone(),
             connman: cm.clone(),
             compact: compact.clone(),
+            avisos: quantic_node::avisos::Avisos::new(&chain.lock()),
         },
         rx,
         local,

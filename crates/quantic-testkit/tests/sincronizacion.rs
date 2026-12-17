@@ -74,6 +74,7 @@ async fn node_with(params: ChainParams, connect: Vec<SocketAddr>, prune_bytes: u
             mempool: Arc::new(Mutex::new(quantic_mempool::Mempool::default())),
             connman: cm.clone(),
             compact: Default::default(),
+            avisos: quantic_node::avisos::Avisos::new(&chain.lock()),
         },
         rx,
         local,

@@ -46,6 +46,8 @@ pub struct Node {
     aux: Mutex<AuxTemplates>,
     /// Modo poda (`prune_mb` > 0): habilita `pruneblockchain`.
     pub prune: bool,
+    /// Punta publicada para `blocknotify` y `waitfor*`.
+    pub avisos: Arc<quantic_node::avisos::Avisos>,
 }
 
 impl Node {
@@ -58,7 +60,9 @@ impl Node {
         announce: mpsc::Sender<Hash48>,
         opts: NodeOptions,
     ) -> Arc<Self> {
+        let avisos = quantic_node::avisos::Avisos::new(&chain.lock());
         Arc::new(Self {
+            avisos,
             params,
             chain,
             mempool,
@@ -79,6 +83,45 @@ impl Node {
 }
 
 impl RpcBackend for Node {
+    fn call_async(&self, method: &str, params: &[Value]) -> Option<quantic_rpc::RpcFuture> {
+        use quantic_node::avisos::plazo;
+        let ms = |i: usize| -> Result<Option<u64>, RpcError> {
+            match params.get(i) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => v
+                    .as_u64()
+                    .map(Some)
+                    .ok_or_else(|| RpcError::invalid("el plazo va en milisegundos")),
+            }
+        };
+        let avisos = self.avisos.clone();
+        let f: quantic_rpc::RpcFuture = match method {
+            "waitfornewblock" => {
+                let t = ms(0).map(plazo);
+                Box::pin(async move {
+                    let tip = avisos.wait_new_block(t?).await.map_err(RpcError::invalid)?;
+                    Ok(tip.json())
+                })
+            }
+            "waitforblockheight" => {
+                let h = params
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| RpcError::invalid("falta la altura"));
+                let t = ms(1).map(plazo);
+                Box::pin(async move {
+                    let tip = avisos
+                        .wait_height(h?, t?)
+                        .await
+                        .map_err(RpcError::invalid)?;
+                    Ok(tip.json())
+                })
+            }
+            _ => return None,
+        };
+        Some(f)
+    }
+
     fn call(&self, method: &str, params: &[Value]) -> Result<Value, RpcError> {
         match method {
             "getblockchaininfo" => {
@@ -350,6 +393,7 @@ impl RpcBackend for Node {
                     ));
                 }
                 quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
+                self.avisos.tip_changed(&c);
                 self.connman.set_tip(c.height());
                 Ok(json!(true))
             }
@@ -464,6 +508,7 @@ impl Node {
             c.process_block(&b, now)
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
             quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
+            self.avisos.tip_changed(&c);
             out.push(json!(quantic_crypto::ids::block_id(&b.header).to_string()));
         }
         self.connman.set_tip(c.height());
@@ -506,6 +551,7 @@ impl Node {
             .submit(&mut c, &id, aux, unix_now())
             .map_err(RpcError::invalid)?;
         quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
+        self.avisos.tip_changed(&c);
         self.connman.set_tip(c.height());
         Ok(json!(true))
     }

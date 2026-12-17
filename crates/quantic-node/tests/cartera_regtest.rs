@@ -600,3 +600,135 @@ fn indices_con_poda_no_arranca() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// `blocknotify` con un `quanticd` real: el comando recibe el id de cada punta nueva; uno que
+/// falla no detiene el nodo. `waitfornewblock` y `waitforblockheight` esperan sin bloquear el
+/// RPC.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocknotify_y_esperas() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("quantic-avisos-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let out = d.join("hashes");
+    let script = d.join("aviso.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", out.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let nodo = arrancar_con(
+        "avisos",
+        &format!("blocknotify = ['{}', '%s']", script.display()),
+    );
+    let r = rpc(&nodo).await;
+    let a = ChainParams::regtest();
+    let dir = quantic_wallet::address::encode(a.hrp, &quantic_primitives::Hash48([3; 48])).unwrap();
+
+    // Espera larga mientras otro pedido mina: la espera devuelve la punta nueva.
+    let url = format!("http://127.0.0.1:{}", nodo.rpc_port);
+    let cookie = nodo.dir.join("datos").join("regtest").join(".cookie");
+    let token = std::fs::read_to_string(&cookie).unwrap().trim().to_string();
+    let espera = tokio::spawn({
+        let (url, token) = (url.clone(), token.clone());
+        async move {
+            Rpc::new(url, token)
+                .call("waitfornewblock", vec![json!(30_000)])
+                .await
+                .unwrap()
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // El RPC responde mientras hay una espera abierta.
+    let t = Instant::now();
+    r.call("getblockcount", vec![]).await.ok();
+    r.call("getbestblockhash", vec![]).await.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(2));
+    minar(&r, 1, &dir).await;
+    let tip = r.call("getbestblockhash", vec![]).await.unwrap();
+    let v = espera.await.unwrap();
+    assert_eq!(
+        (v["hash"].clone(), v["height"].clone()),
+        (tip.clone(), json!(1))
+    );
+    // blocknotify recibió ese id.
+    esperar("blocknotify", async || {
+        std::fs::read_to_string(&out)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| json!(l) == tip)
+    })
+    .await;
+    // waitforblockheight: una altura ya alcanzada responde enseguida; una futura vence el plazo.
+    let v = r
+        .call("waitforblockheight", vec![json!(1), json!(5_000)])
+        .await
+        .unwrap();
+    assert_eq!(v["height"], json!(1));
+    let t = Instant::now();
+    let v = r
+        .call("waitforblockheight", vec![json!(50), json!(300)])
+        .await
+        .unwrap();
+    assert_eq!(v["height"], json!(1));
+    assert!(t.elapsed() >= Duration::from_millis(250));
+    let e = r
+        .call("waitforblockheight", vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("falta la altura"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Un `blocknotify` que falla siempre no detiene el nodo ni la minería.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocknotify_que_falla_no_detiene_el_nodo() {
+    let nodo = arrancar_con("avisofalla", "blocknotify = '/bin/false %s'");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let dir = quantic_wallet::address::encode(p.hrp, &quantic_primitives::Hash48([4; 48])).unwrap();
+    for _ in 0..5 {
+        minar(&r, 2, &dir).await;
+    }
+    let info = r.call("getblockchaininfo", vec![]).await.unwrap();
+    assert_eq!(info["blocks"], json!(10));
+}
+
+/// Un `blocknotify` mal escrito (sin ruta absoluta o sin `%s`) se rechaza al arrancar.
+#[cfg(unix)]
+#[test]
+fn blocknotify_mal_escrito_no_arranca() {
+    for (cfg, msg) in [
+        ("blocknotify = 'curl %s'", "ruta absoluta"),
+        ("blocknotify = ['/bin/true']", "%s"),
+    ] {
+        let dir = std::env::temp_dir().join(format!("quantic-bn-mal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("q.toml");
+        std::fs::write(
+            &f,
+            format!(
+                "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
+                 rpc_listen = '127.0.0.1:{}'\ndnsseed = false\nfixedseeds = false\n{cfg}\n",
+                dir.join("datos").display(),
+                puerto_libre(),
+                puerto_libre()
+            ),
+        )
+        .unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_quanticd"))
+            .arg("--config")
+            .arg(&f)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{cfg}");
+        assert!(err.contains(msg), "{cfg}: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Avisos de bloques: `blocknotify`, `waitfornewblock` y `waitforblockheight`.**
+  `blocknotify` ejecuta un programa (ruta absoluta, `%s` = id del bloque) por cada punta nueva,
+  **sin shell** y con el **entorno vacío**, hasta 4 a la vez y 60 s cada uno; si las puntas
+  llegan más rápido salta a la última, y un comando que falla solo deja un aviso. Las esperas
+  largas no ocupan un hilo del servidor RPC (`RpcBackend::call_async`), tienen plazo máximo de
+  10 min y hasta 32 a la vez.
 - **Índices opcionales para exchanges: `txindex` y `addrindex`** (apagados por defecto). Con
   `txindex = true`, `getrawtransaction` encuentra cualquier tx confirmada sin el id del bloque.
   Con `addrindex = true` hay RPC nuevos `getaddressutxos`, `getaddresstxids` (con alturas
