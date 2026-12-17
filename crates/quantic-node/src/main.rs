@@ -294,7 +294,13 @@ async fn main() -> anyhow::Result<()> {
     let blocknotify = cfg
         .blocknotify
         .as_ref()
-        .map(quantic_node::avisos::Comando::parse)
+        .map(|c| quantic_node::avisos::Comando::parse("blocknotify", c))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let txnotify = cfg
+        .txnotify
+        .as_ref()
+        .map(|c| quantic_node::avisos::Comando::parse("txnotify", c))
         .transpose()
         .map_err(|e| anyhow::anyhow!(e))?;
     create_private_dir(&cfg.datadir)?;
@@ -382,6 +388,8 @@ async fn main() -> anyhow::Result<()> {
 
     let chain = Arc::new(parking_lot::Mutex::new(chain));
     let mut mp = quantic_mempool::Mempool::new(cfg.mempool_mb * 1024 * 1024);
+    // Solo con txnotify se registran las tx que entran (para avisar de las de la cartera).
+    mp.log_accepted(txnotify.is_some());
     let fee_path = cfg.datadir.join("fee_estimates.dat");
     match load_fee_estimates(&fee_path) {
         Ok(Some(e)) => *mp.estimator_mut() = e,
@@ -430,6 +438,10 @@ async fn main() -> anyhow::Result<()> {
     if let Some(cmd) = &blocknotify {
         quantic_node::avisos::spawn_blocknotify(&node.avisos, cmd.clone());
         info!(programa = %cmd.programa.display(), "blocknotify activo");
+    }
+    if let Some(cmd) = &txnotify {
+        quantic_node::avisos::spawn_txnotify(&node.avisos, cmd.clone());
+        info!(programa = %cmd.programa.display(), "txnotify activo");
     }
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
     let rpc_addr = endpoints.rpc;

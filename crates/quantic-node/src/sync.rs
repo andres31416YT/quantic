@@ -1290,8 +1290,11 @@ pub async fn run(
         };
         let (mut acts, height) = {
             let mut c = chain.lock();
-            pool::update_mempool(&mut c, &mut mempool.lock());
-            avisos.tip_changed(&c);
+            {
+                let mut mp = mempool.lock();
+                pool::update_mempool(&mut c, &mut mp);
+                avisos.despues(&c, &mut mp);
+            }
             if cfg.prune_bytes > 0 && c.tip().map(|t| t.height) != last_height {
                 match c.prune_to_size(cfg.prune_bytes) {
                     Ok(0) => {}

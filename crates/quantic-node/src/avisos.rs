@@ -68,6 +68,8 @@ impl Tip {
 pub struct Avisos {
     tip: watch::Sender<Tip>,
     esperas: AtomicUsize,
+    /// Cola de `txnotify` (solo si está configurado).
+    txs: std::sync::OnceLock<tokio::sync::mpsc::Sender<Hash48>>,
 }
 
 impl Avisos {
@@ -76,6 +78,7 @@ impl Avisos {
         Arc::new(Self {
             tip: watch::Sender::new(Tip::of(chain)),
             esperas: AtomicUsize::new(0),
+            txs: std::sync::OnceLock::new(),
         })
     }
 
@@ -87,6 +90,30 @@ impl Avisos {
             *cur = t;
             changed
         });
+    }
+
+    /// Después de cada cambio de la cadena o de la mempool: publica la punta y, con `txnotify`,
+    /// encola las tx de la cartera vigilada recién confirmadas y las que entraron en la mempool.
+    pub fn despues(&self, chain: &Chain, mp: &mut quantic_mempool::Mempool) {
+        self.tip_changed(chain);
+        let confirmadas = chain.state().take_wallet_txs();
+        let Some(cola) = self.txs.get() else {
+            return;
+        };
+        let mut ids: Vec<Hash48> = confirmadas.into_iter().map(|t| t.txid).collect();
+        for id in mp.take_accepted() {
+            if mp
+                .get(&id)
+                .is_some_and(|e| crate::vigilada::toca_la_cartera(chain, mp, &e.tx))
+            {
+                ids.push(id);
+            }
+        }
+        for id in ids {
+            if cola.try_send(id).is_err() {
+                warn!(%id, "txnotify: la cola está llena, se pierde este aviso");
+            }
+        }
     }
 
     /// Punta publicada.
@@ -160,32 +187,37 @@ pub enum ComandoToml {
 /// Comando validado.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comando {
+    /// Opción de la configuración (`blocknotify` o `txnotify`), para los mensajes.
+    pub nombre: &'static str,
     /// Programa (ruta absoluta).
     pub programa: PathBuf,
-    /// Argumentos; `%s` se reemplaza por el id del bloque.
+    /// Argumentos; `%s` se reemplaza por el id del bloque o de la tx.
     pub args: Vec<String>,
 }
 
 impl Comando {
     /// Valida el comando: no vacío, programa con ruta absoluta (no se busca en `PATH`, que el
     /// proceso no tiene) y `%s` en algún argumento.
-    pub fn parse(c: &ComandoToml) -> Result<Self, String> {
+    pub fn parse(nombre: &'static str, c: &ComandoToml) -> Result<Self, String> {
         let partes: Vec<String> = match c {
             ComandoToml::Texto(s) => s.split_whitespace().map(str::to_string).collect(),
             ComandoToml::Lista(v) => v.clone(),
         };
-        let (prog, args) = partes.split_first().ok_or("blocknotify vacío")?;
+        let (prog, args) = partes
+            .split_first()
+            .ok_or_else(|| format!("{nombre} vacío"))?;
         let programa = PathBuf::from(prog);
         if !programa.is_absolute() {
             return Err(format!(
-                "blocknotify: «{prog}» no es una ruta absoluta (el comando corre sin PATH y sin \
+                "{nombre}: «{prog}» no es una ruta absoluta (el comando corre sin PATH y sin \
                  shell)"
             ));
         }
         if !args.iter().any(|a| a.contains("%s")) {
-            return Err("blocknotify: falta «%s» (el id del bloque) en los argumentos".into());
+            return Err(format!("{nombre}: falta «%s» (el id) en los argumentos"));
         }
         Ok(Self {
+            nombre,
             programa,
             args: args.to_vec(),
         })
@@ -212,22 +244,22 @@ pub async fn ejecutar(cmd: &Comando, hash: &Hash48) -> bool {
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            warn!(programa = %cmd.programa.display(), "blocknotify no arrancó: {e}");
+            warn!(programa = %cmd.programa.display(), "{} no arrancó: {e}", cmd.nombre);
             return false;
         }
     };
     match tokio::time::timeout(TIEMPO_MAXIMO, child.wait()).await {
         Ok(Ok(s)) if s.success() => true,
         Ok(Ok(s)) => {
-            warn!(programa = %cmd.programa.display(), %s, "blocknotify terminó con error");
+            warn!(programa = %cmd.programa.display(), %s, "{} terminó con error", cmd.nombre);
             false
         }
         Ok(Err(e)) => {
-            warn!(programa = %cmd.programa.display(), "blocknotify: {e}");
+            warn!(programa = %cmd.programa.display(), "{}: {e}", cmd.nombre);
             false
         }
         Err(_) => {
-            warn!(programa = %cmd.programa.display(), "blocknotify tardó demasiado: se mata");
+            warn!(programa = %cmd.programa.display(), "{} tardó demasiado: se mata", cmd.nombre);
             let _ = child.kill().await;
             false
         }
@@ -259,6 +291,32 @@ pub fn spawn_blocknotify(avisos: &Avisos, cmd: Comando) -> tokio::task::JoinHand
     })
 }
 
+/// Avisos de `txnotify` en cola como mucho.
+pub const MAX_COLA_TX: usize = 10_000;
+
+/// Tarea de `txnotify`: el comando por cada tx de la cartera vigilada que entra en la mempool y
+/// otra vez cuando se confirma, como mucho [`MAX_PROCESOS`] a la vez. Con la cola llena (más de
+/// [`MAX_COLA_TX`]) se pierden avisos, con un mensaje en el registro.
+pub fn spawn_txnotify(avisos: &Avisos, cmd: Comando) -> Option<tokio::task::JoinHandle<()>> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Hash48>(MAX_COLA_TX);
+    avisos.txs.set(tx).ok()?;
+    let permisos = Arc::new(Semaphore::new(MAX_PROCESOS));
+    let cmd = Arc::new(cmd);
+    Some(tokio::spawn(async move {
+        while let Some(id) = rx.recv().await {
+            let Ok(permiso) = permisos.clone().acquire_owned().await else {
+                break;
+            };
+            let cmd = cmd.clone();
+            tokio::spawn(async move {
+                let ok = ejecutar(&cmd, &id).await;
+                debug!(%id, ok, "txnotify");
+                drop(permiso);
+            });
+        }
+    }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -267,7 +325,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn comando_sin_shell_y_con_ruta_absoluta() {
-        let c = Comando::parse(&ComandoToml::Texto("/usr/bin/curl -s http://x/%s".into())).unwrap();
+        let c = Comando::parse(
+            "blocknotify",
+            &ComandoToml::Texto("/usr/bin/curl -s http://x/%s".into()),
+        )
+        .unwrap();
         assert_eq!(c.programa, PathBuf::from("/usr/bin/curl"));
         let h = Hash48([0xab; 48]);
         assert_eq!(
@@ -275,11 +337,14 @@ mod tests {
             vec!["-s".to_string(), format!("http://x/{h}")]
         );
         // Lista: un argumento con espacios o caracteres de shell pasa tal cual.
-        let c = Comando::parse(&ComandoToml::Lista(vec![
-            "/bin/prog".into(),
-            "a b; rm -rf /".into(),
-            "%s".into(),
-        ]))
+        let c = Comando::parse(
+            "blocknotify",
+            &ComandoToml::Lista(vec![
+                "/bin/prog".into(),
+                "a b; rm -rf /".into(),
+                "%s".into(),
+            ]),
+        )
         .unwrap();
         assert_eq!(c.args_para(&h)[0], "a b; rm -rf /");
         for mal in [
@@ -288,7 +353,7 @@ mod tests {
             ComandoToml::Texto("curl %s".into()),
             ComandoToml::Texto("/bin/prog sin-hash".into()),
         ] {
-            assert!(Comando::parse(&mal).is_err(), "{mal:?}");
+            assert!(Comando::parse("blocknotify", &mal).is_err(), "{mal:?}");
         }
     }
 
@@ -384,10 +449,10 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cmd = Comando::parse(&ComandoToml::Lista(vec![
-            script.display().to_string(),
-            "%s".into(),
-        ]))
+        let cmd = Comando::parse(
+            "blocknotify",
+            &ComandoToml::Lista(vec![script.display().to_string(), "%s".into()]),
+        )
         .unwrap();
         let h = Hash48([0xcd; 48]);
         assert!(ejecutar(&cmd, &h).await);
@@ -395,9 +460,14 @@ mod tests {
         let env = std::fs::read_to_string(d.join("out.env")).unwrap();
         assert!(!env.contains("HOME=") && !env.contains("CARGO"), "{env}");
         // Falla o no existe: false, sin pánico.
-        let falla = Comando::parse(&ComandoToml::Texto("/bin/false %s".into())).unwrap();
+        let falla =
+            Comando::parse("blocknotify", &ComandoToml::Texto("/bin/false %s".into())).unwrap();
         assert!(!ejecutar(&falla, &h).await);
-        let no_existe = Comando::parse(&ComandoToml::Texto("/no/existe/prog %s".into())).unwrap();
+        let no_existe = Comando::parse(
+            "blocknotify",
+            &ComandoToml::Texto("/no/existe/prog %s".into()),
+        )
+        .unwrap();
         assert!(!ejecutar(&no_existe, &h).await);
         // Con la tarea: cada punta nueva llega al comando.
         let mut c = cadena();

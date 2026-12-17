@@ -640,3 +640,26 @@ fn padre_minado_solo_devuelve_la_propina_al_hijo() {
     assert_eq!(ce.tip, ce.fee - BASE * ce.vsize);
     assert_eq!(mp.select(usize::MAX, BASE), vec![c]);
 }
+
+/// El registro de aceptadas (para `txnotify`) está apagado por defecto; encendido, da cada
+/// aceptada una vez y no las rechazadas.
+#[test]
+fn registro_de_aceptadas() {
+    let v = view(3);
+    let mut mp = Mempool::default();
+    let a = spend(&[(op(0), COIN)], 1, fee(2));
+    let ida = mp.accept(a, &v, &ctx()).unwrap();
+    assert!(mp.take_accepted().is_empty(), "apagado no registra");
+    mp.log_accepted(true);
+    let b = spend(&[(op(1), COIN)], 1, fee(2));
+    let idb = mp.accept(b, &v, &ctx()).unwrap();
+    let low = spend(&[(op(2), COIN)], 1, VS / 2);
+    assert!(mp.accept(low, &v, &ctx()).is_err());
+    assert_eq!(mp.take_accepted(), vec![idb]);
+    assert!(mp.take_accepted().is_empty());
+    assert_ne!(ida, idb);
+    mp.log_accepted(false);
+    let c = spend(&[(op(2), COIN)], 1, fee(2));
+    mp.accept(c, &v, &ctx()).unwrap();
+    assert!(mp.take_accepted().is_empty());
+}

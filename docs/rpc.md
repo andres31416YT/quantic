@@ -26,6 +26,16 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `createrawtransaction` | `[{"txid", "vout", "sequence"?}, …]`, salidas, [locktime] | tx sin firmar en hex (versión 1). Salidas: `[{"dirección": quanta}, …]` (en ese orden) o `{"dirección": quanta, …}` (en orden alfabético de dirección). Montos en quanta, enteros y mayores que 0; direcciones de la red del nodo; hasta 1000 entradas y 1000 salidas, sin entradas repetidas. No comprueba fondos |
 | `createqpsbt` | los de `createrawtransaction` | QPSBT en hex para firmar fuera (`quantic-cli firmar`). Cada entrada tiene que estar en el UTXO o en la mempool, con su bloque guardado (no podado). Las salidas no pueden sumar más que las entradas; lo que sobra es la tarifa |
 | `decodeqpsbt` | QPSBT en hex | `tx`, `inputs` (txid, vout, valor, dirección, compromiso; ruta, hoja y prueba si vienen), `outputs`, `total_in`, `total_out`, `fee`, `size_estimated`, `vsize_estimated` y `feerate_estimated` de la tx ya firmada |
+| `importaddresses` | direcciones, [etiqueta], [reescanear: `true`] | agrega direcciones a la cartera vigilada (sin llaves): una lista (textos u objetos `{"address", "change", "index", "account"}`), el objeto de `quantic-cli address --exportar` o la ruta absoluta de ese archivo en la máquina del nodo; hasta 100 000 por llamada. Las ya vigiladas no cambian. Reescanear recorre la cadena (rápido con `addrindex`); con poda, falla si faltan bloques. Devuelve `imported`, `already_watched`, `rescanned` y `watched` |
+| `getnewaddress` | [etiqueta] | la próxima dirección de recepción importada que no se entregó ni recibió nada (y la marca entregada). Error si no queda ninguna; con menos del 10 % libres, aviso en el registro y en `getwalletinfo` |
+| `getwalletinfo` | – | `watch_only: true`, `private_keys: false`, `addresses`, `receive_addresses`, `receive_free`, `given` y `warning` si quedan pocas libres |
+| `getbalance` | [minconf: 1] | saldo en quanta: salidas maduras sin gastar (ni en la cadena ni en la mempool) con al menos `minconf` confirmaciones (0 = también las de la mempool). Las coinbase inmaduras no cuentan |
+| `listunspent` | [minconf: 1], [maxconf: 9999999] | salidas sin gastar: `txid`, `vout`, `address`, `label`, `amount`, `confirmations`, `coinbase`, `spendable` (madura) y `path` si se sabe |
+| `getreceivedbyaddress` | dirección, [minconf: 1] | lo recibido por una dirección vigilada (sin coinbase inmaduras) |
+| `listreceivedbyaddress` | [minconf: 1], [incluir vacías: `false`] | por dirección: `address`, `label`, `amount`, `confirmations` y `txids` |
+| `gettransaction` | txid | una tx de la cartera: `amount` (neto, sin la tarifa), `fee` (si todas las entradas son de la cartera), `confirmations`, `blockhash`, `blockheight`, `blockindex`, `in_mempool`, `details` y `hex` |
+| `listtransactions` | [etiqueta: `"*"`], [cantidad: 10], [salto: 0] | las filas más recientes, de la más vieja a la más nueva: `category` (`receive`, `send`, `generate`, `immature`), `amount`, `address`, `label`, `vout`, `confirmations`, `blockhash`… |
+| `listsinceblock` | [id de bloque], [confirmaciones objetivo: 1] | `transactions` (en bloques después de ese en la cadena activa, y en la mempool), `removed` (de bloques de una rama abandonada entre ese bloque y la cadena activa), `lastblock` (para la próxima llamada) y `safemode` |
 | `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Sin `addrindex` recorre todo el UTXO; con él, solo esos compromisos. Para la cartera de `quantic-cli` |
 | `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Sin `addrindex` recorre todos los bloques de la cadena activa (en un nodo podado falla si falta alguno); con él, solo los registros de esos compromisos, con la misma respuesta |
 | `getaddressutxos` | lista de direcciones de la red (hasta 1.000) | monedas confirmadas sin gastar, en orden de la cadena: `address`, `txid`, `vout`, `value`, `height`, `confirmations`, `coinbase`, `mature`. Necesita `addrindex` |
@@ -115,4 +125,37 @@ desconocidas, una entrada de datos por entrada, sin entradas repetidas ni testig
 - **Tamaño:** cada entrada firmada con la hoja A lleva unos 7 KB de testigo (llave ML-DSA-87 de
   2 592 B y firma de 4 627 B, más Schnorr), unos 1 900 vB. Una tx de 50 entradas mide unos
   95 000 vB, cerca del tope de 100 000 de la política.
+
+## Cartera vigilada (solo vigilancia)
+
+El nodo sigue direcciones sin tener llaves: solo sus compromisos, una etiqueta y la ruta en la
+cartera. Para gastar se arma un QPSBT y se firma fuera (sección anterior).
+
+```sh
+# En la máquina de la frase: 10 000 direcciones de recepción, sin secretos.
+quantic-cli --network testnet address --listar 10000 --exportar depositos.json
+# En el nodo (la ruta es de la máquina del nodo):
+quantic-cli --network testnet rpc importaddresses '"/srv/quantic/depositos.json"' '"depositos"'
+quantic-cli --network testnet rpc getnewaddress '"cliente-42"'
+quantic-cli --network testnet rpc listsinceblock '"<lastblock de la llamada anterior>"'
+```
+
+- **Guardado:** columna propia (`wallet`) en la base de la cadena. Los movimientos se escriben
+  y se borran en el mismo lote atómico que cada bloque, así que una reorganización los deshace
+  igual que al UTXO, y no hay que reescanear. Etiquetas y entregadas se guardan aparte.
+- **Reorganizaciones:** `listsinceblock` con el `lastblock` de la llamada anterior devuelve en
+  `removed` las tx de los bloques que salieron de la cadena activa; si vuelven a confirmarse,
+  aparecen otra vez en `transactions`. Acreditar solo con al menos `max_reorg_depth + 1` = 21
+  confirmaciones, y nunca con `safemode: true`.
+- **Costo:** cada consulta recorre las direcciones vigiladas y la mempool; con cientos de miles
+  de direcciones, conviene `addrindex` y consultar con `listsinceblock`, que lee solo lo nuevo.
+- **`txnotify`:** como `blocknotify` (sin shell, entorno vacío, ruta absoluta, 4 procesos a la vez
+  y 60 s cada uno), con `%s` = txid, para cada tx que paga a una dirección vigilada o gasta una
+  salida vigilada: al entrar en la mempool y otra vez en cada bloque que la confirma. Hasta
+  10 000 avisos en cola; con la cola llena se pierden avisos (con un mensaje en el registro), así
+  que `listsinceblock` sigue siendo la fuente de verdad.
+
+```toml
+txnotify = ["/usr/local/bin/aviso-tx", "%s"]
+```
 

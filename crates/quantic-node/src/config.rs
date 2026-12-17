@@ -53,6 +53,9 @@ pub struct Config {
     /// Comando por cada punta nueva, sin shell y con el entorno vacío: `["/ruta/prog", "%s"]`
     /// o `"/ruta/prog %s"` (`%s` = id del bloque). Ver `docs/rpc.md`.
     pub blocknotify: Option<quantic_node::avisos::ComandoToml>,
+    /// Comando por cada tx de la cartera vigilada (al entrar en la mempool y al confirmarse),
+    /// con las mismas reglas que `blocknotify` (`%s` = txid).
+    pub txnotify: Option<quantic_node::avisos::ComandoToml>,
 }
 
 impl Default for Config {
@@ -76,6 +79,7 @@ impl Default for Config {
             txindex: false,
             addrindex: false,
             blocknotify: None,
+            txnotify: None,
         }
     }
 }
