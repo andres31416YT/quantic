@@ -20,6 +20,8 @@ type HmacSha512 = Hmac<Sha512>;
 #[derive(Clone)]
 pub struct Node(Zeroizing<[u8; 64]>);
 
+impl zeroize::ZeroizeOnDrop for Node {}
+
 fn hmac_sha512(key: &[u8], parts: &[&[u8]]) -> Zeroizing<[u8; 64]> {
     // HMAC acepta llaves de cualquier largo: `new_from_slice` no falla.
     let mut mac = <HmacSha512 as KeyInit>::new_from_slice(key)

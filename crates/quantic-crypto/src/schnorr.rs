@@ -12,6 +12,9 @@ pub const SIG_LEN: usize = 64;
 /// Llave privada Schnorr.
 pub struct SecretKey(SigningKey);
 
+// `k256` borra el escalar al soltar `SigningKey`.
+impl zeroize::ZeroizeOnDrop for SecretKey {}
+
 impl SecretKey {
     /// Desde 32 bytes (derivados con KMAC256 en la cartera).
     pub fn from_bytes(b: &[u8; 32]) -> Result<Self, CryptoError> {

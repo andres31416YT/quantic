@@ -19,6 +19,9 @@ pub const SIG_LEN: usize = 4627;
 /// Llave privada; se guarda solo la semilla de 32 bytes (se borra de memoria al soltarse).
 pub struct SecretKey(SigningKey<MlDsa87>);
 
+// `ml-dsa` con `zeroize` borra la semilla y la llave expandida al soltar `SigningKey`.
+impl zeroize::ZeroizeOnDrop for SecretKey {}
+
 impl SecretKey {
     /// Desde la semilla ξ de 32 bytes (FIPS 204, ML-DSA.KeyGen_internal).
     pub fn from_seed(seed: &[u8; 32]) -> Self {

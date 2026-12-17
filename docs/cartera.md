@@ -133,7 +133,9 @@ Si `QUANTIC_MNEMONIC` está definida y no se pasó el flag, se ignora con un avi
 BIP-39 (opcional, la «palabra 25») se pide sin eco con `--contrasena` o se lee de un archivo
 0600 con `--contrasena-archivo`; sin ninguno de los dos es vacía. Otra contraseña da otra
 cartera: si se olvida, los fondos no se recuperan con la frase sola. La frase y la contraseña
-se borran de la memoria al terminar.
+se borran de la memoria al terminar, igual que la semilla, los nodos SLIP-0021 y las llaves
+Schnorr, ML-DSA-87 y SLH-DSA (`ZeroizeOnDrop`; `crates/quantic-crypto/tests/borrado_de_memoria.rs`
+y `crates/quantic-wallet/tests/borrado_de_memoria.rs` no compilan si alguna deja de borrarse).
 
 ```text
 quantic-cli --network regtest saldo         [--cuenta N] [--json]

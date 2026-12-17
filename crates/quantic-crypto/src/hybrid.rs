@@ -40,6 +40,9 @@ pub struct SecretKey {
     pub mldsa: mldsa::SecretKey,
 }
 
+// Las dos partes se borran al soltarse.
+impl zeroize::ZeroizeOnDrop for SecretKey {}
+
 fn digest(pk: &PublicKey, msg: &[u8]) -> [u8; 48] {
     tagged(TAG, &[&pk.schnorr, &pk.mldsa, msg]).0
 }

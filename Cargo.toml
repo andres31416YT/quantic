@@ -44,8 +44,8 @@ quantic-testkit    = { path = "crates/quantic-testkit", version = "0.1.0" }
 quantic-ckp        = { path = "crates/quantic-ckp", version = "0.1.0" }
 
 # --- criptografía (versiones fijadas; cambios solo con revisión de seguridad) ---
-ml-dsa           = "=0.1.2"     # FIPS 204, RustCrypto
-slh-dsa          = "=0.2.0"     # FIPS 205, RustCrypto
+ml-dsa           = { version = "=0.1.2", features = ["zeroize"] }     # FIPS 204, RustCrypto; zeroize: borra la llave al soltarla
+slh-dsa          = { version = "=0.2.0", features = ["zeroize"] }     # FIPS 205, RustCrypto; zeroize: borra la llave al soltarla
 ml-kem           = "=0.3.4"     # FIPS 203, RustCrypto
 k256             = { version = "=0.14.0", default-features = false, features = ["schnorr", "arithmetic"] }
 x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["zeroize", "static_secrets"] }
@@ -66,7 +66,7 @@ serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml       = "1"
 bech32     = "0.12"
-bip39      = "3"
+bip39      = { version = "3", features = ["zeroize"] }   # zeroize: la frase (`Mnemonic`) se borra al soltarla
 rayon      = "1.12"
 tokio      = { version = "1.54", features = ["full"] }
 axum       = "0.8"

@@ -431,6 +431,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **Las llaves ML-DSA-87 y SLH-DSA se borran de la memoria al soltarlas** (opción `zeroize` de
+  `ml-dsa` y `slh-dsa`; antes solo se borraban la llave Schnorr, la semilla y los nodos
+  SLIP-0021). También la frase parseada (`zeroize` de `bip39`), las copias normalizadas (NFKD)
+  de la frase y de la contraseña, que `bip39` dejaba en un `String` sin borrar, y la frase que
+  devuelve `Wallet::generate`, ahora en `Zeroizing`. Pruebas en tiempo de compilación: si una
+  biblioteca pierde la opción o un tipo con secretos deja de borrarse, no compila.
 - **La frase de la cartera ya no se lee del entorno por defecto.** `quantic-cli` (`address`,
   `saldo`, `listar-utxo`, `historial`, `enviar`) la pide **sin eco** en la terminal, o la lee
   con `--frase-archivo` de un archivo del usuario con permisos 0600 (o 0400), y se niega con
