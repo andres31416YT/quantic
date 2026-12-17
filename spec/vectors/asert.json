@@ -9079,5 +9079,646 @@
     "1a009424"
    ]
   }
- ]
+ ],
+ "hora_futura": {
+  "descripcion": "Un nodo acepta un bloque de esa altura si su hora va como mucho `adelanto` segundos por delante de su reloj (120 s en la fase de arranque, 600 s después; regtest siempre 600 s).",
+  "casos": [
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 1,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2159,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2160,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 2161,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2161,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2161,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2161,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 2161,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "mainnet",
+    "altura": 10000,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 10000,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 10000,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 10000,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "mainnet",
+    "altura": 10000,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 1,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2159,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 119,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 120,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 121,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 300,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 600,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2160,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 2161,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2161,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2161,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2161,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 2161,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "testnet",
+    "altura": 10000,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 10000,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 10000,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 10000,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "testnet",
+    "altura": 10000,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 1,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 1,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 1,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 1,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 1,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 2,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 2159,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2159,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2159,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2159,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2159,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 2160,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2160,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2160,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2160,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2160,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 2161,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2161,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2161,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2161,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 2161,
+    "adelanto": 601,
+    "acepta": false
+   },
+   {
+    "red": "regtest",
+    "altura": 10000,
+    "adelanto": 0,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 10000,
+    "adelanto": 300,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 10000,
+    "adelanto": 599,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 10000,
+    "adelanto": 600,
+    "acepta": true
+   },
+   {
+    "red": "regtest",
+    "altura": 10000,
+    "adelanto": 601,
+    "acepta": false
+   }
+  ]
+ }
 }

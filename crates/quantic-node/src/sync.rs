@@ -120,6 +120,9 @@ pub enum Action {
 const MAX_BLOCKS_PER_GETDATA: usize = 16;
 /// Encabezados que no encadenan antes de cortar al par.
 const MAX_UNCONNECTING: u32 = 10;
+/// Tras un encabezado con hora futura para nuestro reloj (`TimeTooNew`, `Step::Future`), se le
+/// vuelven a pedir los encabezados al par pasado este tiempo, sin castigo.
+const FUTURE_RETRY: Duration = Duration::from_secs(30);
 /// Encabezados por anuncio; con más se anuncia por `inv`.
 const MAX_ANNOUNCE_HEADERS: usize = 8;
 /// Bloques por encima de la punta que se piden compactos (fuera de IBD).
@@ -154,6 +157,9 @@ struct Peer {
     unconnecting: u32,
     presync: Option<Presync>,
     headers_asked: Option<Instant>,
+    /// Mandó un encabezado con hora futura para nuestro reloj: se le vuelven a pedir los
+    /// encabezados a esta hora.
+    retry_headers: Option<Instant>,
     /// Altura del checkpoint más alto que sabemos que tiene.
     checkpoint: Option<u64>,
     /// Nodo podado (`NODE_NETWORK_LIMITED` sin `NODE_NETWORK`): solo tiene los últimos
@@ -630,8 +636,22 @@ impl Sync {
         }
     }
 
+    /// Hora futura para el reloj local: no es falta del par (puede ser nuestro reloj).
+    fn is_future(e: &ChainError) -> bool {
+        matches!(e, ChainError::Invalid(BlockError::TimeTooNew))
+    }
+
+    /// Lo deja para más tarde: sin castigo, se le vuelven a pedir los encabezados en
+    /// [`FUTURE_RETRY`].
+    fn defer_future(peer: &mut Peer, addr: SocketAddr, now: Instant) {
+        debug!(%addr, "encabezado con hora futura para el reloj local; se reintenta");
+        peer.presync = None;
+        peer.retry_headers = Some(now + FUTURE_RETRY);
+    }
+
     fn punish_for(addr: SocketAddr, e: &ChainError) -> Option<Action> {
         match e {
+            ChainError::Invalid(BlockError::TimeTooNew) => None,
             ChainError::Invalid(BlockError::BadMerkle) => {
                 Some(Action::Disconnect(addr, "bloque alterado".into()))
             }
@@ -673,11 +693,19 @@ impl Sync {
                     peer.presync = None;
                     vec![Action::Punish(addr, why.into())]
                 }
+                Step::Future => {
+                    Self::defer_future(peer, addr, now);
+                    Vec::new()
+                }
                 Step::Release(hs, more) => {
                     let mut out = Vec::new();
                     for h in &hs {
                         match chain.accept_header(&h.header, h.aux_pow.as_ref(), now_unix) {
                             Ok(id) => Self::set_best_known(chain, peer, id),
+                            Err(e) if Self::is_future(&e) => {
+                                Self::defer_future(peer, addr, now);
+                                return out;
+                            }
                             Err(e) => {
                                 peer.presync = None;
                                 out.extend(Self::punish_for(addr, &e));
@@ -763,6 +791,10 @@ impl Sync {
                     peer.presync = None;
                     vec![Action::Punish(addr, why.into())]
                 }
+                Step::Future => {
+                    Self::defer_future(peer, addr, now);
+                    Vec::new()
+                }
                 _ => {
                     peer.presync = None;
                     Vec::new()
@@ -773,6 +805,14 @@ impl Sync {
         for h in &v {
             match chain.accept_header(&h.header, h.aux_pow.as_ref(), now_unix) {
                 Ok(id) => last = Some(id),
+                Err(e) if Self::is_future(&e) => {
+                    // Lo anterior del lote quedó guardado.
+                    if let Some(id) = last {
+                        Self::set_best_known(chain, peer, id);
+                    }
+                    Self::defer_future(peer, addr, now);
+                    return Vec::new();
+                }
                 Err(e) => return Self::punish_for(addr, &e).into_iter().collect(),
             }
         }
@@ -838,6 +878,12 @@ impl Sync {
                 }
             }
             Err(e) => {
+                if Self::is_future(&e)
+                    && let Some(p) = self.peers.get_mut(&addr)
+                {
+                    // Llega también por bloques compactos, sin el `Instant` del bucle.
+                    Self::defer_future(p, addr, Instant::now());
+                }
                 out.extend(Self::punish_for(addr, &e));
                 return out;
             }
@@ -982,6 +1028,20 @@ impl Sync {
         for addr in slow {
             out.push(Action::Disconnect(addr, "lento o atascado".into()));
             self.on_disconnect(addr);
+        }
+        // Encabezados con hora futura: ya pasó el plazo, se vuelven a pedir.
+        let due: Vec<SocketAddr> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.retry_headers.is_some_and(|t| now >= t))
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in due {
+            if let Some(p) = self.peers.get_mut(&addr) {
+                p.retry_headers = None;
+                p.headers_done = false;
+            }
+            out.extend(self.ask_headers(chain, addr, now));
         }
         out.extend(self.next_headers_peer(chain, now));
         out.extend(self.request_blocks(chain, now));
@@ -1724,6 +1784,57 @@ mod tests {
             t,
         );
         assert!(matches!(acts.first(), Some(Action::Punish(..))));
+    }
+
+    /// Un encabezado con hora futura para nuestro reloj no castiga al par (puede ser nuestro
+    /// reloj): no se guarda, y pasado `FUTURE_RETRY` se le vuelven a pedir los encabezados.
+    /// Con el reloj ya al día, entra. Lo mismo si llega como bloque entero.
+    #[test]
+    fn hora_futura_no_castiga_y_se_reintenta() {
+        let t = Instant::now();
+        let mut src = chain();
+        let adelanto = quantic_consensus::validation::MAX_FUTURE_SECS + 1;
+        let b = src
+            .mine_regtest_block(Hash48([1; 48]), NOW + adelanto)
+            .unwrap();
+        src.process_block(&b, NOW + adelanto).unwrap();
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&c, addr(1), &info(), NOW, t);
+        s.on_message(&mut c, addr(1), Message::Headers(Vec::new()), NOW, t);
+        let acts = s.on_message(&mut c, addr(1), headers(std::slice::from_ref(&b)), NOW, t);
+        assert!(
+            !acts
+                .iter()
+                .any(|a| matches!(a, Action::Punish(..) | Action::Disconnect(..))),
+            "{acts:?}"
+        );
+        let id = ids::block_id(&b.header);
+        assert!(c.entry(&id).is_none(), "no se guarda");
+        let acts = s.on_message(&mut c, addr(1), Message::Block(Box::new(b.clone())), NOW, t);
+        assert!(
+            acts.iter().all(|a| !matches!(a, Action::Punish(..))),
+            "{acts:?}"
+        );
+        let pide = |acts: &[Action]| {
+            sends_to(acts, addr(1))
+                .iter()
+                .any(|m| matches!(m, Message::GetHeaders(_)))
+        };
+        assert!(!pide(
+            &s.tick(&c, t + FUTURE_RETRY - Duration::from_secs(1))
+        ));
+        let acts = s.tick(&c, t + FUTURE_RETRY + Duration::from_secs(1));
+        assert!(pide(&acts), "{acts:?}");
+        // El par contesta cuando nuestro reloj ya llegó.
+        s.on_message(
+            &mut c,
+            addr(1),
+            headers(std::slice::from_ref(&b)),
+            NOW + adelanto,
+            t + FUTURE_RETRY,
+        );
+        assert!(c.entry(&id).is_some());
     }
 
     #[test]

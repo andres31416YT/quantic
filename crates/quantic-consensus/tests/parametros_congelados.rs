@@ -6,7 +6,8 @@
 #![allow(clippy::unwrap_used)]
 
 use quantic_consensus::{
-    ChainParams, Network, emission, fees, genesis, lanzamiento, validation::MAX_FUTURE_SECS,
+    ChainParams, Network, emission, fees, genesis, lanzamiento,
+    validation::{MAX_FUTURE_SECS, MAX_FUTURE_SECS_LAUNCH, max_future_secs},
 };
 use quantic_crypto::slhdsa;
 use quantic_primitives::Amount;
@@ -163,4 +164,13 @@ fn constantes_de_consenso() {
     );
     assert_eq!(fees::MIN_BASE_FEE, 1, "S10");
     assert_eq!(MAX_FUTURE_SECS, 600, "S11: 10 min");
+    // Fase de arranque de ASERT (16-dic-2026): 2 min hasta el bloque 2 160; 10 min desde el 2 161.
+    assert_eq!(MAX_FUTURE_SECS_LAUNCH, 120);
+    for p in [ChainParams::mainnet(), ChainParams::testnet()] {
+        let n = p.network;
+        assert_eq!(max_future_secs(&p, 1), 120, "{n:?}");
+        assert_eq!(max_future_secs(&p, 2_160), 120, "{n:?}");
+        assert_eq!(max_future_secs(&p, 2_161), 600, "{n:?}");
+    }
+    assert_eq!(max_future_secs(&ChainParams::regtest(), 1), 600);
 }

@@ -8,7 +8,8 @@
 use std::fmt::Write as _;
 
 use quantic_consensus::{
-    ChainParams, Network, emission, fees, genesis, lanzamiento, validation::MAX_FUTURE_SECS,
+    ChainParams, Network, emission, fees, genesis, lanzamiento,
+    validation::{MAX_FUTURE_SECS, MAX_FUTURE_SECS_LAUNCH},
 };
 use quantic_primitives::Amount;
 use quantic_wallet::policy::ConfirmationPolicy;
@@ -340,6 +341,14 @@ fn main() {
             "Adelanto máximo del reloj",
             format!("{} s", MAX_FUTURE_SECS),
             "S11",
+        ),
+        (
+            "Adelanto máximo en la fase de arranque",
+            format!(
+                "{} s (bloques 1 a `asert_launch_height`)",
+                MAX_FUTURE_SECS_LAUNCH
+            ),
+            "dificultad-inicial.md (16-dic-2026)",
         ),
         (
             "Reemplazo por tarifa",

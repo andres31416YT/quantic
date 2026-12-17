@@ -725,4 +725,20 @@ fn vectores_de_asert() {
         }
         assert_eq!(h as usize, esperados.len(), "{nombre}");
     }
+    // Adelanto máximo de la hora de un bloque según su altura: `max_future_secs`, el límite que
+    // aplican `check_header`, la presincronización y `submitauxblock` (que los tres coinciden lo
+    // comprueba `hora_futura_arranque.rs`).
+    use quantic_consensus::validation::max_future_secs;
+    let casos = v["hora_futura"]["casos"].as_array().unwrap();
+    assert_eq!(casos.len(), 106);
+    for c in casos {
+        let p = ChainParams::from_name(c["red"].as_str().unwrap()).unwrap();
+        let altura = c["altura"].as_u64().unwrap();
+        let adelanto = c["adelanto"].as_u64().unwrap();
+        assert_eq!(
+            adelanto <= max_future_secs(&p, altura),
+            c["acepta"].as_bool().unwrap(),
+            "{c}"
+        );
+    }
 }

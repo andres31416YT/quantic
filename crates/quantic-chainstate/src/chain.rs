@@ -1546,14 +1546,45 @@ mod tests {
         let b = child(&c, &g, T0 + 10_000, 1, 0);
         assert!(matches!(
             c.accept_block(&b, T0 + 10_000 - 601),
-            Err(ChainError::Invalid(BlockError::BadTime))
+            Err(ChainError::Invalid(BlockError::TimeTooNew))
         ));
+        // No queda marcado: con el reloj al día, entra.
+        assert!(c.entry(&ids::block_id(&b.header)).is_none());
+        c.process_block(&b, T0 + 10_000 - 600).unwrap();
+        assert_eq!(c.height(), 1);
         let mut bad = child(&c, &g, T0 + 120, 1, 0);
         bad.header.bits = 0x1d00_ffff;
         assert!(matches!(
             c.accept_header(&bad.header, None, T0 + 1_000),
             Err(ChainError::Invalid(BlockError::BadBits))
         ));
+    }
+
+    /// Hora ≤ MTP: inválido siempre (y se marca).
+    #[test]
+    fn hora_no_posterior_a_la_mtp_es_invalida() {
+        let (mut c, _) = open();
+        let g = c.tip().unwrap().id;
+        let mut b = child(&c, &g, T0 + 120, 1, 0);
+        b.header.time = T0;
+        assert!(matches!(
+            c.accept_header(&b.header, None, T0 + 1_000),
+            Err(ChainError::Invalid(BlockError::BadTime))
+        ));
+    }
+
+    /// La hora futura se mira solo al aceptar el encabezado. Si después el reloj retrocede,
+    /// conectar el bloque no la vuelve a mirar: nunca lo marca como inválido.
+    #[test]
+    fn reloj_que_retrocede_no_marca_el_bloque() {
+        let (mut c, _) = open();
+        let g = c.tip().unwrap().id;
+        let b = child(&c, &g, T0 + 10_000, 1, 0);
+        let id = c.accept_block(&b, T0 + 10_000).unwrap();
+        let r = c.activate_best_chain(T0 + 10_000 - 601).unwrap();
+        assert!(r.failed.is_empty());
+        assert!(!c.entry(&id).unwrap().failed());
+        assert_eq!(c.tip().unwrap().id, id);
     }
 
     #[test]
