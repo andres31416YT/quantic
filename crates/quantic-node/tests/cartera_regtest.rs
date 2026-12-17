@@ -117,8 +117,8 @@ async fn minar_madurar_enviar_y_confirmar() {
     let nodo = arrancar("e2e");
     let r = rpc(&nodo).await;
     let p = ChainParams::regtest();
-    let mut w1 = Cartera::new(p.clone(), FRASE_1, 0).unwrap();
-    let mut w2 = Cartera::new(p.clone(), FRASE_2, 0).unwrap();
+    let mut w1 = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let mut w2 = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
     let a1 = w1.texto(&w1.direcciones()[0]).unwrap();
     let a2 = w2.texto(&w2.direcciones()[0]).unwrap();
 

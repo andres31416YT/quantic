@@ -5,3 +5,4 @@
 pub mod cartera;
 pub mod monto;
 pub mod rpc;
+pub mod secreto;

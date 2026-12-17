@@ -77,6 +77,10 @@ parking_lot = "0.13"
 rocksdb    = { version = "0.25", default-features = false, features = ["lz4", "zstd"] }
 reqwest    = { version = "0.13", default-features = false, features = ["json"] }
 anyhow     = "1"
+# Frase, contraseña y token pedidos sin eco por la terminal (lee de /dev/tty, no de stdin).
+rpassword  = "7.5"
+# Dueño de un archivo secreto (`geteuid`) sin `unsafe`.
+rustix     = { version = "1", default-features = false, features = ["std", "process"] }
 ruint      = "1.20"   # >= 1.20: RUSTSEC-2026-0220 (flags de desplazamiento)
 # DNS: semillas con DNSSEC (cliente) y servidor autoritativo del sembrador. Backend `ring`
 # (Apache-2.0/ISC); se evita aws-lc-rs por su licencia OpenSSL.

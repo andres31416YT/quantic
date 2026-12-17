@@ -191,9 +191,15 @@ pub struct Cartera {
 }
 
 impl Cartera {
-    /// Abre la cartera de `phrase` (24 palabras) en la red `params`.
-    pub fn new(params: ChainParams, phrase: &str, account: u32) -> anyhow::Result<Self> {
-        let wallet = Wallet::from_mnemonic(phrase, "")?;
+    /// Abre la cartera de `phrase` (24 palabras) y la contraseña BIP-39 `passphrase` (vacía si
+    /// no hay) en la red `params`.
+    pub fn new(
+        params: ChainParams,
+        phrase: &str,
+        passphrase: &str,
+        account: u32,
+    ) -> anyhow::Result<Self> {
+        let wallet = Wallet::from_mnemonic(phrase, passphrase)?;
         let mut c = Self {
             params,
             wallet,
@@ -596,7 +602,7 @@ mod tests {
                      abandon abandon abandon abandon abandon abandon abandon abandon abandon \
                      abandon abandon abandon abandon abandon art";
         let p = ChainParams::regtest();
-        let c = Cartera::new(p.clone(), frase, 0).unwrap();
+        let c = Cartera::new(p.clone(), frase, "", 0).unwrap();
         assert_eq!(c.direcciones().len(), 2 * GAP as usize);
         let w = Wallet::from_mnemonic(frase, "").unwrap();
         let k = w
@@ -614,6 +620,17 @@ mod tests {
         let todas: HashSet<Hash48> = c.direcciones().iter().map(|d| d.commitment).collect();
         assert_eq!(todas.len(), 2 * GAP as usize);
         assert!(c.texto(d).unwrap().starts_with("rqt1"));
-        assert!(Cartera::new(p, "una frase que no es", 0).is_err());
+        assert!(Cartera::new(p.clone(), "una frase que no es", "", 0).is_err());
+        // Con contraseña BIP-39, otra cartera: la de `Wallet::from_mnemonic(frase, contraseña)`.
+        let c2 = Cartera::new(p.clone(), frase, "TREZOR", 0).unwrap();
+        let k2 = Wallet::from_mnemonic(frase, "TREZOR")
+            .unwrap()
+            .keys(
+                &WalletPath::receive(p.bip44_coin_type, 0, 0).unwrap(),
+                p.recovery_params,
+            )
+            .unwrap();
+        assert_eq!(c2.direcciones()[0].commitment, commitment(&k2));
+        assert!(!todas.contains(&c2.direcciones()[0].commitment));
     }
 }

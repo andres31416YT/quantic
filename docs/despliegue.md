@@ -47,7 +47,7 @@ Un nodo en su máquina:
 ```sh
 cargo build --release -p quantic-node -p quantic-cli
 target/release/quanticd --network regtest &        # datos en ~/.quantic/regtest/
-ADDR=$(QUANTIC_MNEMONIC="<24 palabras de prueba>" target/release/quantic-cli --network regtest address)
+ADDR=$(target/release/quantic-cli --network regtest address)   # pide la frase de prueba sin eco
 target/release/quantic-cli --network regtest rpc generatetoaddress 10 "\"$ADDR\""
 target/release/quantic-cli --network regtest rpc getblockchaininfo
 ```

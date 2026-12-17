@@ -74,8 +74,7 @@ En otra terminal:
 ```bash
 quantic-cli() { target/release/quantic-cli "$@"; }
 quantic-cli new-wallet                         # frase de 24 palabras de PRUEBA (en regtest no vale nada)
-export QUANTIC_MNEMONIC="<las 24 palabras>"
-ADDR=$(quantic-cli --network regtest address)  # rqt1…; la ruta sale por stderr
+ADDR=$(quantic-cli --network regtest address)  # pide la frase sin eco; rqt1…; la ruta sale por stderr
 quantic-cli --network regtest rpc generatetoaddress 10 "\"$ADDR\""
 quantic-cli --network regtest rpc getblockchaininfo   # altura ("blocks": 10), punta, tarifa base
 quantic-cli --network regtest rpc getpeerinfo         # pares
@@ -141,8 +140,7 @@ token RPC se renueva en cada arranque y solo lo puede leer su usuario (0600).
 
 ```bash
 quantic-cli new-wallet                                  # crea una frase de 24 palabras
-export QUANTIC_MNEMONIC="…"                             # la frase solo va en el entorno
-quantic-cli --network regtest address --account 0 --index 0
+quantic-cli --network regtest address --account 0 --index 0   # pide la frase sin eco
 quantic-cli --network regtest saldo                     # confirmado, inmaduro y sin confirmar
 quantic-cli --network regtest listar-utxo               # monedas, confirmadas y en la mempool
 quantic-cli --network regtest historial                 # movimientos de la cartera
@@ -152,6 +150,11 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
 
 - **La frase de 24 palabras va en papel**, nunca en un archivo, una foto ni la nube. Quien la
   tenga controla los fondos. `new-wallet` solo la muestra; no guarda nada.
+- **De dónde sale la frase:** por defecto se pide **sin eco** en la terminal (nunca por la
+  entrada estándar). Sin terminal, `--frase-archivo <ruta>` (solo Unix) la lee de un archivo
+  suyo con permisos **0600** (o 0400) y se niega con cualquier otro. `QUANTIC_MNEMONIC` solo se
+  usa con `--frase-del-entorno-para-pruebas`, con un aviso. `--contrasena` pide la contraseña
+  BIP-39 sin eco (`--contrasena-archivo`, igual que la frase); otra contraseña es otra cartera.
 - `address` deriva con SLIP-0021/SLIP-0027 ([`docs/cartera.md`](docs/cartera.md)): el HRP sale
   de `--network` (`qt`, `tqt`, `rqt`), o de `--hrp`, que tiene que coincidir con la red.
 - `saldo`, `listar-utxo`, `historial` y `enviar` (`--cuenta`, `--json`) no guardan nada: derivan

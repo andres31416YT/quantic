@@ -6,6 +6,7 @@ use quantic_cli::{
     cartera::{self, Cartera, Envio},
     monto::{format_qtic, format_signed, parse_qtic},
     rpc::Rpc,
+    secreto::{self, FuenteContrasena, FuenteFrase},
 };
 use quantic_consensus::{ChainParams, Network};
 use quantic_wallet::{Wallet, WalletPath, address, builder::commitment};
@@ -39,7 +40,7 @@ enum Cmd {
     Rpc { method: String, params: Vec<String> },
     /// Crea una cartera nueva y muestra la frase de 24 palabras (anótela en papel).
     NewWallet,
-    /// Muestra la dirección `index` de una frase (lee la frase de QUANTIC_MNEMONIC).
+    /// Muestra la dirección `index` de una frase (pedida sin eco, o de `--frase-archivo`).
     /// Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/"0"/índice` (SLIP-0027, `docs/cartera.md`);
     /// la moneda sale de la red (`--network` o `--hrp`: 9733 en mainnet, 1 en testnet y regtest). La ruta se
     /// imprime en stderr y la dirección en stdout.
@@ -51,8 +52,10 @@ enum Cmd {
         /// HRP: qt, tqt o rqt. Si falta, el de `--network`. Si no coincide con `--network`, falla.
         #[arg(long)]
         hrp: Option<String>,
+        #[command(flatten)]
+        s: FraseArgs,
     },
-    /// Saldo de la cartera de QUANTIC_MNEMONIC: confirmado (gastable), inmaduro (coinbase de
+    /// Saldo de la cartera: confirmado (gastable), inmaduro (coinbase de
     /// menos de 100 bloques) y sin confirmar (neto de la mempool).
     Saldo {
         #[command(flatten)]
@@ -82,6 +85,51 @@ enum Cmd {
     },
 }
 
+/// De dónde salen la frase y la contraseña BIP-39. Por defecto, la frase se pide sin eco en la
+/// terminal y no hay contraseña.
+#[derive(clap::Args)]
+struct FraseArgs {
+    /// Lee la frase de este archivo (solo Unix). Tiene que ser suyo y con permisos 0600 (o
+    /// 0400); si no, se niega.
+    #[arg(long, value_name = "RUTA")]
+    frase_archivo: Option<PathBuf>,
+    /// SOLO PARA PRUEBAS: lee la frase de QUANTIC_MNEMONIC (con un aviso). El entorno lo ven
+    /// los procesos hijos y /proc/<pid>/environ.
+    #[arg(long, conflicts_with = "frase_archivo")]
+    frase_del_entorno_para_pruebas: bool,
+    /// Pide la contraseña BIP-39 (la «palabra 25») sin eco. Otra contraseña da otra cartera.
+    #[arg(long)]
+    contrasena: bool,
+    /// Lee la contraseña BIP-39 de este archivo (solo Unix, permisos 0600 o 0400).
+    #[arg(long, value_name = "RUTA", conflicts_with = "contrasena")]
+    contrasena_archivo: Option<PathBuf>,
+}
+
+impl FraseArgs {
+    fn fuente(&self) -> FuenteFrase {
+        match (&self.frase_archivo, self.frase_del_entorno_para_pruebas) {
+            (Some(p), _) => FuenteFrase::Archivo(p.clone()),
+            (None, true) => FuenteFrase::EntornoDePruebas,
+            (None, false) => FuenteFrase::Terminal,
+        }
+    }
+
+    fn fuente_contrasena(&self) -> FuenteContrasena {
+        match (&self.contrasena_archivo, self.contrasena) {
+            (Some(p), _) => FuenteContrasena::Archivo(p.clone()),
+            (None, true) => FuenteContrasena::Terminal,
+            (None, false) => FuenteContrasena::Ninguna,
+        }
+    }
+
+    /// Frase y contraseña, borradas de la memoria al soltarlas. Nunca se imprimen.
+    fn leer(&self) -> anyhow::Result<(Zeroizing<String>, Zeroizing<String>)> {
+        let f = secreto::frase(&self.fuente())?;
+        let c = secreto::contrasena(&self.fuente_contrasena())?;
+        Ok((f, c))
+    }
+}
+
 #[derive(clap::Args)]
 struct CarteraArgs {
     /// Cuenta (la misma de `address --account`).
@@ -90,6 +138,8 @@ struct CarteraArgs {
     /// Salida en JSON (para scripts).
     #[arg(long)]
     json: bool,
+    #[command(flatten)]
+    s: FraseArgs,
 }
 
 /// Red pedida: `--network`, o la del `--hrp` (para que `address --hrp rqt` siga sirviendo sola),
@@ -156,11 +206,12 @@ async fn main() -> anyhow::Result<()> {
             index,
             account,
             hrp,
+            s,
         } => {
             let params = pick_network(cli.network.as_deref(), hrp.as_deref())?;
             let hrp = params.hrp;
-            let phrase = std::env::var("QUANTIC_MNEMONIC")?;
-            let w = Wallet::from_mnemonic(&phrase, "")?;
+            let (frase, contrasena) = s.leer()?;
+            let w = Wallet::from_mnemonic(&frase, &contrasena)?;
             let path = WalletPath::receive(params.bip44_coin_type, account, index)?;
             // Hoja de recuperación estándar de la red (S6).
             let k = w.keys(&path, params.recovery_params)?;
@@ -220,13 +271,6 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Frase de QUANTIC_MNEMONIC, borrada de la memoria al soltarla. Nunca se imprime.
-fn frase() -> anyhow::Result<Zeroizing<String>> {
-    std::env::var("QUANTIC_MNEMONIC")
-        .map(Zeroizing::new)
-        .map_err(|_| anyhow::anyhow!("defina QUANTIC_MNEMONIC con la frase de 24 palabras"))
-}
-
 /// Pide «si» por la entrada estándar.
 fn confirmar(e: &Envio) -> anyhow::Result<bool> {
     eprintln!("Resumen del envío:");
@@ -273,7 +317,10 @@ async fn cartera_cmd(
     let net = pick_network(network.as_deref(), None)?;
     let json_out = args.json;
     let rpc = Rpc::for_network(&net, url, token, &datadir)?;
-    let mut w = Cartera::new(net.clone(), &frase()?, args.cuenta)?;
+    let mut w = {
+        let (frase, contrasena) = args.s.leer()?;
+        Cartera::new(net.clone(), &frase, &contrasena, args.cuenta)?
+    };
     match accion {
         Accion::Saldo => {
             w.historial(&rpc).await?;

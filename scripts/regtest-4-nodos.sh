@@ -101,12 +101,23 @@ heal() {
   rpc n4 addnode "\"$(ip n1):29733\"" '"onetry"' >/dev/null
 }
 
+# guardar_frase <nodo> <nombre> <frase>: deja la frase en /tmp/.<nombre> del contenedor (tmpfs en
+# memoria: no queda en el volumen del nodo y se va con el contenedor), con permisos 0600. Pasa por la entrada estándar: nunca por los argumentos ni por el entorno de
+# un proceso (`docker exec -e` la pondría en los argumentos de `docker`, visibles con `ps`).
+guardar_frase() {
+  printf '%s\n' "$3" | $C exec -T "$1" sh -c 'umask 077 && cat > "/tmp/.$0"' "$2"
+  [ "$($C exec -T "$1" stat -c %a "/tmp/.$2")" = 600 ] || die "la frase de $1 no quedó en 0600"
+}
+# Archivo de la frase dentro del contenedor.
+frase_en() { echo "/tmp/.$1"; }
+
 echo "== Construyendo y levantando 4 nodos"
 $C build
 $C up -d
 for n in n1 n2 n3 n4; do wait_until 60 "RPC de $n" rpc "$n" getconnectioncount; done
-ADDR=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli --network regtest address | tail -n 1)
-ADDR2=$($C exec -T -e QUANTIC_MNEMONIC="$MNEMONIC" n1 quantic-cli --network regtest address --hrp rqt --index 1 | tail -n 1)
+for n in n1 n3; do guardar_frase "$n" frase-prueba "$MNEMONIC"; done
+ADDR=$($C exec -T n1 quantic-cli --network regtest address --frase-archivo "$(frase_en frase-prueba)" | tail -n 1)
+ADDR2=$($C exec -T n1 quantic-cli --network regtest address --hrp rqt --index 1 --frase-archivo "$(frase_en frase-prueba)" | tail -n 1)
 [ "$ADDR" != "$ADDR2" ] || die "las dos direcciones de minado son iguales"
 for pair in "n1 n2" "n2 n3" "n3 n4" "n4 n1"; do
   # shellcheck disable=SC2086
@@ -207,12 +218,13 @@ at_height n4 49 || die "n4 no está en 49"
 [ "$(best n4)" = "$hash" ] || die "la punta de n4 no es el bloque fusionado"
 ok "bloque minado por fusión en n3 (49) aceptado y propagado a n4"
 echo "== Cartera y mempool persistente (reinicios con RocksDB)"
-# cli <nodo> <frase> [args...]: quantic-cli de cartera con la frase en el entorno (nunca en args).
+# cli <nodo> <nombre de la frase> <comando> [args...]: quantic-cli de cartera con la frase de
+# `guardar_frase` (archivo 0600; nunca en los argumentos ni en el entorno).
 cli() {
-  local n=$1 frase=$2
-  shift 2
-  $C exec -T -e QUANTIC_MNEMONIC="$frase" "$n" \
-    quantic-cli --network regtest --datadir /home/quantic/.quantic "$@"
+  local n=$1 frase=$2 cmd=$3
+  shift 3
+  $C exec -T "$n" quantic-cli --network regtest --datadir /home/quantic/.quantic \
+    "$cmd" --frase-archivo "$(frase_en "$frase")" "$@"
 }
 in_mempool() {
   rpc "$1" getrawmempool | python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' "$2"
@@ -221,27 +233,31 @@ json_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.ar
 rpc_up() { rpc "$1" getblockchaininfo; }
 W2=$($C exec -T n4 quantic-cli new-wallet)
 [ "$(echo "$W2" | wc -w)" = 24 ] || die "new-wallet no dio 24 palabras"
-DEST=$(cli n4 "$W2" address 2>/dev/null | tail -n 1)
-DEST_TQT=$($C exec -T -e QUANTIC_MNEMONIC="$W2" n4 quantic-cli --network testnet address 2>/dev/null | tail -n 1)
+guardar_frase n4 frase-nueva "$W2"
+DEST=$(cli n4 frase-nueva address 2>/dev/null | tail -n 1)
+DEST_TQT=$($C exec -T n4 quantic-cli --network testnet address --frase-archivo "$(frase_en frase-nueva)" 2>/dev/null | tail -n 1)
 mine n3 101
 wait_until 90 "n4 sigue a n3 (altura 150)" same_tip n3 n4
-saldo=$(cli n3 "$MNEMONIC" saldo --json)
+saldo=$(cli n3 frase-prueba saldo --json)
 [ "$(json_field "$saldo" confirmado)" -gt 150000000 ] || die "sin saldo gastable: $saldo"
-if cli n3 "$MNEMONIC" enviar "$DEST_TQT" 1 </dev/null >"$OUT/otra-red.txt" 2>&1; then
+if cli n3 frase-prueba enviar "$DEST_TQT" 1 </dev/null >"$OUT/otra-red.txt" 2>&1; then
   die "aceptó una dirección de testnet en regtest"
 fi
 grep -q "es de testnet" "$OUT/otra-red.txt" || die "mensaje sin la red: $(cat "$OUT/otra-red.txt")"
-if echo no | cli n3 "$MNEMONIC" enviar "$DEST" 1.5 >"$OUT/cancelado.txt" 2>&1; then
+if echo no | cli n3 frase-prueba enviar "$DEST" 1.5 >"$OUT/cancelado.txt" 2>&1; then
   die "envió sin la confirmación"
 fi
 [ "$(json_field "$(rpc n3 getmempoolinfo)" size)" = 0 ] || die "quedó algo en la mempool sin confirmar"
 ok "dirección de otra red rechazada; sin «si» no se envía nada"
-TXID=$(echo si | cli n3 "$MNEMONIC" enviar "$DEST" 1.5 2>"$OUT/enviar.txt" | tail -n 1)
+TXID=$(echo si | cli n3 frase-prueba enviar "$DEST" 1.5 2>"$OUT/enviar.txt" | tail -n 1)
 [[ "$TXID" =~ ^[0-9a-f]{96}$ ]] || die "enviar no devolvió un txid: $TXID $(cat "$OUT/enviar.txt")"
 wait_until 30 "la tx llega a la mempool de n4" in_mempool n4 "$TXID"
 ok "enviados 1.5 QTIC de n3 a una cartera nueva de n4 ($TXID)"
 $C restart n4 >/dev/null
 wait_until 60 "RPC de n4 después de reiniciar" rpc_up n4
+# /tmp es tmpfs: el reinicio borró la frase. Se comprueba y se vuelve a escribir.
+! $C exec -T n4 test -e "$(frase_en frase-nueva)" || die "la frase sobrevivió al reinicio de n4"
+guardar_frase n4 frase-nueva "$W2"
 # Los registros traen colores ANSI entre el campo y su valor: se quitan antes de buscar.
 logs_n4() { $C logs --no-color n4 | sed 's/\x1b\[[0-9;]*m//g'; }
 logs_n4 | grep "mempool.dat recargada" | tail -n 1 | grep -q "aceptadas=1" ||
@@ -251,14 +267,15 @@ ok "n4 reinició con la tx en mempool.dat: recargada y revalidada contra su UTXO
 rpc n4 addnode "\"$(ip n3):29733\"" '"onetry"' >/dev/null
 mine n3 1
 wait_until 60 "n4 recibe el bloque 151" same_tip n3 n4
-saldo=$(cli n4 "$W2" saldo --json)
+saldo=$(cli n4 frase-nueva saldo --json)
 [ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo de la cartera nueva: $saldo"
 [ "$(json_field "$saldo" sin_confirmar)" = 0 ] || die "quedó saldo sin confirmar: $saldo"
 $C restart n4 >/dev/null
 wait_until 60 "RPC de n4 después del segundo reinicio" rpc_up n4
-saldo=$(cli n4 "$W2" saldo --json)
+guardar_frase n4 frase-nueva "$W2"
+saldo=$(cli n4 frase-nueva saldo --json)
 [ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo después de reiniciar: $saldo"
-cli n4 "$W2" historial --json >"$OUT/historial.json"
+cli n4 frase-nueva historial --json >"$OUT/historial.json"
 python3 - "$OUT/historial.json" "$TXID" <<'PY'
 import json, sys
 h = json.load(open(sys.argv[1]))
@@ -266,8 +283,8 @@ ok = len(h) == 1 and h[0]["txid"] == sys.argv[2] and h[0]["received"] == 1500000
 if not (ok and h[0]["height"] == 151):
     sys.exit(f"historial inesperado: {h}")
 PY
-cli n3 "$MNEMONIC" historial >"$OUT/historial-n3.txt"
-cli n3 "$MNEMONIC" listar-utxo >"$OUT/utxo-n3.txt"
+cli n3 frase-prueba historial >"$OUT/historial-n3.txt"
+cli n3 frase-prueba listar-utxo >"$OUT/utxo-n3.txt"
 grep -q "$TXID" "$OUT/historial-n3.txt" || die "el envío no figura en el historial de n3"
 # Ninguna salida de la cartera ni ningún registro muestra una frase.
 for f in "$OUT/otra-red.txt" "$OUT/cancelado.txt" "$OUT/enviar.txt" "$OUT/historial.json" \

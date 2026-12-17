@@ -112,8 +112,8 @@ Las frases de los vectores son públicas: **nunca se deben usar con fondos reale
 ## Uso
 
 ```text
-QUANTIC_MNEMONIC="…" quantic-cli address --hrp qt --account 0 --index 0
-QUANTIC_MNEMONIC="…" quantic-cli address --hrp tqt --index 3
+quantic-cli address --hrp qt --account 0 --index 0          # pide la frase sin eco
+quantic-cli address --hrp tqt --index 3 --frase-archivo ~/.frase-pruebas   # archivo 0600
 ```
 
 En Rust: `Wallet::keys(&WalletPath::receive(params.bip44_coin_type, cuenta, índice)?, params.recovery_params)`.
@@ -121,7 +121,19 @@ En Rust: `Wallet::keys(&WalletPath::receive(params.bip44_coin_type, cuenta, índ
 ## Cartera en la línea de comandos
 
 `quantic-cli` tiene una cartera de referencia que no guarda nada en disco: todo sale de la frase
-(en `QUANTIC_MNEMONIC`, nunca en un argumento) y del nodo.
+y del nodo. La frase nunca va en un argumento:
+
+| Fuente | Cómo | Cuándo |
+|---|---|---|
+| Terminal (por defecto) | sin eco, desde `/dev/tty` (Unix) o la consola (Windows); nunca de la entrada estándar | uso normal |
+| `--frase-archivo <ruta>` | archivo normal (no un enlace), del usuario, permisos **0600 o 0400**; con otros permisos se niega | sin terminal (scripts, contenedores); solo Unix |
+| `--frase-del-entorno-para-pruebas` | `QUANTIC_MNEMONIC`, con un aviso | solo pruebas: el entorno lo heredan los hijos y se lee en `/proc/<pid>/environ` |
+
+Si `QUANTIC_MNEMONIC` está definida y no se pasó el flag, se ignora con un aviso. La contraseña
+BIP-39 (opcional, la «palabra 25») se pide sin eco con `--contrasena` o se lee de un archivo
+0600 con `--contrasena-archivo`; sin ninguno de los dos es vacía. Otra contraseña da otra
+cartera: si se olvida, los fondos no se recuperan con la frase sola. La frase y la contraseña
+se borran de la memoria al terminar.
 
 ```text
 quantic-cli --network regtest saldo         [--cuenta N] [--json]
