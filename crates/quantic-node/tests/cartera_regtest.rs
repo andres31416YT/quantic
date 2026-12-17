@@ -905,8 +905,12 @@ async fn cartera_vigilada_deposito_reorg_y_coinbase() {
     let d = std::env::temp_dir().join(format!("quantic-vigilada-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
+    #[cfg(unix)]
     let txs = d.join("txs");
-    let extra = if cfg!(unix) {
+    // txnotify con un script de shell: solo en Unix (cfg, no cfg!: PermissionsExt no existe en
+    // Windows).
+    #[cfg(unix)]
+    let extra = {
         use std::os::unix::fs::PermissionsExt;
         let script = d.join("tx.sh");
         std::fs::write(
@@ -916,9 +920,9 @@ async fn cartera_vigilada_deposito_reorg_y_coinbase() {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         format!("txnotify = ['{}', '%s']", script.display())
-    } else {
-        String::new()
     };
+    #[cfg(not(unix))]
+    let extra = String::new();
     let a = arrancar_con("vig-a", &extra);
     let ra = rpc(&a).await;
     let b = arrancar_con("vig-b", &format!("connect = ['127.0.0.1:{}']", a.p2p_port));
