@@ -88,7 +88,9 @@ impl RpcBackend for Node {
                     "blocks": c.tip().map(|t| t.height),
                     "bestblockhash": c.tip().map(|t| t.id.to_string()),
                     "chainwork": c.tip().map(|t| format!("{:x}", t.chainwork)),
-                    "headers": c.index().len(),
+                    // Altura del mejor encabezado válido (puede ir por delante de `blocks`
+                    // mientras se descargan los cuerpos), no la cantidad de encabezados.
+                    "headers": c.best_header().map(|e| e.height),
                     "safe_mode": c.safe_mode().is_some(),
                     "base_fee": Self::base_fee(&c),
                     "pruned": self.prune,
@@ -825,6 +827,63 @@ mod tests {
 
     fn err(r: Result<Value, RpcError>) -> String {
         format!("{:?}", r.unwrap_err())
+    }
+
+    /// `headers` es la altura del mejor encabezado, no cuántos hay (antes daba altura + 1).
+    #[tokio::test]
+    async fn getblockchaininfo_headers_es_la_altura_del_mejor_encabezado() {
+        let (n, _) = node(0, false);
+        let v = call(&n, "getblockchaininfo", json!([])).unwrap();
+        assert_eq!(
+            (v["blocks"].clone(), v["headers"].clone()),
+            (json!(0), json!(0))
+        );
+
+        let (n, _) = node(5, false);
+        let v = call(&n, "getblockchaininfo", json!([])).unwrap();
+        assert_eq!(
+            (v["blocks"].clone(), v["headers"].clone()),
+            (json!(5), json!(5))
+        );
+
+        // Un encabezado sin su bloque: `headers` va uno por delante de `blocks`.
+        let now = unix_now();
+        let b6 = {
+            let c = n.chain.lock();
+            c.mine_regtest_block_with(commitment(&keys()), Vec::new(), now)
+                .unwrap()
+        };
+        n.chain.lock().accept_header(&b6.header, None, now).unwrap();
+        let v = call(&n, "getblockchaininfo", json!([])).unwrap();
+        assert_eq!(
+            (v["blocks"].clone(), v["headers"].clone()),
+            (json!(5), json!(6))
+        );
+
+        // Una rama más corta (encabezado sobre el bloque 3) no cambia el mejor encabezado,
+        // aunque ahora haya 7 encabezados además del génesis.
+        // Se toma el encabezado del bloque 4 (padre: el 3), se cambia la hora y se vuelve a
+        // buscar el nonce: otro encabezado válido sobre el bloque 3.
+        let mut corta = {
+            let c = n.chain.lock();
+            let id = c.hash_at(4).unwrap();
+            c.index().get(&id).unwrap().header.clone()
+        };
+        corta.time += 1;
+        let target = quantic_consensus::pow::target_from_bits(corta.bits).unwrap();
+        while !quantic_consensus::pow::meets_target(
+            &quantic_crypto::hash::sha256d(&corta.to_bytes()),
+            target,
+        ) {
+            corta.nonce += 1;
+        }
+        n.chain.lock().accept_header(&corta, None, now).unwrap();
+        assert_eq!(n.chain.lock().index().len(), 8);
+        let v = call(&n, "getblockchaininfo", json!([])).unwrap();
+        assert_eq!(
+            (v["blocks"].clone(), v["headers"].clone()),
+            (json!(5), json!(6))
+        );
     }
 
     #[tokio::test]

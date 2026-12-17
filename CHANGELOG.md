@@ -347,6 +347,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **`getblockchaininfo`: `headers` es la altura del mejor encabezado válido**, no la cantidad
+  de encabezados del índice (daba la altura + 1 contando el génesis, y además contaba las ramas
+  laterales). Ahora es igual a `blocks` cuando el nodo está sincronizado.
 - **Seguridad: doble gasto de una salida gastada en su mismo bloque.** `ChainState::apply_block`
   borraba las monedas gastadas y después escribía en el UTXO **todas** las salidas del bloque.
   Una salida creada y gastada en el mismo bloque quedaba viva y se podía gastar otra vez en un
