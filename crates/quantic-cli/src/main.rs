@@ -154,11 +154,22 @@ enum Cmd {
         #[command(flatten)]
         c: CarteraArgs,
     },
-    /// Envía `monto` QTIC (hasta 8 decimales) a una dirección de la red. Muestra el resumen y
-    /// pide confirmación («si») antes de enviar.
+    /// Envía `monto` QTIC (hasta 8 decimales) a una dirección de la red, o a varias en una sola
+    /// tx con `--a dirección=monto` (repetido) o `--csv archivo` (`dirección,monto` por línea).
+    /// Muestra el resumen y pide confirmación («si») antes de enviar.
     Enviar {
-        destino: String,
-        monto: String,
+        /// Destino (con `monto`). Para varios, `--a` o `--csv`.
+        #[arg(required_unless_present_any = ["a", "csv"], requires = "monto")]
+        destino: Option<String>,
+        /// Monto en QTIC.
+        #[arg(requires = "destino")]
+        monto: Option<String>,
+        /// Otro destino: `dirección=monto` (se puede repetir).
+        #[arg(long, value_name = "DIRECCIÓN=MONTO", conflicts_with = "destino")]
+        a: Vec<String>,
+        /// Destinos de un CSV: `dirección,monto` por línea (hasta 1000; `#` comenta).
+        #[arg(long, value_name = "RUTA", conflicts_with = "destino")]
+        csv: Option<PathBuf>,
         /// Tarifa total en quanta por vbyte (base + propina). Si falta: la de `estimatefee 6`
         /// o, sin datos, la mínima. Nunca menos que la mínima.
         #[arg(long)]
@@ -424,14 +435,27 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Enviar {
             destino,
             monto,
+            a,
+            csv,
             tarifa,
             c,
         } => {
-            let a = Accion::Enviar {
-                destino,
-                monto,
-                tarifa,
+            let destinos = match (destino, monto) {
+                (Some(d), Some(m)) => {
+                    vec![(d, parse_qtic(&m).map_err(|e| anyhow::anyhow!(e))?)]
+                }
+                _ => {
+                    let texto = match &csv {
+                        Some(p) => Some(std::fs::read_to_string(p).map_err(|e| {
+                            anyhow::anyhow!("no se pudo leer {}: {e}", p.display())
+                        })?),
+                        None => None,
+                    };
+                    cartera::leer_destinos(&a, texto.as_deref())?
+                }
             };
+            anyhow::ensure!(!destinos.is_empty(), "sin destinos");
+            let a = Accion::Enviar { destinos, tarifa };
             cartera_cmd(a, c, cli.network, &cli.r).await?
         }
         Cmd::Firmar {
@@ -624,8 +648,19 @@ fn new_wallet(archivo: Option<PathBuf>) -> anyhow::Result<()> {
 /// Pide «si» por la entrada estándar.
 fn confirmar(e: &Envio) -> anyhow::Result<bool> {
     eprintln!("Resumen del envío:");
-    eprintln!("  destino:  {}", e.destino);
-    eprintln!("  monto:    {} QTIC", format_qtic(e.monto));
+    if e.destinos.len() == 1 {
+        eprintln!("  destino:  {}", e.destino);
+        eprintln!("  monto:    {} QTIC", format_qtic(e.monto));
+    } else {
+        for (d, m) in &e.destinos {
+            eprintln!("  destino:  {} QTIC a {d}", format_qtic(*m));
+        }
+        eprintln!(
+            "  total:    {} QTIC a {} destinos",
+            format_qtic(e.monto),
+            e.destinos.len()
+        );
+    }
     eprintln!(
         "  tarifa:   {} QTIC ({} quanta/vB × {} vB)",
         format_qtic(e.tarifa),
@@ -650,8 +685,7 @@ enum Accion {
     ListarUtxo,
     Historial,
     Enviar {
-        destino: String,
-        monto: String,
+        destinos: Vec<(String, u64)>,
         tarifa: Option<u64>,
     },
 }
@@ -741,13 +775,8 @@ async fn cartera_cmd(
                 }
             }
         }
-        Accion::Enviar {
-            destino,
-            monto,
-            tarifa,
-        } => {
-            let monto = parse_qtic(&monto).map_err(|e| anyhow::anyhow!(e))?;
-            let e = w.preparar_envio(&rpc, &destino, monto, tarifa).await?;
+        Accion::Enviar { destinos, tarifa } => {
+            let e = w.preparar_envio_varios(&rpc, &destinos, tarifa).await?;
             if !confirmar(&e)? {
                 anyhow::bail!("cancelado: no se envió nada");
             }

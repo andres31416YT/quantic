@@ -424,6 +424,7 @@ impl RpcBackend for Node {
             | "listreceivedbyaddress"
             | "gettransaction"
             | "listtransactions"
+            | "walletcreatefundedqpsbt"
             | "listsinceblock" => {
                 use quantic_node::vigilada as v;
                 let c = self.chain.lock();
@@ -435,6 +436,7 @@ impl RpcBackend for Node {
                     "listreceivedbyaddress" => v::list_received_by_address(&c, &mp, params),
                     "gettransaction" => v::get_transaction(&c, &mp, params),
                     "listtransactions" => v::list_transactions(&c, &mp, params),
+                    "walletcreatefundedqpsbt" => v::wallet_create_funded_qpsbt(&c, &mp, params),
                     _ => v::list_since_block(&c, &mp, params),
                 }
                 .map_err(RpcError::invalid)

@@ -30,6 +30,47 @@ use crate::rpc::Rpc;
 pub const GAP: u32 = 20;
 /// Un cambio menor que esto (en quanta) no se crea: va a la tarifa.
 pub const CAMBIO_MINIMO: u64 = 1_000;
+/// Destinos de `enviar`: cada `--a dirección=monto` y cada línea `dirección,monto` del CSV
+/// (montos en QTIC, hasta 8 decimales; se saltan las líneas vacías, las que empiezan con `#` y
+/// una primera línea de encabezado `direccion,monto`). No decodifica las direcciones: eso lo
+/// hace el envío, con la red.
+pub fn leer_destinos(a: &[String], csv: Option<&str>) -> anyhow::Result<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    let par = |s: &str, sep: char, donde: &str| -> anyhow::Result<(String, u64)> {
+        let (d, m) = s
+            .split_once(sep)
+            .ok_or_else(|| anyhow::anyhow!("{donde}: se espera dirección{sep}monto"))?;
+        let m = crate::monto::parse_qtic(m.trim()).map_err(|e| anyhow::anyhow!("{donde}: {e}"))?;
+        Ok((d.trim().to_string(), m))
+    };
+    for x in a {
+        out.push(par(x, '=', &format!("--a {x}"))?);
+    }
+    if let Some(c) = csv {
+        for (i, l) in c.lines().enumerate() {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                continue;
+            }
+            let enc = l.to_lowercase();
+            if i == 0
+                && (enc.starts_with("direccion,")
+                    || enc.starts_with("dirección,")
+                    || enc.starts_with("address,"))
+            {
+                continue;
+            }
+            out.push(par(l, ',', &format!("CSV, línea {}", i + 1))?);
+        }
+    }
+    if out.len() > MAX_DESTINOS {
+        anyhow::bail!("más de {MAX_DESTINOS} destinos: divida el pago en varias tx");
+    }
+    Ok(out)
+}
+
+/// Tope de destinos de un envío.
+pub const MAX_DESTINOS: usize = 1_000;
 /// Tope de vbytes de una tx estándar (política de la mempool).
 pub const MAX_VSIZE: u64 = 100_000;
 /// Propina mínima de retransmisión (quanta por vbyte).
@@ -108,10 +149,12 @@ impl Movimiento {
 pub struct Envio {
     /// La tx.
     pub tx: Transaction,
-    /// Dirección de destino.
+    /// Dirección de destino (con varios, «N destinos»).
     pub destino: String,
-    /// Monto al destino (quanta).
+    /// Monto total a los destinos (quanta).
     pub monto: u64,
+    /// Cada destino y su monto, en el orden de las salidas.
+    pub destinos: Vec<(String, u64)>,
     /// Tarifa total (quanta).
     pub tarifa: u64,
     /// Tasa pedida (quanta por vbyte).
@@ -582,10 +625,37 @@ impl Cartera {
         monto: u64,
         tasa: Option<u64>,
     ) -> anyhow::Result<Envio> {
-        let dest = decodificar_destino(&self.params, destino)?;
-        if monto == 0 || monto > Amount::MAX_MONEY.0 {
-            anyhow::bail!("monto fuera de rango");
+        self.preparar_envio_varios(rpc, &[(destino.to_string(), monto)], tasa)
+            .await
+    }
+
+    /// Como [`Self::preparar_envio`], a varios destinos en una sola tx (hasta
+    /// [`MAX_DESTINOS`]), en el orden dado; el cambio va al final.
+    pub async fn preparar_envio_varios(
+        &mut self,
+        rpc: &Rpc,
+        destinos: &[(String, u64)],
+        tasa: Option<u64>,
+    ) -> anyhow::Result<Envio> {
+        if destinos.is_empty() || destinos.len() > MAX_DESTINOS {
+            anyhow::bail!("entre 1 y {MAX_DESTINOS} destinos");
         }
+        let mut dests: Vec<(Hash48, u64)> = Vec::new();
+        for (d, m) in destinos {
+            if *m == 0 || *m > Amount::MAX_MONEY.0 {
+                anyhow::bail!("monto fuera de rango para {d}");
+            }
+            dests.push((decodificar_destino(&self.params, d)?, *m));
+        }
+        let monto = dests
+            .iter()
+            .try_fold(0u64, |a, (_, m)| a.checked_add(*m))
+            .filter(|t| *t <= Amount::MAX_MONEY.0)
+            .ok_or_else(|| anyhow::anyhow!("la suma de los montos está fuera de rango"))?;
+        let destino = match destinos {
+            [(d, _)] => d.clone(),
+            v => format!("{} destinos", v.len()),
+        };
         let (_, used) = self.historial(rpc).await?;
         let minima = Self::tasa_minima(rpc).await?;
         let tasa = match tasa {
@@ -629,9 +699,12 @@ impl Cartera {
             let entradas = &gastables[..k];
             let total: u64 = entradas.iter().map(|m| m.value).sum();
             // Con cambio.
-            let vs2 = self
-                .firmar(entradas, &[(dest, monto), (cambio_dir.commitment, 1)])?
-                .vsize() as u64;
+            let con = |cambio: u64| {
+                let mut v = dests.clone();
+                v.push((cambio_dir.commitment, cambio));
+                v
+            };
+            let vs2 = self.firmar(entradas, &con(1))?.vsize() as u64;
             if vs2 > MAX_VSIZE {
                 anyhow::bail!("harían falta demasiadas entradas (más de {MAX_VSIZE} vbytes)");
             }
@@ -641,13 +714,13 @@ impl Cartera {
                 .and_then(|x| x.checked_sub(tarifa2))
                 .filter(|c| *c >= CAMBIO_MINIMO)
             {
-                let tx =
-                    self.firmar(entradas, &[(dest, monto), (cambio_dir.commitment, cambio)])?;
+                let tx = self.firmar(entradas, &con(cambio))?;
                 return Ok(Envio {
                     vsize: tx.vsize() as u64,
                     tx,
-                    destino: destino.to_string(),
+                    destino: destino.clone(),
                     monto,
+                    destinos: destinos.to_vec(),
                     tarifa: tarifa2,
                     tasa,
                     cambio,
@@ -656,14 +729,15 @@ impl Cartera {
                 });
             }
             // Sin cambio: lo que sobra (menos que el mínimo de cambio) va a la tarifa.
-            let vs1 = self.firmar(entradas, &[(dest, monto)])?.vsize() as u64;
-            if total >= monto.saturating_add(vs1.saturating_mul(tasa)) {
-                let tx = self.firmar(entradas, &[(dest, monto)])?;
+            let vs1 = self.firmar(entradas, &dests)?.vsize() as u64;
+            if vs1 <= MAX_VSIZE && total >= monto.saturating_add(vs1.saturating_mul(tasa)) {
+                let tx = self.firmar(entradas, &dests)?;
                 return Ok(Envio {
                     vsize: tx.vsize() as u64,
                     tx,
-                    destino: destino.to_string(),
+                    destino: destino.clone(),
                     monto,
+                    destinos: destinos.to_vec(),
                     tarifa: total - monto,
                     tasa,
                     cambio: 0,
@@ -776,6 +850,29 @@ pub async fn enviar(rpc: &Rpc, envio: &Envio) -> anyhow::Result<String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+
+    #[test]
+    fn destinos_de_a_y_csv() {
+        let a = vec!["rqt1x=1.5".to_string(), " rqt1y = 0.00000001 ".to_string()];
+        let csv = "direccion,monto\n# comentario\n\nrqt1z,2\nrqt1w, 0.1\n";
+        let d = leer_destinos(&a, Some(csv)).unwrap();
+        assert_eq!(
+            d,
+            vec![
+                ("rqt1x".to_string(), 150_000_000),
+                ("rqt1y".to_string(), 1),
+                ("rqt1z".to_string(), 200_000_000),
+                ("rqt1w".to_string(), 10_000_000),
+            ]
+        );
+        for mal in ["rqt1x", "rqt1x=", "rqt1x=1.000000001", "rqt1x=-1"] {
+            assert!(leer_destinos(&[mal.to_string()], None).is_err(), "{mal}");
+        }
+        let e = leer_destinos(&[], Some("rqt1z,2\nrqt1w;3\n")).unwrap_err();
+        assert!(e.to_string().contains("línea 2"), "{e}");
+        let mucho: String = (0..=MAX_DESTINOS).map(|i| format!("d{i},1\n")).collect();
+        assert!(leer_destinos(&[], Some(&mucho)).is_err());
+    }
 
     #[test]
     fn estados_de_address() {

@@ -36,6 +36,7 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `gettransaction` | txid | una tx de la cartera: `amount` (neto, sin la tarifa), `fee` (si todas las entradas son de la cartera), `confirmations`, `blockhash`, `blockheight`, `blockindex`, `in_mempool`, `details` y `hex` |
 | `listtransactions` | [etiqueta: `"*"`], [cantidad: 10], [salto: 0] | las filas más recientes, de la más vieja a la más nueva: `category` (`receive`, `send`, `generate`, `immature`), `amount`, `address`, `label`, `vout`, `confirmations`, `blockhash`… |
 | `listsinceblock` | [id de bloque], [confirmaciones objetivo: 1] | `transactions` (en bloques después de ese en la cadena activa, y en la mempool), `removed` (de bloques de una rama abandonada entre ese bloque y la cadena activa), `lastblock` (para la próxima llamada) y `safemode` |
+| `walletcreatefundedqpsbt` | salidas (como en `createrawtransaction`), [opciones] | QPSBT que paga las salidas con monedas de la cartera vigilada, listo para `quantic-cli firmar` (con la ruta de cada entrada): `qpsbt`, `fee`, `feerate`, `vsize_estimated`, `size_estimated`, `inputs`, `changepos` (−1 sin cambio) y `change_address`. Opciones: `feerate` (quanta/vB; por defecto la de `estimatefee 6`, nunca menos que la mínima), `minconf` (1), `change_address` (vigilada; por defecto la primera libre de la rama de cambio, que queda entregada) y `consolidar` (false). Elige de la moneda más grande a la más chica, para usar las menos entradas; un cambio de menos de 1000 quanta va a la tarifa. Error si haría falta pasar los 100 000 vB |
 | `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Sin `addrindex` recorre todo el UTXO; con él, solo esos compromisos. Para la cartera de `quantic-cli` |
 | `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Sin `addrindex` recorre todos los bloques de la cadena activa (en un nodo podado falla si falta alguno); con él, solo los registros de esos compromisos, con la misma respuesta |
 | `getaddressutxos` | lista de direcciones de la red (hasta 1.000) | monedas confirmadas sin gastar, en orden de la cadena: `address`, `txid`, `vout`, `value`, `height`, `confirmations`, `coinbase`, `mature`. Necesita `addrindex` |
@@ -158,4 +159,26 @@ quantic-cli --network testnet rpc listsinceblock '"<lastblock de la llamada ante
 ```toml
 txnotify = ["/usr/local/bin/aviso-tx", "%s"]
 ```
+
+## Retiros
+
+```sh
+# En el nodo vigilado: 50 pagos en una tx (montos en quanta).
+quantic-cli rpc walletcreatefundedqpsbt '[{"qt1…":150000000},{"qt1…":2500000}]' | jq -r .result.qpsbt > retiro.qpsbt
+# Sin red, con la frase:
+quantic-cli firmar retiro.qpsbt --salida retiro.hex
+quantic-cli rpc sendrawtransaction "$(cat retiro.hex)"
+```
+
+- **Tamaño:** cada entrada pesa unos 1 900 vB y cada salida unos 60 vB, así que una tx de
+  política (100 000 vB) admite unas 50 entradas. Con muchas monedas chicas (depósitos), conviene
+  consolidar cuando las tarifas están bajas: `{"consolidar": true}` agrega las más chicas que
+  todavía pagan su propio peso, hasta el tope.
+- **Cambio:** a la primera dirección libre de la rama de cambio importada
+  (`address --listar N --rama-cambio --exportar`); cada QPSBT usa una nueva.
+- **Sin bloqueo de monedas:** dos QPSBT armados seguidos, sin enviar el primero, pueden elegir
+  las mismas monedas; solo uno entrará en la mempool. Enviar (o descartar) cada uno antes de
+  armar el siguiente.
+- Desde la CLI, sin nodo vigilado: `quantic-cli enviar --a <dirección>=<monto> …` (repetido, hasta
+  1000) o `--csv pagos.csv` (`dirección,monto` por línea, montos en QTIC).
 

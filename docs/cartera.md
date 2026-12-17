@@ -156,6 +156,7 @@ quantic-cli --network regtest saldo         [--cuenta N] [--json]
 quantic-cli --network regtest listar-utxo   [--cuenta N] [--json]
 quantic-cli --network regtest historial     [--cuenta N] [--json]
 quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <quanta/vB>] [--cuenta N]
+quantic-cli --network regtest enviar --a <dirección>=<monto> [--a …] [--csv pagos.csv] [--tarifa <quanta/vB>]
 quantic-cli --network regtest firmar <archivo.qpsbt> [--salida <ruta>] [--buscar N] [--tarifa-maxima <quanta/vB>] [--cuenta N]
 ```
 
@@ -178,6 +179,10 @@ quantic-cli --network regtest firmar <archivo.qpsbt> [--salida <ruta>] [--buscar
   quanta va a la tarifa. Cada entrada se firma con la hoja A: Schnorr BIP-340 **y** ML-DSA-87.
   Una dirección de otra red (`qt`, `tqt`, `rqt`) se rechaza diciendo de qué red es. Antes de
   enviar muestra destino, monto, tarifa, cambio y entradas, y solo sigue si se escribe «si».
+- **Varios destinos:** `--a dirección=monto` (repetido) o `--csv archivo` (`dirección,monto` por
+  línea; se saltan las vacías, las que empiezan con `#` y un encabezado `direccion,monto`), hasta
+  1000, en una sola tx, en ese orden y con el cambio al final. El resumen lista cada destino y el
+  total. Los destinos se validan antes de pedir la frase.
 - **Exportar direcciones (`address --listar N --exportar archivo`):** escribe en un archivo
   nuevo (0600 en Unix) un JSON sin secretos con la red, la cuenta, la rama y, por dirección, el
   índice y el texto; hasta 100 000, sin consultar al nodo. `--rama-cambio` exporta la rama de
