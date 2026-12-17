@@ -40,6 +40,8 @@ pub struct Config {
     pub prune_mb: u64,
     /// Tope de la mempool en MB.
     pub mempool_mb: usize,
+    /// Guardar la mempool en `mempool.dat` al apagar y recargarla (revalidada) al arrancar.
+    pub persistmempool: bool,
     /// Dirección que cobra los bloques de `getauxblock` sin dirección (minería fusionada).
     pub mining_address: Option<String>,
 }
@@ -60,6 +62,7 @@ impl Default for Config {
             fixedseeds: true,
             prune_mb: 0,
             mempool_mb: 300,
+            persistmempool: true,
             mining_address: None,
         }
     }
@@ -190,6 +193,14 @@ mod tests {
 
     fn cfg(toml_text: &str) -> Config {
         toml::from_str(toml_text).unwrap()
+    }
+
+    /// `mempool.dat` está activo por defecto y se puede apagar desde el TOML.
+    #[test]
+    fn mempool_persistente_se_puede_desactivar() {
+        assert!(Config::default().persistmempool);
+        assert!(cfg("").persistmempool);
+        assert!(!cfg("persistmempool = false").persistmempool);
     }
 
     #[test]

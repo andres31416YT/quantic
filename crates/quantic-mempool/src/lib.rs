@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub mod estimator;
+pub mod persist;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -338,6 +339,26 @@ impl Mempool {
     /// Todas las entradas, sin orden (para armar bloques compactos).
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.values()
+    }
+
+    /// Las transacciones con su altura de entrada, **cada padre antes que sus hijos** (para
+    /// guardarlas en `mempool.dat`). Un hijo tiene siempre más ancestros sin confirmar que
+    /// cada uno de sus padres, así que ordenar por cantidad de ancestros alcanza; el txid
+    /// desempata para que el orden sea determinista.
+    pub fn snapshot(&self) -> Vec<(Transaction, u64)> {
+        let mut v: Vec<(&Hash48, &Entry)> = self.entries.iter().collect();
+        v.sort_by(|(a, x), (b, y)| x.anc.0.cmp(&y.anc.0).then(a.cmp(b)));
+        v.into_iter()
+            .map(|(_, e)| (e.tx.clone(), e.height))
+            .collect()
+    }
+
+    /// Devuelve a una tx recargada de `mempool.dat` su altura de entrada original, si es
+    /// anterior a la de ahora: recargarla no la rejuvenece.
+    pub fn restore_entry_height(&mut self, id: &Hash48, height: u64) {
+        if let Some(e) = self.entries.get_mut(id) {
+            e.height = e.height.min(height);
+        }
     }
 
     fn ancestors(&self, id: &Hash48) -> HashSet<Hash48> {

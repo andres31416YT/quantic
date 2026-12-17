@@ -124,6 +124,7 @@ comandos gana sobre el TOML.
 | `fixedseeds` | `true` | Lista fija de respaldo si las DNS no responden en 60 s |
 | `prune_mb` | 0 | 0 = nodo archivo; si poda, mínimo 11 520 MB ([`docs/poda.md`](docs/poda.md)) |
 | `mempool_mb` | 300 | Tope de la mempool |
+| `persistmempool` | `true` | Guarda la mempool en `mempool.dat` al apagar y la recarga al arrancar, revalidando cada tx contra el UTXO actual |
 | `mining_address` | — | Cobra los bloques de `getauxblock` sin dirección |
 
 | Red | P2P | RPC (solo 127.0.0.1) | Carpeta de datos | Cookie RPC |
@@ -133,7 +134,7 @@ comandos gana sobre el TOML.
 | regtest | 29733 | 29734 | `<datadir>/regtest/` | `<datadir>/regtest/.cookie` |
 
 La carpeta de cada red guarda su cadena (`chain/`), `peers.dat`, `banlist.dat`, `anchors.dat`,
-`fee_estimates.dat` y `.cookie`. La base se marca con su red: no se puede abrir con otra. El
+`fee_estimates.dat`, `mempool.dat` y `.cookie`. La base se marca con su red: no se puede abrir con otra. El
 token RPC se renueva en cada arranque y solo lo puede leer su usuario (0600).
 
 ## Cartera y CLI

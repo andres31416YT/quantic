@@ -58,40 +58,51 @@ pub fn update_mempool(chain: &mut Chain, mp: &mut Mempool) -> usize {
     if returned.is_empty() {
         return 0;
     }
-    let ctx = accept_ctx(chain);
-    let mut n = 0;
     // Se deshicieron de la punta hacia atrás: se devuelven del más viejo al más nuevo, para que
     // un padre entre antes que su hijo.
-    // Un padre que no paga la base (L2-4) solo vuelve con su hijo: se guarda hasta verlo.
-    let mut below_base: std::collections::HashMap<quantic_primitives::Hash48, Transaction> =
+    let n = reaccept(chain, mp, returned.into_iter().rev().flatten()).len();
+    // Al final: un hijo cuyo padre volvió ya lo tiene en la mempool.
+    mp.revalidate(chain.state(), &accept_ctx(chain));
+    n
+}
+
+/// Vuelve a pasar `txs` (cada padre antes que sus hijos) por la validación completa de la
+/// mempool contra el estado **actual** de la cadena: firmas, UTXO, bloqueos por tiempo, madurez,
+/// tarifa y límites. Lo que no pasa se descarta. Un padre que no llega a la base o a la propina
+/// mínima solo entra como paquete con su hijo (`accept_package`, con sus propias reglas).
+/// Devuelve los txid aceptados. Se usa al deshacer bloques y al recargar `mempool.dat`.
+pub fn reaccept(
+    chain: &Chain,
+    mp: &mut Mempool,
+    txs: impl IntoIterator<Item = Transaction>,
+) -> Vec<quantic_primitives::Hash48> {
+    let ctx = accept_ctx(chain);
+    let mut ok = Vec::new();
+    let mut held: std::collections::HashMap<quantic_primitives::Hash48, Transaction> =
         std::collections::HashMap::new();
-    for txs in returned.into_iter().rev() {
-        for tx in txs {
-            match mp.accept(tx.clone(), chain.state(), &ctx) {
-                Ok(_) => n += 1,
-                Err(MempoolError::LowFee) => {
-                    below_base.insert(quantic_crypto::ids::txid(&tx), tx);
-                }
-                Err(MempoolError::MissingInput) => {
-                    let Some(pid) = tx
-                        .inputs
-                        .iter()
-                        .map(|i| i.prevout.txid)
-                        .find(|t| below_base.contains_key(t))
-                    else {
-                        continue;
-                    };
-                    if let Some(parent) = below_base.remove(&pid)
-                        && mp.accept_package(parent, tx, chain.state(), &ctx).is_ok()
-                    {
-                        n += 2;
-                    }
-                }
-                Err(_) => {}
+    for tx in txs {
+        match mp.accept(tx.clone(), chain.state(), &ctx) {
+            Ok(id) => ok.push(id),
+            Err(MempoolError::LowFee | MempoolError::LowTip) => {
+                held.insert(quantic_crypto::ids::txid(&tx), tx);
             }
+            Err(MempoolError::MissingInput) => {
+                let Some(pid) = tx
+                    .inputs
+                    .iter()
+                    .map(|i| i.prevout.txid)
+                    .find(|t| held.contains_key(t))
+                else {
+                    continue;
+                };
+                if let Some(parent) = held.remove(&pid)
+                    && let Ok((p, c)) = mp.accept_package(parent, tx, chain.state(), &ctx)
+                {
+                    ok.extend([p, c]);
+                }
+            }
+            Err(_) => {}
         }
     }
-    // Al final: un hijo cuyo padre volvió ya lo tiene en la mempool.
-    mp.revalidate(chain.state(), &ctx);
-    n
+    ok
 }
