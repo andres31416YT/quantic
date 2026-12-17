@@ -431,6 +431,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **La frase de la cartera ya no se lee del entorno por defecto.** `quantic-cli` (`address`,
+  `saldo`, `listar-utxo`, `historial`, `enviar`) la pide **sin eco** en la terminal, o la lee
+  con `--frase-archivo` de un archivo del usuario con permisos 0600 (o 0400), y se niega con
+  otros permisos, con un enlace simbólico o con un archivo de otro usuario (solo Unix).
+  `QUANTIC_MNEMONIC` solo se usa con `--frase-del-entorno-para-pruebas`, con un aviso; definida
+  sin el flag, se ignora con otro aviso. Nueva contraseña BIP-39 opcional (`--contrasena` sin
+  eco o `--contrasena-archivo`). `scripts/regtest-4-nodos.sh` ya no pasa la frase con
+  `docker exec -e` (que la dejaba en los argumentos de `docker`, visibles con `ps`): la escribe
+  por la entrada estándar en un archivo 0600 del contenedor.
 - **Un binario de producción no arranca testnet ni mainnet si falta algo para lanzarlas**, y
   dice qué. Reemplaza `check_bootstrap`, que solo miraba mainnet y aceptaba 3 semillas DNS **o**
   6 fijas: ahora se exigen las dos, más génesis y custodios. Sin `production`, testnet sigue
