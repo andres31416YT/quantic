@@ -198,6 +198,26 @@ fn main() -> anyhow::Result<()> {
                 _ => bail!("use --note o --note-hex (uno de los dos)"),
             };
             if p.network != quantic_consensus::Network::Regtest {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let c = quantic_consensus::lanzamiento::comprobacion_hora_genesis(
+                    Some(&quantic_consensus::genesis::GenesisSpec {
+                        time,
+                        note: b"",
+                        id: quantic_primitives::Hash48::ZERO,
+                    }),
+                    now,
+                );
+                if !c.ok {
+                    // Aviso, no error: este comando también sirve para verificar después un
+                    // génesis ya publicado (ceremonia-genesis.md §4).
+                    eprintln!(
+                        "AVISO: en la ceremonia, la hora del génesis tiene que ser la del arranque \
+                         real de la red (docs/dificultad-inicial.md). {}",
+                        c.detalle
+                    );
+                }
                 eprintln!("Calculando el génesis de {n}: con su dificultad puede tardar minutos…");
             }
             println!(

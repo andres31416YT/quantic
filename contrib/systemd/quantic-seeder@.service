@@ -22,7 +22,7 @@ StateDirectory=quantic-seeder/%i
 StateDirectoryMode=0700
 UMask=0077
 # Sin red lanzada no hay nada que sembrar: misma verificación que el nodo.
-ExecStartPre=/usr/local/bin/quanticd --network %i --verificar-lanzamiento
+ExecStartPre=/usr/local/bin/quanticd --network %i --verificar-lanzamiento --ya-arrancada
 ExecStart=/usr/local/bin/quantic-seeder --config /etc/quantic/quantic-seeder.%i.toml
 Restart=on-failure
 RestartSec=30

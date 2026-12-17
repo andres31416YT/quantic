@@ -7,7 +7,7 @@ Cada regla cita el archivo que la implementa. Un cambio aquí sin cambio de cód
 | C1 | Codificación canónica: CompactSize mínimo, sin bytes sobrantes | `quantic-primitives/src/encode.rs` |
 | C2 | txid = SHA3-384 etiquetado sin testigos; wtxid con testigos | `quantic-crypto/src/ids.rs` |
 | C3 | Merkle con etiqueta y sin duplicar el último nodo | `quantic-crypto/src/hash.rs` |
-| C4 | `bits` = ASERT (vida media 12 h, 120 s) con el génesis como ancla (su "padre" se toma 120 s antes); regtest sin ajuste | `quantic-consensus/src/pow.rs` (`expected_bits`) |
+| C4 | `bits` = ASERT (aserti3-2d, 120 s) en dos fases. Hasta el bloque H = `asert_launch_height` (2 160): ancla = `asert_anchor_bits` de la red (mainnet `0x1a0099b9`) o los `bits` del génesis, con su "padre" 120 s antes del génesis, y vida media 1 h. Después: ancla = bloque H (sus `bits`; padre = bloque H − 1) y vida media 12 h. Regtest sin ajuste ([`dificultad-inicial.md`](dificultad-inicial.md)) | `quantic-consensus/src/pow.rs` (`next_bits`, `AsertAnchor`) |
 | C5 | PoW: SHA-256d(encabezado) ≤ objetivo, o AuxPoW válido | `quantic-consensus/src/validation.rs`, `auxpow.rs` |
 | C6 | AuxPoW: etiqueta `QNTCBLK:` + id exactamente una vez en la coinbase de BTC | `auxpow.rs` |
 | C7 | Tiempo > mediana de 11 anteriores y ≤ reloj + 10 min | `validation.rs` |

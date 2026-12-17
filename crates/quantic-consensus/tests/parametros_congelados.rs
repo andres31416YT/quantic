@@ -17,6 +17,39 @@ fn comunes(p: &ChainParams) {
     let n = p.network;
     assert_eq!(p.target_spacing, 120, "{n:?}: espaciado");
     assert_eq!(p.asert_half_life, 43_200, "{n:?}: S7 vida media de ASERT");
+    // Si se agrega un campo a `ChainParams`, esto deja de compilar: hay que congelarlo aquí.
+    let ChainParams {
+        network: _,
+        magic: _,
+        default_port: _,
+        rpc_port: _,
+        hrp: _,
+        target_spacing: _,
+        asert_half_life: _,
+        asert_launch_half_life: _,
+        asert_launch_height: _,
+        asert_anchor_bits: _,
+        pow_limit_bits: _,
+        pow_no_retarget: _,
+        min_block_bytes: _,
+        max_block_bytes: _,
+        block_median_window: _,
+        min_chainwork: _,
+        max_reorg_depth: _,
+        coinbase_maturity: _,
+        allow_same_netgroup: _,
+        dns_seeds: _,
+        fixed_seeds: _,
+        auxpow_tag: _,
+        checkpoint_signers: _,
+        checkpoint_threshold: _,
+        checkpoint_interval: _,
+        checkpoint_validity: _,
+        reveal_delay: _,
+        emergency_from_height: _,
+        recovery_params: _,
+        bip44_coin_type: _,
+    } = p;
     assert_eq!(p.min_block_bytes, 4_000_000, "{n:?}: bloque mínimo");
     assert_eq!(p.max_block_bytes, 8_000_000, "{n:?}: bloque máximo");
     assert_eq!(p.block_median_window, 720, "{n:?}: ventana de la mediana");
@@ -48,6 +81,12 @@ fn mainnet() {
     assert_eq!(p.hrp, "qt");
     assert_eq!(p.bip44_coin_type, 9733);
     assert_eq!(p.pow_limit_bits, 0x1d00_ffff);
+    // Dificultad inicial (16-dic-2026): ancla de 1 PH/s y 1 h de vida media en 2 160 bloques.
+    assert_eq!(p.asert_anchor_bits, Some(0x1a00_99b9));
+    assert_eq!(
+        (p.asert_launch_half_life, p.asert_launch_height),
+        (3_600, 2_160)
+    );
     assert!(!p.pow_no_retarget);
     assert!(!p.allow_same_netgroup);
     assert_eq!(p.checkpoint_threshold, 5);
@@ -69,6 +108,12 @@ fn testnet() {
     assert_eq!(p.hrp, "tqt");
     assert_eq!(p.bip44_coin_type, 1);
     assert_eq!(p.pow_limit_bits, 0x1d00_ffff);
+    // Sin ancla (arranca en pow_limit); misma fase de arranque que mainnet.
+    assert_eq!(p.asert_anchor_bits, None);
+    assert_eq!(
+        (p.asert_launch_half_life, p.asert_launch_height),
+        (3_600, 2_160)
+    );
     assert!(!p.pow_no_retarget);
     assert!(!p.allow_same_netgroup);
     assert_eq!(p.checkpoint_threshold, 5);
@@ -91,6 +136,8 @@ fn regtest() {
     assert_eq!(p.bip44_coin_type, 1);
     assert_eq!(p.pow_limit_bits, 0x207f_ffff);
     assert!(p.pow_no_retarget);
+    // Sin ajuste de dificultad: ni ancla ni fase de arranque.
+    assert_eq!((p.asert_anchor_bits, p.asert_launch_height), (None, 0));
     assert!(p.allow_same_netgroup);
     assert_eq!(p.checkpoint_threshold, 0);
     assert!(p.dns_seeds.is_empty() && p.fixed_seeds.is_empty());

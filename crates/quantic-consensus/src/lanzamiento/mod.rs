@@ -17,8 +17,9 @@ pub mod testnet;
 mod verificacion;
 
 pub use verificacion::{
-    Comprobacion, MIN_DNS_SEEDS, MIN_FIXED_SEEDS, Pendiente, UMBRAL_CUSTODIOS,
-    comprobaciones_lanzamiento, pendientes_lanzamiento,
+    Comprobacion, MAX_ATRASO_ARRANQUE_SECS, MIN_DNS_SEEDS, MIN_FIXED_SEEDS, Pendiente,
+    UMBRAL_CUSTODIOS, comprobacion_hora_genesis, comprobaciones_lanzamiento,
+    pendientes_lanzamiento,
 };
 
 /// Custodios exigidos en la ceremonia (S4: 5 de 7).

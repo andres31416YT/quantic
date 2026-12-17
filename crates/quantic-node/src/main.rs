@@ -44,6 +44,11 @@ struct Args {
     /// escribe nada en disco.
     #[arg(long)]
     verificar_lanzamiento: bool,
+    /// Con `--verificar-lanzamiento`: omite la comprobación de la hora del génesis (que solo
+    /// tiene sentido en el momento del lanzamiento). Para systemd y para los nodos que se suman
+    /// a una red que ya arrancó.
+    #[arg(long, requires = "verificar_lanzamiento")]
+    ya_arrancada: bool,
 }
 
 /// Resuelve `ip`, `ip:puerto` o `host[:puerto]` (con el puerto de la red si falta).
@@ -101,11 +106,22 @@ fn retry_addnodes(connman: Arc<ConnMan>, pending: Vec<String>, default_port: u16
 }
 
 /// Imprime las comprobaciones de lanzamiento de la red. Devuelve `true` si está lista.
+/// `hora`: `Some(ahora)` agrega la comprobación de la hora del génesis (en el lanzamiento);
+/// `None` la omite (`--ya-arrancada`).
 fn print_launch_checks(
     params: &ChainParams,
+    hora: Option<u64>,
     out: &mut impl std::io::Write,
 ) -> std::io::Result<bool> {
-    let checks = quantic_consensus::lanzamiento::comprobaciones_lanzamiento(params);
+    let mut checks = quantic_consensus::lanzamiento::comprobaciones_lanzamiento(params);
+    if let Some(now) = hora
+        && params.network != quantic_consensus::Network::Regtest
+    {
+        checks.push(quantic_consensus::lanzamiento::comprobacion_hora_genesis(
+            quantic_consensus::genesis::genesis_spec(params.network).as_ref(),
+            now,
+        ));
+    }
     writeln!(out, "Lanzamiento de {}:", params.network.name())?;
     if checks.is_empty() {
         writeln!(
@@ -246,7 +262,8 @@ async fn main() -> anyhow::Result<()> {
         // Antes de tocar nada: solo lee parámetros compilados y los imprime.
         let params = ChainParams::from_name(&cfg.network)
             .ok_or_else(|| anyhow::anyhow!("red desconocida: {}", cfg.network))?;
-        let ok = print_launch_checks(&params, &mut std::io::stdout().lock())?;
+        let hora = (!args.ya_arrancada).then(unix_now);
+        let ok = print_launch_checks(&params, hora, &mut std::io::stdout().lock())?;
         std::process::exit(if ok { 0 } else { 1 });
     }
     cfg.connect.extend(args.connect);
@@ -466,16 +483,22 @@ mod tests {
     #[test]
     fn lista_de_comprobaciones() {
         let mut out = Vec::new();
-        assert!(!print_launch_checks(&ChainParams::testnet(), &mut out).unwrap());
+        assert!(!print_launch_checks(&ChainParams::testnet(), Some(unix_now()), &mut out).unwrap());
         let s = String::from_utf8(out).unwrap();
         assert!(s.starts_with("Lanzamiento de testnet:"), "{s}");
         assert!(
             s.contains("✗ génesis definido") && s.contains("✓ tipo de moneda"),
             "{s}"
         );
+        assert!(s.contains("✓ dificultad inicial"), "{s}");
+        assert!(s.contains("✗ hora del génesis = arranque real"), "{s}");
         assert!(s.trim_end().ends_with("NO está lista para lanzar."), "{s}");
+        // Con --ya-arrancada no se mira la hora.
         let mut out = Vec::new();
-        assert!(print_launch_checks(&ChainParams::regtest(), &mut out).unwrap());
+        print_launch_checks(&ChainParams::testnet(), None, &mut out).unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains("hora del génesis"));
+        let mut out = Vec::new();
+        assert!(print_launch_checks(&ChainParams::regtest(), Some(unix_now()), &mut out).unwrap());
     }
 
     /// Fallan a propósito hasta la ceremonia (custodios, génesis y semillas). Las corre a mano

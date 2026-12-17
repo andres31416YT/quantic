@@ -9,6 +9,8 @@
 #   systemctl daemon-reload
 # Arrancar testnet o mainnet requiere autorización explícita del responsable del proyecto: hasta
 # la ceremonia de génesis, ExecStartPre (--verificar-lanzamiento) impide que arranquen.
+# --ya-arrancada omite solo la hora del génesis, que se comprueba a mano en el momento del
+# lanzamiento (docs/despliegue.md); si no, un nodo no podría reiniciar después del arranque.
 [Unit]
 Description=Quantic: nodo completo (%i)
 Documentation=https://github.com/andres31416YT/quantic/blob/main/docs/despliegue.md
@@ -24,7 +26,7 @@ Group=quantic
 StateDirectory=quantic/%i
 StateDirectoryMode=0700
 UMask=0077
-ExecStartPre=/usr/local/bin/quanticd --config /etc/quantic/%i.toml --network %i --verificar-lanzamiento
+ExecStartPre=/usr/local/bin/quanticd --config /etc/quantic/%i.toml --network %i --verificar-lanzamiento --ya-arrancada
 ExecStart=/usr/local/bin/quanticd --config /etc/quantic/%i.toml --network %i
 Restart=on-failure
 RestartSec=30

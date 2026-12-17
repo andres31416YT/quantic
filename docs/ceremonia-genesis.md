@@ -66,7 +66,11 @@ nunca la semilla.
 
 1. Cada custodio lee en voz alta el SHA3-384 de su JSON público, y el coordinador arma
    `custodios.json` en el orden acordado (índice 0 a 6). Se publica el archivo y su SHA3-384.
-2. Se acuerdan la hora y el mensaje del génesis. El mensaje debe incluir algo que **no se podía
+2. Se acuerdan la hora y el mensaje del génesis. **La hora es la del arranque real de la red**
+   (cuando los pools empiezan a minar), o unos minutos después, nunca antes: ASERT regala un
+   bloque por cada 120 s que el génesis quede antes del arranque (un día son ~710 bloques;
+   [`dificultad-inicial.md`](dificultad-inicial.md)). Si la ceremonia o la publicación se
+   atrasan, se rehace el génesis con la hora nueva. El mensaje debe incluir algo que **no se podía
    conocer antes** del día (por ejemplo, el id de un bloque reciente de Bitcoin) para demostrar
    que el génesis no se preparó con antelación. Máximo recomendado: 80 bytes en ASCII.
 3. El coordinador calcula el génesis sin conexión y prepara el commit, que solo pega datos.
@@ -90,7 +94,9 @@ nunca la semilla.
 
    Hora, mensaje e id van a `spec/lanzamiento/<red>/genesis.toml` y a `genesis_spec` en
    `crates/quantic-consensus/src/genesis.rs`: `genesis()` comprueba al armar el bloque que dé
-   ese id. `quanticd --verificar-lanzamiento --network <red>` tiene que salir con 0.
+   ese id. `quanticd --verificar-lanzamiento --network <red>` tiene que salir con 0; incluye
+   **«hora del génesis = arranque real»**, que falla si el génesis es de hace más de 2 h.
+   `quantic-ckp genesis` también avisa en ese caso.
 
 ### 3.4 Prueba de posesión y aceptación
 

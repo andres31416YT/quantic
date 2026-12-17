@@ -7,8 +7,9 @@ use ruint::aliases::U256;
 
 use super::CUSTODIOS_REQUERIDOS;
 use crate::{
-    genesis::genesis_spec,
+    genesis::{GenesisSpec, genesis_spec},
     params::{ChainParams, Network},
+    validation::MAX_FUTURE_SECS,
 };
 
 /// Semillas DNS mínimas: sin ellas un nodo nuevo no encuentra pares.
@@ -17,6 +18,72 @@ pub const MIN_DNS_SEEDS: usize = 3;
 pub const MIN_FIXED_SEEDS: usize = 6;
 /// Umbral de firmas de checkpoint (S4: 5 de 7).
 pub const UMBRAL_CUSTODIOS: usize = 5;
+/// Cuánto puede llevar el génesis en el pasado al verificar el lanzamiento: más que esto
+/// significa que la red no arrancó a la hora del génesis (o que ya arrancó: ver
+/// [`comprobacion_hora_genesis`]).
+pub const MAX_ATRASO_ARRANQUE_SECS: u64 = 2 * 3600;
+
+fn duracion(secs: u64) -> String {
+    if secs >= 2 * 86_400 {
+        format!("{} días", secs / 86_400)
+    } else if secs >= 2 * 3600 {
+        format!("{} h", secs / 3600)
+    } else {
+        format!("{} min", secs / 60)
+    }
+}
+
+/// **La hora del génesis es la del arranque real** (`docs/dificultad-inicial.md`). ASERT mide
+/// el atraso desde la hora del génesis: si la red empieza a minar después, cada 120 s de
+/// diferencia es un bloque que regala. Se cumple si el génesis está en el futuro (nadie puede
+/// minar el bloque 1 antes: su hora tiene que ser posterior a la del génesis y como mucho
+/// [`MAX_FUTURE_SECS`] por delante del reloj) o si pasaron como mucho
+/// [`MAX_ATRASO_ARRANQUE_SECS`]. Depende del reloj: es para el momento del lanzamiento, no
+/// para el arranque de cada nodo (`--ya-arrancada` la omite).
+pub fn comprobacion_hora_genesis(spec: Option<&GenesisSpec>, now: u64) -> Comprobacion {
+    let nombre = "hora del génesis = arranque real";
+    let Some(g) = spec else {
+        return Comprobacion {
+            nombre,
+            ok: false,
+            detalle: "PENDIENTE(usuario): sin génesis no hay hora de arranque".into(),
+        };
+    };
+    let (ok, detalle) = if g.time >= now {
+        (
+            true,
+            format!(
+                "{} (faltan {}): nadie puede minar el bloque 1 hasta {} min antes",
+                g.time,
+                duracion(g.time - now),
+                MAX_FUTURE_SECS / 60
+            ),
+        )
+    } else if now - g.time <= MAX_ATRASO_ARRANQUE_SECS {
+        (
+            true,
+            format!("{} (hace {})", g.time, duracion(now - g.time)),
+        )
+    } else {
+        let atraso = now - g.time;
+        (
+            false,
+            format!(
+                "{} es de hace {}: si la red no mina desde esa hora, ASERT regalaría ~{} bloques. \
+                 Rehacer el génesis con la hora real del arranque (ceremonia-genesis.md §3.3); \
+                 si la red ya arrancó a esa hora, use --ya-arrancada",
+                g.time,
+                duracion(atraso),
+                atraso / 120
+            ),
+        )
+    };
+    Comprobacion {
+        nombre,
+        ok,
+        detalle,
+    }
+}
 
 /// Una comprobación de lanzamiento.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +185,19 @@ pub fn comprobaciones_lanzamiento(p: &ChainParams) -> Vec<Comprobacion> {
         },
     );
 
+    c(
+        "dificultad inicial",
+        p.asert_launch_height > 0 && p.asert_launch_half_life < p.asert_half_life,
+        format!(
+            "ancla {}, vida media de ASERT {} h hasta el bloque {} y {} h después",
+            p.asert_anchor_bits
+                .map_or("pow_limit".to_string(), |b| format!("{b:#010x}")),
+            p.asert_launch_half_life / 3600,
+            p.asert_launch_height,
+            p.asert_half_life / 3600
+        ),
+    );
+
     let coin = match p.network {
         Network::Mainnet => 9733,
         Network::Testnet | Network::Regtest => 1,
@@ -158,6 +238,7 @@ pub fn pendientes_lanzamiento(p: &ChainParams) -> Vec<Pendiente> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::params::CheckpointSigner;
@@ -171,6 +252,50 @@ mod tests {
 
     fn nombres(v: &[Pendiente]) -> Vec<&'static str> {
         v.iter().map(|c| c.nombre).collect()
+    }
+
+    /// La hora del génesis: futura o de hace ≤ 2 h, sí; más vieja, no (con cuántos bloques
+    /// regalaría); sin génesis, pendiente. Datos de PRUEBA, no un génesis real.
+    #[test]
+    fn hora_del_genesis_es_la_del_arranque() {
+        let g = |time| GenesisSpec {
+            time,
+            note: b"PRUEBA-NO-USAR",
+            id: quantic_primitives::Hash48::ZERO,
+        };
+        let now = 1_900_000_000;
+        let ok = |t| comprobacion_hora_genesis(Some(&g(t)), now).ok;
+        assert!(ok(now + 7 * 86_400), "génesis futuro: nadie mina antes");
+        assert!(ok(now));
+        assert!(ok(now - MAX_ATRASO_ARRANQUE_SECS));
+        assert!(!ok(now - MAX_ATRASO_ARRANQUE_SECS - 1));
+        let c = comprobacion_hora_genesis(Some(&g(now - 30 * 86_400)), now);
+        assert!(!c.ok);
+        assert!(
+            c.detalle.contains("30 días") && c.detalle.contains("~21600 bloques"),
+            "{c}"
+        );
+        let c = comprobacion_hora_genesis(None, now);
+        assert!(!c.ok && c.detalle.contains("PENDIENTE(usuario)"));
+    }
+
+    /// La dificultad inicial aparece en la lista y se cumple en las dos redes públicas.
+    #[test]
+    fn dificultad_inicial_en_la_lista() {
+        for (p, ancla) in [
+            (ChainParams::mainnet(), "0x1a0099b9"),
+            (ChainParams::testnet(), "pow_limit"),
+        ] {
+            let c = comprobaciones_lanzamiento(&p)
+                .into_iter()
+                .find(|c| c.nombre == "dificultad inicial")
+                .unwrap();
+            assert!(c.ok);
+            assert!(
+                c.detalle.contains(ancla) && c.detalle.contains("1 h hasta el bloque 2160"),
+                "{c}"
+            );
+        }
     }
 
     #[test]
@@ -195,7 +320,7 @@ mod tests {
                     .iter()
                     .all(|c| c.detalle.contains("PENDIENTE(usuario)"))
             );
-            assert_eq!(comprobaciones_lanzamiento(&p).len(), 7);
+            assert_eq!(comprobaciones_lanzamiento(&p).len(), 8);
         }
     }
 
