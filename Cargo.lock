@@ -3032,11 +3032,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "hex",
  "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
  "quantic-wallet",
  "reqwest",
  "serde_json",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -3099,6 +3103,7 @@ dependencies = [
  "hex",
  "parking_lot 0.13.0",
  "quantic-chainstate",
+ "quantic-cli",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-mempool",

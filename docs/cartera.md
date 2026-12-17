@@ -117,3 +117,35 @@ QUANTIC_MNEMONIC="…" quantic-cli address --hrp tqt --index 3
 ```
 
 En Rust: `Wallet::keys(&WalletPath::receive(params.bip44_coin_type, cuenta, índice)?, params.recovery_params)`.
+
+## Cartera en la línea de comandos
+
+`quantic-cli` tiene una cartera de referencia que no guarda nada en disco: todo sale de la frase
+(en `QUANTIC_MNEMONIC`, nunca en un argumento) y del nodo.
+
+```text
+quantic-cli --network regtest saldo         [--cuenta N] [--json]
+quantic-cli --network regtest listar-utxo   [--cuenta N] [--json]
+quantic-cli --network regtest historial     [--cuenta N] [--json]
+quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <quanta/vB>] [--cuenta N]
+```
+
+- **Direcciones:** las de `address` (misma ruta, misma hoja de recuperación de la red). Se
+  revisan 20 de recepción y 20 de cambio; si hay alguna usada cerca del final se siguen
+  derivando hasta tener 20 seguidas sin usar.
+- **Datos:** el nodo responde con `scanutxos` (recorre el UTXO) y `scanhistory` (recorre los
+  bloques de la cadena activa y la mempool). Solo recibe compromisos, nunca llaves. Cuestan en
+  proporción al UTXO y a la cadena; en un nodo podado `historial` falla si falta un bloque.
+- **Saldo:** *confirmado* es lo gastable (maduro y sin gastar en la mempool); *inmaduro*, las
+  coinbase de menos de 100 bloques; *sin confirmar*, el neto de la mempool (lo que entra menos lo
+  confirmado que ya se gasta).
+- **Envío:** monto en QTIC con hasta 8 decimales. Solo monedas confirmadas, maduras y que no
+  gasta otra tx de la mempool, de mayor a menor. La tarifa por vbyte es `--tarifa` o la de
+  `estimatefee 6`, nunca menos que la mínima de ahora (base del próximo bloque + propina
+  mínima). El cambio va a la primera dirección de cambio sin usar; un cambio de menos de 1 000
+  quanta va a la tarifa. Cada entrada se firma con la hoja A: Schnorr BIP-340 **y** ML-DSA-87.
+  Una dirección de otra red (`qt`, `tqt`, `rqt`) se rechaza diciendo de qué red es. Antes de
+  enviar muestra destino, monto, tarifa, cambio y entradas, y solo sigue si se escribe «si».
+- **Secretos:** la frase se borra de la memoria al terminar (`zeroize`) y ningún comando la
+  imprime ni la registra, ni las llaves. Los tipos que las contienen no implementan `Debug`.
+

@@ -4,7 +4,9 @@
 #   2. que el tráfico P2P va cifrado (captura con tcpdump: ningún id de bloque en claro);
 #   3. partición y reunión: gana la rama con más trabajo (reorg de 5 ≤ 20);
 #   4. partición con divergencia de 25 > 20: la mitad que tendría que deshacer entra en modo seguro;
-#   5. minería fusionada: getauxblock, un pool simulado mina la AuxPoW y submitauxblock la entrega.
+#   5. minería fusionada: getauxblock, un pool simulado mina la AuxPoW y submitauxblock la entrega;
+#   6. cartera de quantic-cli y mempool.dat: madurar, enviar (con confirmación), reiniciar con la tx
+#      en la mempool (se recarga revalidada), confirmar y reiniciar otra vez (saldo en RocksDB).
 # Uso: scripts/regtest-4-nodos.sh   (OUT=dir para guardar captura y registros)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -204,4 +206,74 @@ wait_until 60 "el bloque fusionado llega a n4" same_tip n3 n4
 at_height n4 49 || die "n4 no está en 49"
 [ "$(best n4)" = "$hash" ] || die "la punta de n4 no es el bloque fusionado"
 ok "bloque minado por fusión en n3 (49) aceptado y propagado a n4"
+echo "== Cartera y mempool persistente (reinicios con RocksDB)"
+# cli <nodo> <frase> [args...]: quantic-cli de cartera con la frase en el entorno (nunca en args).
+cli() {
+  local n=$1 frase=$2
+  shift 2
+  $C exec -T -e QUANTIC_MNEMONIC="$frase" "$n" \
+    quantic-cli --network regtest --datadir /home/quantic/.quantic "$@"
+}
+in_mempool() {
+  rpc "$1" getrawmempool | python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' "$2"
+}
+json_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
+rpc_up() { rpc "$1" getblockchaininfo; }
+W2=$($C exec -T n4 quantic-cli new-wallet)
+[ "$(echo "$W2" | wc -w)" = 24 ] || die "new-wallet no dio 24 palabras"
+DEST=$(cli n4 "$W2" address 2>/dev/null | tail -n 1)
+DEST_TQT=$($C exec -T -e QUANTIC_MNEMONIC="$W2" n4 quantic-cli --network testnet address 2>/dev/null | tail -n 1)
+mine n3 101
+wait_until 90 "n4 sigue a n3 (altura 150)" same_tip n3 n4
+saldo=$(cli n3 "$MNEMONIC" saldo --json)
+[ "$(json_field "$saldo" confirmado)" -gt 150000000 ] || die "sin saldo gastable: $saldo"
+if cli n3 "$MNEMONIC" enviar "$DEST_TQT" 1 </dev/null >"$OUT/otra-red.txt" 2>&1; then
+  die "aceptó una dirección de testnet en regtest"
+fi
+grep -q "es de testnet" "$OUT/otra-red.txt" || die "mensaje sin la red: $(cat "$OUT/otra-red.txt")"
+if echo no | cli n3 "$MNEMONIC" enviar "$DEST" 1.5 >"$OUT/cancelado.txt" 2>&1; then
+  die "envió sin la confirmación"
+fi
+[ "$(json_field "$(rpc n3 getmempoolinfo)" size)" = 0 ] || die "quedó algo en la mempool sin confirmar"
+ok "dirección de otra red rechazada; sin «si» no se envía nada"
+TXID=$(echo si | cli n3 "$MNEMONIC" enviar "$DEST" 1.5 2>"$OUT/enviar.txt" | tail -n 1)
+[[ "$TXID" =~ ^[0-9a-f]{96}$ ]] || die "enviar no devolvió un txid: $TXID $(cat "$OUT/enviar.txt")"
+wait_until 30 "la tx llega a la mempool de n4" in_mempool n4 "$TXID"
+ok "enviados 1.5 QTIC de n3 a una cartera nueva de n4 ($TXID)"
+$C restart n4 >/dev/null
+wait_until 60 "RPC de n4 después de reiniciar" rpc_up n4
+# Los registros traen colores ANSI entre el campo y su valor: se quitan antes de buscar.
+logs_n4() { $C logs --no-color n4 | sed 's/\x1b\[[0-9;]*m//g'; }
+logs_n4 | grep "mempool.dat recargada" | tail -n 1 | grep -q "aceptadas=1" ||
+  die "n4 no recargó la tx de mempool.dat: $(logs_n4 | grep mempool.dat | tail -n 3)"
+in_mempool n4 "$TXID" || die "la tx no está en la mempool de n4 después de reiniciar"
+ok "n4 reinició con la tx en mempool.dat: recargada y revalidada contra su UTXO en disco"
+rpc n4 addnode "\"$(ip n3):29733\"" '"onetry"' >/dev/null
+mine n3 1
+wait_until 60 "n4 recibe el bloque 151" same_tip n3 n4
+saldo=$(cli n4 "$W2" saldo --json)
+[ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo de la cartera nueva: $saldo"
+[ "$(json_field "$saldo" sin_confirmar)" = 0 ] || die "quedó saldo sin confirmar: $saldo"
+$C restart n4 >/dev/null
+wait_until 60 "RPC de n4 después del segundo reinicio" rpc_up n4
+saldo=$(cli n4 "$W2" saldo --json)
+[ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo después de reiniciar: $saldo"
+cli n4 "$W2" historial --json >"$OUT/historial.json"
+python3 - "$OUT/historial.json" "$TXID" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))
+ok = len(h) == 1 and h[0]["txid"] == sys.argv[2] and h[0]["received"] == 150000000
+if not (ok and h[0]["height"] == 151):
+    sys.exit(f"historial inesperado: {h}")
+PY
+cli n3 "$MNEMONIC" historial >"$OUT/historial-n3.txt"
+cli n3 "$MNEMONIC" listar-utxo >"$OUT/utxo-n3.txt"
+grep -q "$TXID" "$OUT/historial-n3.txt" || die "el envío no figura en el historial de n3"
+# Ninguna salida de la cartera ni ningún registro muestra una frase.
+for f in "$OUT/otra-red.txt" "$OUT/cancelado.txt" "$OUT/enviar.txt" "$OUT/historial.json" \
+  "$OUT/historial-n3.txt" "$OUT/utxo-n3.txt"; do
+  if grep -qF "$W2" "$f" || grep -qF "abandon abandon" "$f"; then die "una frase aparece en $f"; fi
+done
+if $C logs --no-color | grep -qF "$W2"; then die "la frase aparece en los registros de los nodos"; fi
+ok "confirmada en 151; tras otro reinicio n4 ve 1.5 QTIC y el historial; ninguna salida muestra la frase"
 echo "== Todo bien"

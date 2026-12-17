@@ -19,6 +19,8 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
 | `gettxout` | txid, n, [con mempool, por defecto `true`] | salida sin gastar: `value`, `commitment`, `coinbase`, `height`, `confirmations`, `bestblock`; `null` si no existe, ya se gastó o (con mempool) la gasta una tx de la mempool. Solo salidas confirmadas |
 | `sendrawtransaction` | tx en hex | txid |
+| `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Recorre todo el UTXO. Para la cartera de `quantic-cli` |
+| `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Recorre todos los bloques de la cadena activa: en un nodo podado falla si falta alguno |
 | `estimatefee` | bloques objetivo | base + propina sugerida (quanta/vB) |
 | `getmempoolinfo` | – | tamaño, bytes |
 | `getpeerinfo` | – | por par: dirección, entrante/saliente, tipo (`inbound`, `outbound-full`, `block-relay`, `manual`, `feeler`), versión, altura inicial, servicios (`1` completo, `1024` podado), puntaje de mal comportamiento, bytes enviados/recibidos, latencia |
