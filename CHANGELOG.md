@@ -24,6 +24,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Acceso al RPC.** Usuarios `rpcauth` (sal y HMAC-SHA256, como en Bitcoin Core; `quantic-cli
+  rpcauth` los genera) con lista de métodos por usuario (`rpcwhitelist`, 403 fuera de la lista).
+  Lotes JSON-RPC de hasta 100. Topes de cuerpo (16 MiB, 413) y de peticiones a la vez (64, 503).
+  Se exige `Content-Type: application/json` y un fallo de autenticación espera 250 ms. La cookie
+  sigue igual y `rpc_allow_remote` sigue apagado; docs/rpc.md explica TLS con un proxy inverso.
 - **Retiros.** `quantic-cli enviar` a varios destinos en una tx (`--a dirección=monto`
   repetido o `--csv`, hasta 1000). RPC `walletcreatefundedqpsbt`: QPSBT con monedas de la
   cartera vigilada, de la más grande a la más chica (menos entradas), cambio a la rama de cambio

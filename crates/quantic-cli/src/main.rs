@@ -177,6 +177,16 @@ enum Cmd {
         #[command(flatten)]
         c: CarteraArgs,
     },
+    /// Genera un usuario para el RPC del nodo (`rpcauth`): una contraseña al azar y la línea
+    /// `usuario:sal$hmac` para la configuración (el nodo guarda solo el HMAC-SHA256, nunca la
+    /// contraseña). Sin red.
+    Rpcauth {
+        /// Nombre del usuario (sin `:`).
+        usuario: String,
+        /// Escribe la contraseña en este archivo NUEVO 0600 (solo Unix) en vez de mostrarla.
+        #[arg(long, value_name = "RUTA")]
+        contrasena_archivo: Option<PathBuf>,
+    },
     /// Firma un QPSBT (de `createqpsbt` en un nodo de solo vigilancia) **sin conectarse a
     /// nada**. Comprueba el valor de cada entrada con su tx anterior, muestra entradas,
     /// salidas, tarifa total y tamaño (unos 7 KB por entrada) y pide «si». Escribe la tx
@@ -458,6 +468,10 @@ async fn main() -> anyhow::Result<()> {
             let a = Accion::Enviar { destinos, tarifa };
             cartera_cmd(a, c, cli.network, &cli.r).await?
         }
+        Cmd::Rpcauth {
+            usuario,
+            contrasena_archivo,
+        } => rpcauth(&usuario, contrasena_archivo.as_deref())?,
         Cmd::Firmar {
             archivo,
             salida,
@@ -472,6 +486,40 @@ async fn main() -> anyhow::Result<()> {
             c,
             cli.network,
         )?,
+    }
+    Ok(())
+}
+
+/// Línea `rpcauth` (`usuario:sal$hmac`, HMAC-SHA256 de la contraseña con la sal como clave), el
+/// formato de Bitcoin Core que lee el nodo.
+fn rpcauth_line(usuario: &str, sal: &str, contrasena: &str) -> String {
+    use hmac::{KeyInit, Mac};
+    let mut m = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(sal.as_bytes())
+        .unwrap_or_else(|_| unreachable!("HMAC acepta cualquier clave"));
+    m.update(contrasena.as_bytes());
+    format!("{usuario}:{sal}${}", hex::encode(m.finalize().into_bytes()))
+}
+
+/// `rpcauth`: contraseña de 32 bytes al azar y sal de 16, de la fuente segura del sistema.
+fn rpcauth(usuario: &str, archivo: Option<&std::path::Path>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !usuario.is_empty() && !usuario.contains(':') && usuario != "__cookie__",
+        "usuario inválido (sin «:» y distinto de __cookie__)"
+    );
+    let sal = hex::encode(quantic_crypto::rng::array::<16>()?);
+    let contrasena = Zeroizing::new(hex::encode(quantic_crypto::rng::array::<32>()?));
+    let linea = rpcauth_line(usuario, &sal, &contrasena);
+    // Primero el archivo: si falla (ya existe), no se muestra una línea sin su contraseña.
+    if let Some(p) = archivo {
+        quantic_cli::secreto::escribir_archivo_privado_nuevo(p, &format!("{}\n", *contrasena))?;
+    }
+    println!("rpcauth = [\"{linea}\"]");
+    match archivo {
+        Some(p) => eprintln!("Contraseña de {usuario} en {} (0600).", p.display()),
+        None => {
+            println!("contraseña de {usuario}: {}", *contrasena);
+            eprintln!("Guárdela: no se puede recuperar (el nodo solo guarda el HMAC).");
+        }
     }
     Ok(())
 }
@@ -794,6 +842,15 @@ mod tests {
 
     fn p(v: &[&str]) -> anyhow::Result<Vec<Value>> {
         parse_params(&v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
+    }
+
+    /// Mismo vector que `quantic-rpc` (calculado aparte con hmac y hashlib de Python).
+    #[test]
+    fn rpcauth_como_el_nodo() {
+        assert_eq!(
+            rpcauth_line("u", "sal", "pass"),
+            "u:sal$60cca9c2cdeda1106a5238206e3b11bb3bbbd6cf8b4ef377f33a5655d85b238b"
+        );
     }
 
     #[test]

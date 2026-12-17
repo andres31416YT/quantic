@@ -303,6 +303,9 @@ async fn main() -> anyhow::Result<()> {
         .map(|c| quantic_node::avisos::Comando::parse("txnotify", c))
         .transpose()
         .map_err(|e| anyhow::anyhow!(e))?;
+    // rpcauth y rpcwhitelist mal escritos se detectan antes de tocar nada.
+    quantic_rpc::Auth::new(String::new(), &cfg.rpcauth, &cfg.rpcwhitelist)
+        .map_err(|e| anyhow::anyhow!(e))?;
     create_private_dir(&cfg.datadir)?;
     config::check_index_mode(cfg.prune_mb, cfg.txindex, cfg.addrindex)?;
     let mut chain = Chain::open(open_store(&cfg)?, params.clone())?;
@@ -443,10 +446,20 @@ async fn main() -> anyhow::Result<()> {
         quantic_node::avisos::spawn_txnotify(&node.avisos, cmd.clone());
         info!(programa = %cmd.programa.display(), "txnotify activo");
     }
+    let auth = quantic_rpc::Auth::new(token, &cfg.rpcauth, &cfg.rpcwhitelist)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    for u in auth.users() {
+        match &u.whitelist {
+            Some(w) => {
+                info!(usuario = %u.name, metodos = w.len(), "usuario RPC con lista de métodos")
+            }
+            None => info!(usuario = %u.name, "usuario RPC sin lista: puede todo"),
+        }
+    }
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
     let rpc_addr = endpoints.rpc;
     tokio::spawn(async move {
-        if let Err(e) = quantic_rpc::serve(rpc_addr, rpc_node, token).await {
+        if let Err(e) = quantic_rpc::serve(rpc_addr, rpc_node, auth).await {
             error!("RPC detenido: {e}");
         }
     });
