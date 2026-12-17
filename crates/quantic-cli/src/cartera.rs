@@ -208,6 +208,80 @@ pub fn saldo(monedas: &[Moneda]) -> Saldo {
     s
 }
 
+/// Notas de una moneda para `listar-utxo`: por qué no se puede gastar ahora, o de dónde viene.
+pub fn notas_moneda(m: &Moneda) -> Vec<&'static str> {
+    let mut notas = Vec::new();
+    if m.height.is_none() {
+        notas.push("sin confirmar");
+    }
+    if m.coinbase {
+        notas.push("coinbase");
+    }
+    if m.height.is_some() && !m.mature {
+        notas.push("inmadura");
+    }
+    if m.spent_in_mempool {
+        notas.push("gastada en la mempool");
+    }
+    notas
+}
+
+/// Salida de `listar-utxo`: una línea por moneda (`txid:vout  monto QTIC  N conf.  notas`, sin
+/// notas si no hay) y una de total con lo gastable ahora (lo `confirmado` de [`saldo`]).
+pub fn listar_monedas(ms: &[Moneda]) -> String {
+    use crate::monto::format_qtic;
+    if ms.is_empty() {
+        return "(sin monedas)\n".to_string();
+    }
+    let mut out = String::new();
+    for m in ms {
+        let notas = notas_moneda(m);
+        let mut l = format!(
+            "{}:{}  {} QTIC  {} conf.",
+            m.outpoint.txid,
+            m.outpoint.vout,
+            format_qtic(m.value),
+            m.confirmations
+        );
+        if !notas.is_empty() {
+            l.push_str("  ");
+            l.push_str(&notas.join(", "));
+        }
+        out.push_str(&l);
+        out.push('\n');
+    }
+    let total = ms.iter().fold(0u128, |t, m| t + u128::from(m.value));
+    let total = u64::try_from(total).unwrap_or(u64::MAX);
+    out.push_str(&format!(
+        "total: {} QTIC en {} moneda{}; gastable ahora: {} QTIC\n",
+        format_qtic(total),
+        ms.len(),
+        if ms.len() == 1 { "" } else { "s" },
+        format_qtic(saldo(ms).confirmado)
+    ));
+    out
+}
+
+/// `listar-utxo --json`: una entrada por moneda, con los campos de [`Moneda`].
+pub fn listar_monedas_json(ms: &[Moneda]) -> Value {
+    Value::Array(
+        ms.iter()
+            .map(|m| {
+                json!({
+                    "txid": m.outpoint.txid.to_string(),
+                    "vout": m.outpoint.vout,
+                    "value": m.value,
+                    "height": m.height,
+                    "confirmations": m.confirmations,
+                    "coinbase": m.coinbase,
+                    "mature": m.mature,
+                    "spent_in_mempool": m.spent_in_mempool,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// Cartera de una frase y una cuenta en una red.
 pub struct Cartera {
     params: ChainParams,
@@ -609,6 +683,63 @@ mod tests {
                 sin_confirmar: 20 - 30,
             }
         );
+    }
+
+    /// Lo que imprime `listar-utxo`, exacto: una línea por moneda (sin espacios al final si no
+    /// hay notas), las notas de cada caso y el total con lo gastable ahora.
+    #[test]
+    fn listar_utxo_imprime_cada_moneda_y_el_total() {
+        assert_eq!(listar_monedas(&[]), "(sin monedas)\n");
+        let t = |b: u8| Hash48([b; 48]).to_string();
+        let mut normal = moneda(150_000_000, Some(10), true, false);
+        normal.coinbase = false;
+        normal.confirmations = 3;
+        normal.outpoint.vout = 1;
+        let mut cb_madura = moneda(600_000_000, Some(2), true, false);
+        cb_madura.coinbase = true;
+        cb_madura.confirmations = 120;
+        let mut cb_inmadura = moneda(600_000_000, Some(90), false, false);
+        cb_inmadura.confirmations = 12;
+        let mut gastada = moneda(1, Some(5), true, true);
+        gastada.coinbase = false;
+        gastada.confirmations = 7;
+        let mut entrante = moneda(2_500, None, false, false);
+        entrante.coinbase = false;
+        entrante.mature = true;
+        let ms = [normal, cb_madura, cb_inmadura, gastada, entrante];
+        let esperado = format!(
+            "{}:1  1.50000000 QTIC  3 conf.\n\
+             {}:0  6.00000000 QTIC  120 conf.  coinbase\n\
+             {}:0  6.00000000 QTIC  12 conf.  coinbase, inmadura\n\
+             {}:0  0.00000001 QTIC  7 conf.  gastada en la mempool\n\
+             {}:0  0.00002500 QTIC  0 conf.  sin confirmar\n\
+             total: 13.50002501 QTIC en 5 monedas; gastable ahora: 7.50000000 QTIC\n",
+            t(0x80),
+            t(0),
+            t(0),
+            t(1),
+            t(0xc4)
+        );
+        assert_eq!(listar_monedas(&ms), esperado);
+        // Una sola: «moneda» en singular. Nada de espacios al final de una línea.
+        let una = listar_monedas(&ms[..1]);
+        assert!(
+            una.ends_with("en 1 moneda; gastable ahora: 1.50000000 QTIC\n"),
+            "{una}"
+        );
+        assert!(listar_monedas(&ms).lines().all(|l| l == l.trim_end()));
+        // JSON: los mismos datos, campo por campo.
+        let j = listar_monedas_json(&ms);
+        assert_eq!(j.as_array().unwrap().len(), 5);
+        assert_eq!(
+            j[2],
+            json!({
+                "txid": t(0), "vout": 0, "value": 600_000_000u64, "height": 90,
+                "confirmations": 12, "coinbase": true, "mature": false,
+                "spent_in_mempool": false,
+            })
+        );
+        assert_eq!(j[4]["height"], Value::Null);
     }
 
     #[test]

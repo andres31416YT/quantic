@@ -505,49 +505,9 @@ async fn cartera_cmd(
             w.historial(&rpc).await?;
             let ms = w.monedas(&rpc).await?;
             if json_out {
-                let v: Vec<Value> = ms
-                    .iter()
-                    .map(|m| {
-                        json!({
-                            "txid": m.outpoint.txid.to_string(),
-                            "vout": m.outpoint.vout,
-                            "value": m.value,
-                            "height": m.height,
-                            "confirmations": m.confirmations,
-                            "coinbase": m.coinbase,
-                            "mature": m.mature,
-                            "spent_in_mempool": m.spent_in_mempool,
-                        })
-                    })
-                    .collect();
-                println!("{}", Value::Array(v));
+                println!("{}", cartera::listar_monedas_json(&ms));
             } else {
-                for m in &ms {
-                    let mut notas = Vec::new();
-                    if m.height.is_none() {
-                        notas.push("sin confirmar");
-                    }
-                    if m.coinbase {
-                        notas.push("coinbase");
-                    }
-                    if m.height.is_some() && !m.mature {
-                        notas.push("inmadura");
-                    }
-                    if m.spent_in_mempool {
-                        notas.push("gastada en la mempool");
-                    }
-                    println!(
-                        "{}:{}  {} QTIC  {} conf.  {}",
-                        m.outpoint.txid,
-                        m.outpoint.vout,
-                        format_qtic(m.value),
-                        m.confirmations,
-                        notas.join(", ")
-                    );
-                }
-                if ms.is_empty() {
-                    println!("(sin monedas)");
-                }
+                print!("{}", cartera::listar_monedas(&ms));
             }
         }
         Accion::Historial => {

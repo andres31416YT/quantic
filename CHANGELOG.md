@@ -279,6 +279,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **`listar-utxo` termina con una línea de total** (`total: … QTIC en N monedas; gastable
+  ahora: … QTIC`) y ya no deja espacios al final de las monedas sin notas. El formato vive en
+  `cartera::listar_monedas` y tiene prueba de la salida exacta; el script de regtest comprueba
+  el cambio de un envío y el total. Pruebas de punta a punta nuevas: envío con 3 entradas y
+  cambio (a la siguiente dirección de cambio en el envío siguiente) y envío sin cambio, con el
+  sobrante en la tarifa.
 - **README:** estado de cada red (regtest disponible; testnet y mainnet no lanzadas, con lo que
   falta), requisitos, compilación, cómo ejecutar un nodo por red con comandos copiables,
   configuración (opciones, carpetas, puertos y cookie por red), cartera y CLI, Docker, minería
