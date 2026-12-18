@@ -273,3 +273,35 @@ fn otras_negativas() {
     assert!(err.contains("no es un QPSBT"), "{err}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Las extensiones no se muestran antes de firmar: un QPSBT con versión 2 (aunque traiga el
+/// compromiso L2 estándar) o con extensiones no se firma.
+#[test]
+fn version_2_o_extensiones_no_se_firman() {
+    let d = dir("version2");
+    let casos: [(&str, u32, Vec<quantic_primitives::Extension>); 3] = [
+        (
+            "compromiso",
+            2,
+            vec![quantic_primitives::Extension::compromiso_l2([7; 32])],
+        ),
+        ("v2", 2, vec![]),
+        ("v3", 3, vec![]),
+    ];
+    for (nombre, version, ext) in casos {
+        let mut q = qpsbt(30_000);
+        q.tx.version = version;
+        q.tx.extensions = ext;
+        let f = d.join(format!("{nombre}.qpsbt"));
+        std::fs::write(&f, q.to_hex()).unwrap();
+        let (o, out, err) = firmar(&f, &[], "si\n");
+        assert!(!o.status.success(), "{nombre}");
+        assert!(out.is_empty(), "{nombre}");
+        assert!(
+            err.contains("solo se firman tx de versión 1"),
+            "{nombre}: {err}"
+        );
+        assert!(!err.contains("¿Firmar?"), "{nombre}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

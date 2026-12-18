@@ -24,6 +24,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Compromiso L2: clase de extensión `0x0002`, solo política**
+  ([QIP-0003](docs/qip/0003-compromiso-l2.md), registrada en QIP-0002). La mempool acepta,
+  retransmite y pone en plantillas una tx de versión 2 **solo** si trae una única extensión
+  `0x0002` de exactamente 32 B (el hash del encabezado de un lote de una L2;
+  `quantic_mempool::forma_estandar`). Todo lo demás sigue `NonStandard`. Sin descuento: pesa
+  36 vB completos (C24). El consenso no cambia; vale igual en regtest, testnet y mainnet desde
+  el génesis. `getrawtransaction`, `decoderawtransaction` y `getblock 2` muestran
+  `extensions` cuando hay. La cartera de la CLI la arma con
+  `Cartera::preparar_envio_con_compromiso_l2` (solo biblioteca). Pruebas: entra en plantilla y
+  en bloque; otra clase, 31/33/0 B, dos extensiones, versión 2 vacía y versión ≥ 3 se rechazan;
+  cambiar un byte de la raíz invalida la firma; de punta a punta en regtest
+  (`compromiso_l2_publicar_y_leer`).
 - **Guía para exchanges** (`docs/exchanges.md`, enlazada desde README y `docs/rpc.md`): el nodo
   (índices, poda, acceso), las direcciones (`qt1…`, 88 caracteres, sin memo), acreditar con 21
   confirmaciones y `safemode` en `false`, depósitos con `listsinceblock` y `removed`, retiros
@@ -490,6 +502,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   intermitentes en CI vistas en #37. Ninguna comprobación ni plazo se relajó.
 
 ### Seguridad
+- **`quantic-cli firmar` se niega a firmar un QPSBT de versión distinta de 1 o con
+  extensiones.** No las muestra antes de firmar, y con el compromiso L2 ya estándar un nodo
+  vigilante podría colar uno. Prueba `version_2_o_extensiones_no_se_firman`.
 - **Protecciones de uso de la cartera en `quantic-cli`.** `new-wallet` solo muestra la frase en
   una terminal (con la salida redirigida se niega), borra la pantalla y pide 3 palabras al azar
   sin eco; `--archivo` la escribe en un archivo nuevo 0600. `address` avisa si la dirección ya

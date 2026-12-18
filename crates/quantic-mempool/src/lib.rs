@@ -2,8 +2,9 @@
 //! más estrictas (estándar): un nodo nunca retransmite algo que no minaría.
 //!
 //! Política al lanzamiento (S12, issue #17):
-//! * versión de transacción 1 sin extensiones, ≤ 100.000 vbytes y hojas conocidas (0x01,
-//!   0x02) solamente;
+//! * versión de transacción 1 sin extensiones, o versión 2 con **una sola** extensión, de clase
+//!   0x0002 («compromiso L2», QIP-0003) y exactamente 32 B ([`forma_estandar`]); ≤ 100.000
+//!   vbytes y hojas conocidas (0x01, 0x02) solamente;
 //! * tarifa ≥ base vigente · vsize para cada tx suelta (política; el consenso la cobra al bloque)
 //!   y propina ≥ la mínima de retransmisión
 //!   ([`MIN_RELAY_TIP`] o la mínima dinámica si la mempool se llenó);
@@ -65,6 +66,29 @@ pub const ROLLING_HALF_LIFE_BLOCKS: u32 = 360;
 pub const MAX_BELOW_BASE_PARENT_VSIZE: u64 = 10_000;
 /// Las tasas internas van en milésimas de quanta por vbyte.
 const SCALE: u64 = 1_000;
+
+/// ¿Versión y extensiones estándar? Solo dos formas (política; el consenso acepta más):
+///
+/// * versión 1 sin extensiones;
+/// * versión 2 con **exactamente una** extensión, de clase
+///   [`EXT_COMPROMISO_L2`](quantic_primitives::tx::EXT_COMPROMISO_L2) («compromiso L2»,
+///   QIP-0003) y exactamente [`COMPROMISO_L2_BYTES`](quantic_primitives::tx::COMPROMISO_L2_BYTES)
+///   de datos.
+///
+/// Todo lo demás (versión 0 o ≥ 3, versión 2 sin extensiones o con otra clase, otro largo o más
+/// de una) sigue sin retransmitirse ni ir a plantillas. No hay descuento: la extensión pesa
+/// completa en vsize (C24) y paga su tarifa como cualquier byte. Vale igual en todas las redes.
+pub fn forma_estandar(tx: &Transaction) -> bool {
+    use quantic_primitives::tx::{COMPROMISO_L2_BYTES, EXT_COMPROMISO_L2};
+    match tx.version {
+        1 => tx.extensions.is_empty(),
+        2 => matches!(
+            tx.extensions.as_slice(),
+            [e] if e.kind == EXT_COMPROMISO_L2 && e.data.len() == COMPROMISO_L2_BYTES
+        ),
+        _ => false,
+    }
+}
 
 /// Motivo de rechazo.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -457,8 +481,8 @@ impl Mempool {
             return Err(MempoolError::Duplicate);
         }
         // Versión ≥ 2 o extensiones (L2-5): válidas en consenso, pero ni se retransmiten ni van
-        // a plantillas hasta que un QIP las active.
-        if tx.version != 1 || !tx.extensions.is_empty() || tx.is_coinbase() {
+        // a plantillas salvo la forma que activa un QIP (hoy solo QIP-0003).
+        if !forma_estandar(&tx) || tx.is_coinbase() {
             return Err(MempoolError::NonStandard("versión, extensiones o coinbase"));
         }
         check_tx_basic(&tx).map_err(|_| MempoolError::Invalid("entradas o salidas"))?;

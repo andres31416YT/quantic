@@ -19,6 +19,12 @@ pub const EXTENSIONS_MIN_VERSION: u32 = 2;
 pub const MAX_EXTENSIONS: u64 = 8;
 /// Tope de bytes de datos sumando todas las extensiones de una transacción.
 pub const MAX_EXTENSION_BYTES: usize = 4096;
+/// Clase de extensión 0x0002, «compromiso L2» (QIP-0003): 32 B, el hash de un encabezado de
+/// lote de una L2. Es un número del registro (`docs/qip/0002-extensiones.md`), no una regla:
+/// el consenso la ignora como a cualquier clase; solo la política de la mempool la reconoce.
+pub const EXT_COMPROMISO_L2: u16 = 0x0002;
+/// Largo exacto de los datos de [`EXT_COMPROMISO_L2`].
+pub const COMPROMISO_L2_BYTES: usize = 32;
 
 /// Referencia a una salida previa.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -121,6 +127,16 @@ pub struct Extension {
     pub kind: u16,
     /// Datos.
     pub data: Vec<u8>,
+}
+
+impl Extension {
+    /// Extensión «compromiso L2» ([`EXT_COMPROMISO_L2`]) con la raíz `raiz`.
+    pub fn compromiso_l2(raiz: [u8; COMPROMISO_L2_BYTES]) -> Self {
+        Self {
+            kind: EXT_COMPROMISO_L2,
+            data: raiz.to_vec(),
+        }
+    }
 }
 
 /// Transacción.
