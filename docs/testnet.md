@@ -29,7 +29,8 @@ Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
 - **Custodios de prueba:** 7 llaves con `quantic-ckp`. Sin ellas, el umbral 5 hace imposible
   cualquier checkpoint y esa defensa no se prueba. Los criterios de S4 se relajan (pueden ser
   miembros del proyecto), pero se sigue el procedimiento completo para ensayarlo.
-- **Semillas:** al menos 3 semillas DNS con DNSSEC **y** 6 direcciones fijas (`seeder.md`). Un
+- **Semillas:** al menos 1 semilla DNS con DNSSEC **y** 3 direcciones fijas en 2 ASN (mainnet
+  exige 3, 6 y 4; [ADR 0008](adr/0008-minimos-semillas-testnet.md), `seeder.md`). Un
   binario de producción no arranca testnet ni mainnet sin ellas. Hoy están vacías, marcadas
   `PENDIENTE(usuario)`, en `spec/lanzamiento/testnet/semillas.toml` (y su `.rs` generado),
   hasta tener los nodos del plan de infraestructura.

@@ -325,6 +325,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Mínimos de semillas por red** ([ADR 0008](docs/adr/0008-minimos-semillas-testnet.md)).
+  Mainnet sigue igual: ≥ 3 semillas DNS, ≥ 6 direcciones fijas y ≥ 4 ASN. Testnet: ≥ 1, ≥ 3 y
+  ≥ 2. Los aplican `scripts/semillas-a-rust.py` (`MINIMOS`) y `quanticd
+  --verificar-lanzamiento` / el arranque de producción (`lanzamiento::minimos_semillas`, un
+  `match` sin comodín). Una red desconocida es un error, nunca un caso con mínimos bajos.
+  Pruebas: mainnet con 2 DNS, 5 fijas o 3 ASN falla; testnet con 1 + 3 + 2 pasa y con 2 fijas
+  falla; regtest, `Mainnet` o `signet` fallan en el script. No toca el consenso.
 - **`listar-utxo` termina con una línea de total** (`total: … QTIC en N monedas; gastable
   ahora: … QTIC`) y ya no deja espacios al final de las monedas sin notas. El formato vive en
   `cartera::listar_monedas` y tiene prueba de la salida exacta; el script de regtest comprueba

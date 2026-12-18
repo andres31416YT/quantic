@@ -2,12 +2,15 @@
 """Convierte las semillas de una red en código Rust, después de validar el plan de infraestructura.
 
 Lee spec/lanzamiento/<red>/semillas.toml y escribe
-crates/quantic-consensus/src/lanzamiento/<red>/semillas.rs. Exige:
+crates/quantic-consensus/src/lanzamiento/<red>/semillas.rs. Exige (mínimos por red en MINIMOS;
+ADR 0008):
 
-  * ≥ 3 semillas DNS, con DNSSEC, de operadores distintos y registradores distintos;
-  * ≥ 6 direcciones fijas públicas, con el puerto P2P de la red, sin repetir;
+  * semillas DNS (mainnet ≥ 3, testnet ≥ 1), con DNSSEC, de operadores y registradores distintos;
+  * direcciones fijas públicas (mainnet ≥ 6, testnet ≥ 3), con el puerto P2P de la red, sin repetir;
   * como mucho 2 fijas por grupo de red (/16 en IPv4, /32 en IPv6), igual que las salientes;
-  * fijas en ≥ 4 sistemas autónomos (ASN) distintos.
+  * fijas en sistemas autónomos (ASN) distintos (mainnet ≥ 4, testnet ≥ 2).
+
+Regtest no tiene semillas: el script no la acepta. Una red que no esté en MINIMOS es un error.
 
 Solo se corre con autorización explícita del responsable del proyecto (spec/lanzamiento/README.md).
 Necesita Python ≥ 3.11 (tomllib).
@@ -26,10 +29,13 @@ if sys.version_info < (3, 11):
     sys.exit("error: hace falta Python ≥ 3.11 (tomllib)")
 import tomllib  # noqa: E402
 
-MIN_DNS = 3
-MIN_FIJAS = 6
+# Mínimos por red (ADR 0008). Mainnet no cambia; testnet arranca con menos infraestructura
+# porque sus monedas no valen nada. No hay valor por defecto: una red sin entrada es un error.
+MINIMOS = {
+    "mainnet": {"dns": 3, "fijas": 6, "asn": 4},
+    "testnet": {"dns": 1, "fijas": 3, "asn": 2},
+}
 MAX_POR_GRUPO = 2
-MIN_ASN = 4
 PUERTO = {"mainnet": 9733, "testnet": 19733}
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARCA_PRUEBA = "PRUEBA-NO-USAR"
@@ -64,16 +70,24 @@ def grupo(ip):
     return ("v6", ip.packed[:4])
 
 
+def minimos(red):
+    """Mínimos de la red. Nunca hay un caso por defecto: una red desconocida es un error."""
+    if red not in MINIMOS or red not in PUERTO:
+        raise Error(f"red desconocida {red!r}: se acepta {' o '.join(sorted(MINIMOS))}")
+    return MINIMOS[red]["dns"], MINIMOS[red]["fijas"], MINIMOS[red]["asn"]
+
+
 def validar(red, datos):
+    min_dns, min_fijas, min_asn = minimos(red)
     extra = set(datos) - {"dns", "fija"}
     if extra:
         raise Error(f"secciones desconocidas {sorted(extra)}")
     dns = datos.get("dns", [])
     fijas = datos.get("fija", [])
-    if len(dns) < MIN_DNS:
-        raise Error(f"hay {len(dns)} semillas DNS; se exigen ≥ {MIN_DNS}")
-    if len(fijas) < MIN_FIJAS:
-        raise Error(f"hay {len(fijas)} direcciones fijas; se exigen ≥ {MIN_FIJAS}")
+    if len(dns) < min_dns:
+        raise Error(f"hay {len(dns)} semillas DNS; se exigen ≥ {min_dns} en {red}")
+    if len(fijas) < min_fijas:
+        raise Error(f"hay {len(fijas)} direcciones fijas; se exigen ≥ {min_fijas} en {red}")
     dominios, operadores, registradores = [], [], []
     for i, d in enumerate(dns):
         donde = f"dns[{i}]"
@@ -116,8 +130,8 @@ def validar(red, datos):
             raise Error(f"{donde}: más de {MAX_POR_GRUPO} direcciones fijas en el grupo de {ip}")
         asns.add(asn)
         direcciones.append((ip, PUERTO[red]))
-    if len(asns) < MIN_ASN:
-        raise Error(f"las direcciones fijas están en {len(asns)} ASN; se exigen ≥ {MIN_ASN}")
+    if len(asns) < min_asn:
+        raise Error(f"las direcciones fijas están en {len(asns)} ASN; se exigen ≥ {min_asn} en {red}")
     return dominios, direcciones
 
 
@@ -154,7 +168,7 @@ def rustfmt(ruta):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("red", choices=["mainnet", "testnet"])
+    ap.add_argument("red", choices=sorted(MINIMOS))
     ap.add_argument("--toml", help="por defecto spec/lanzamiento/<red>/semillas.toml")
     ap.add_argument("--out", help="por defecto crates/quantic-consensus/src/lanzamiento/<red>/semillas.rs")
     a = ap.parse_args(argv)

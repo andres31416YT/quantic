@@ -146,7 +146,7 @@ fn print_launch_checks(
 }
 
 /// Un binario de producción no arranca testnet ni mainnet si falta algo para lanzarlas
-/// (génesis, 7 custodios, ≥ 3 semillas DNS **y** ≥ 6 fijas, …). Sin `production`, testnet
+/// (génesis, 7 custodios, semillas DNS **y** fijas: mainnet ≥ 3 y ≥ 6, testnet ≥ 1 y ≥ 3, …). Sin `production`, testnet
 /// sigue arrancando sin cadena, para desarrollo; mainnet ya exige `production`.
 fn check_launch(params: &ChainParams, production: bool) -> anyhow::Result<()> {
     if !production {

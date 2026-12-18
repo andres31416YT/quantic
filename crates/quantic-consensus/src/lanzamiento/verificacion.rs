@@ -12,10 +12,31 @@ use crate::{
     validation::MAX_FUTURE_SECS_LAUNCH,
 };
 
-/// Semillas DNS mínimas: sin ellas un nodo nuevo no encuentra pares.
-pub const MIN_DNS_SEEDS: usize = 3;
-/// Direcciones fijas mínimas (respaldo si fallan las DNS). Se exigen **las dos** listas.
-pub const MIN_FIXED_SEEDS: usize = 6;
+/// Semillas mínimas de una red: sin ellas un nodo nuevo no encuentra pares. Se exigen **las
+/// dos** listas (las fijas son el respaldo si fallan las DNS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MinimosSemillas {
+    /// Semillas DNS.
+    pub dns: usize,
+    /// Direcciones fijas.
+    pub fijas: usize,
+}
+
+/// Mínimos de mainnet: 3 DNS y 6 fijas.
+pub const MINIMOS_SEMILLAS_MAINNET: MinimosSemillas = MinimosSemillas { dns: 3, fijas: 6 };
+/// Mínimos de testnet: 1 DNS y 3 fijas (ADR 0008: sus monedas no valen nada y la mina un
+/// minero propio al principio).
+pub const MINIMOS_SEMILLAS_TESTNET: MinimosSemillas = MinimosSemillas { dns: 1, fijas: 3 };
+
+/// Mínimos de semillas de cada red, elegidos de forma explícita: sin caso por defecto, una red
+/// nueva no compila hasta que se le den los suyos. Regtest no tiene (`None`): es local.
+pub const fn minimos_semillas(network: Network) -> Option<MinimosSemillas> {
+    match network {
+        Network::Mainnet => Some(MINIMOS_SEMILLAS_MAINNET),
+        Network::Testnet => Some(MINIMOS_SEMILLAS_TESTNET),
+        Network::Regtest => None,
+    }
+}
 /// Umbral de firmas de checkpoint (S4: 5 de 7).
 pub const UMBRAL_CUSTODIOS: usize = 5;
 /// Cuánto puede llevar el génesis en el pasado al verificar el lanzamiento: más que esto
@@ -158,13 +179,18 @@ pub fn comprobaciones_lanzamiento(p: &ChainParams) -> Vec<Comprobacion> {
     );
 
     let (dns, fijas) = (p.dns_seeds.len(), p.fixed_seeds.len());
+    // Regtest ya salió arriba; si una red no tuviera mínimos, exigir los de mainnet (nunca
+    // menos).
+    let min = minimos_semillas(p.network).unwrap_or(MINIMOS_SEMILLAS_MAINNET);
+    let semillas_ok = dns >= min.dns && fijas >= min.fijas;
     c(
         "semillas",
-        dns >= MIN_DNS_SEEDS && fijas >= MIN_FIXED_SEEDS,
+        semillas_ok,
         format!(
-            "{dns} DNS y {fijas} fijas (se exigen ≥ {MIN_DNS_SEEDS} y ≥ {MIN_FIXED_SEEDS})\
-             {}",
-            if dns >= MIN_DNS_SEEDS && fijas >= MIN_FIXED_SEEDS {
+            "{dns} DNS y {fijas} fijas (se exigen ≥ {} y ≥ {}){}",
+            min.dns,
+            min.fijas,
+            if semillas_ok {
                 ""
             } else {
                 ": PENDIENTE(usuario) (plan de infraestructura)"
@@ -339,22 +365,64 @@ mod tests {
         assert!(nombres(&pendientes_lanzamiento(&p)).contains(&"umbral de checkpoints"));
     }
 
-    /// Hacen falta las dos listas de semillas, no una u otra.
+    /// Hacen falta las dos listas de semillas, no una u otra, con los mínimos de cada red.
     #[test]
     fn semillas_dns_y_fijas() {
         use std::net::SocketAddr;
-        const SEIS: [SocketAddr; 6] = [SocketAddr::new(
+        const A: SocketAddr = SocketAddr::new(
             std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)),
             19733,
-        ); 6];
-        let mut p = ChainParams::testnet();
-        p.dns_seeds = &["a.invalid", "b.invalid", "c.invalid"];
-        assert!(nombres(&pendientes_lanzamiento(&p)).contains(&"semillas"));
-        p.dns_seeds = &[];
-        p.fixed_seeds = &SEIS;
-        assert!(nombres(&pendientes_lanzamiento(&p)).contains(&"semillas"));
-        p.dns_seeds = &["a.invalid", "b.invalid", "c.invalid"];
-        assert!(!nombres(&pendientes_lanzamiento(&p)).contains(&"semillas"));
+        );
+        const FIJAS: [SocketAddr; 6] = [A; 6];
+        const DNS: [&str; 3] = ["a.invalid", "b.invalid", "c.invalid"];
+        let falta = |p: &ChainParams| nombres(&pendientes_lanzamiento(p)).contains(&"semillas");
+
+        // Mainnet: 3 DNS y 6 fijas, ni una menos.
+        let mut m = ChainParams::mainnet();
+        for (d, f, ok) in [
+            (2, 6, false),
+            (3, 5, false),
+            (0, 6, false),
+            (3, 0, false),
+            (3, 6, true),
+        ] {
+            m.dns_seeds = &DNS[..d];
+            m.fixed_seeds = &FIJAS[..f];
+            assert_eq!(falta(&m), !ok, "mainnet {d} DNS y {f} fijas");
+        }
+        // Testnet: 1 DNS y 3 fijas.
+        let mut t = ChainParams::testnet();
+        for (d, f, ok) in [
+            (1, 2, false),
+            (0, 3, false),
+            (0, 6, false),
+            (1, 3, true),
+            (3, 6, true),
+        ] {
+            t.dns_seeds = &DNS[..d];
+            t.fixed_seeds = &FIJAS[..f];
+            assert_eq!(falta(&t), !ok, "testnet {d} DNS y {f} fijas");
+        }
+    }
+
+    /// Los mínimos se eligen por red. Los de mainnet no cambian (ADR 0008) y regtest no tiene.
+    #[test]
+    fn minimos_por_red() {
+        assert_eq!(
+            minimos_semillas(Network::Mainnet),
+            Some(MinimosSemillas { dns: 3, fijas: 6 })
+        );
+        assert_eq!(
+            minimos_semillas(Network::Testnet),
+            Some(MinimosSemillas { dns: 1, fijas: 3 })
+        );
+        assert_eq!(minimos_semillas(Network::Regtest), None);
+        let m = comprobaciones_lanzamiento(&ChainParams::mainnet());
+        let s = m.iter().find(|c| c.nombre == "semillas").unwrap();
+        assert!(s.detalle.contains("se exigen ≥ 3 y ≥ 6"), "{s}");
+        let t = comprobaciones_lanzamiento(&ChainParams::testnet());
+        let s = t.iter().find(|c| c.nombre == "semillas").unwrap();
+        assert!(s.detalle.contains("se exigen ≥ 1 y ≥ 3"), "{s}");
     }
 
     #[test]
