@@ -181,6 +181,9 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
 - Métodos: `getblockchaininfo`, `getblock`, `getblockhash`, `getrawtransaction`,
   `sendrawtransaction`, `estimatefee`, `getmempoolinfo`, `getpeerinfo`, `getcheckpointstatus`,
   `getauxblock`, `submitauxblock`, `getsafemode` y más. Lista completa en [`docs/rpc.md`](docs/rpc.md).
+- **Exchanges y custodios:** [`docs/exchanges.md`](docs/exchanges.md) explica el nodo, el
+  formato de las direcciones (`qt1…`, 88 caracteres, sin memo), las 21 confirmaciones,
+  depósitos, retiros por lotes, consolidación, modo seguro y una lista de comprobación.
 
 ## Docker
 
