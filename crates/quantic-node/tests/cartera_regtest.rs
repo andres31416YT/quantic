@@ -1139,3 +1139,185 @@ async fn cartera_vigilada_deposito_reorg_y_coinbase() {
     .await;
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Retiros: `enviar` a 50 destinos en una tx; `walletcreatefundedqpsbt` del nodo vigilado
+/// (sin llaves) con 50 destinos, el cambio a la rama de cambio, el tope de tamaño de la
+/// política respetado y `consolidar`. Lo firma la cartera sin red y el nodo lo acepta.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retiros_a_50_destinos_y_consolidacion() {
+    let nodo = arrancar("retiros");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut pagador = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let dir_pagador = pagador.texto(&pagador.direcciones()[0]).unwrap();
+    let mut ex = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let doc = |change: u32| {
+        let v: Vec<serde_json::Value> = ex
+            .direcciones()
+            .iter()
+            .filter(|d| u32::from(d.change) == change)
+            .take(4)
+            .map(|d| json!({ "index": d.index, "change": change, "address": ex.texto(d).unwrap() }))
+            .collect();
+        json!({ "quantic_direcciones": 1, "network": "regtest", "account": 0, "addresses": v })
+    };
+    let recep: Vec<String> = doc(0)["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["address"].as_str().unwrap().to_string())
+        .collect();
+    let cambios: Vec<String> = doc(1)["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["address"].as_str().unwrap().to_string())
+        .collect();
+    r.call("importaddresses", vec![doc(0), json!("depositos")])
+        .await
+        .unwrap();
+    // Sin rama de cambio importada: error claro.
+    let destinos: Vec<serde_json::Value> = (0..50u8)
+        .map(|i| {
+            let a =
+                quantic_wallet::address::encode("rqt", &quantic_primitives::Hash48([i + 1; 48]))
+                    .unwrap();
+            json!({ a: QTIC / 10 })
+        })
+        .collect();
+    minar(&r, 5, &dir_pagador).await;
+    for i in 0..60 {
+        minar(&r, 1, &recep[i % 4]).await;
+    }
+    minar(&r, 100, &dir_pagador).await;
+    let e = r
+        .call("walletcreatefundedqpsbt", vec![json!(destinos)])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("--rama-cambio"), "{e}");
+    r.call("importaddresses", vec![doc(1), json!("cambio")])
+        .await
+        .unwrap();
+    let cb = subsidy(10);
+    assert_eq!(
+        r.call("getbalance", vec![]).await.unwrap(),
+        json!(60 * cb),
+        "las 60 coinbase maduras"
+    );
+
+    // Tope de tamaño: 55 monedas no entran en 100 000 vB.
+    let e = r
+        .call(
+            "walletcreatefundedqpsbt",
+            vec![json!([{ recep[0].clone(): 55 * cb - QTIC }])],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("100000 vB"), "{e}");
+
+    // 50 destinos con la menor cantidad de entradas: una moneda alcanza.
+    let v = r
+        .call("walletcreatefundedqpsbt", vec![json!(destinos)])
+        .await
+        .unwrap();
+    assert_eq!(v["inputs"], json!(1), "{v}");
+    assert_eq!(v["changepos"], json!(50));
+    assert_eq!(v["change_address"], json!(cambios[0]));
+    let vs = v["vsize_estimated"].as_u64().unwrap();
+    assert!(vs <= 100_000);
+    let q = quantic_wallet::qpsbt::Qpsbt::from_hex(v["qpsbt"].as_str().unwrap(), p.magic).unwrap();
+    assert!(
+        q.inputs.iter().all(|i| i.path.is_some()),
+        "con la ruta de cada entrada"
+    );
+    let f = ex.preparar_qpsbt(q, 100).unwrap();
+    assert_eq!(f.salidas[50].2, Some(true), "el cambio es de la cartera");
+    let tx = ex.firmar_qpsbt(&f).unwrap();
+    let txid = r
+        .call(
+            "sendrawtransaction",
+            vec![json!(hex::encode(quantic_primitives::Encodable::to_bytes(
+                &tx
+            )))],
+        )
+        .await
+        .unwrap();
+    minar(&r, 1, &dir_pagador).await;
+    for n in [0, 17, 49] {
+        let o = r
+            .call("gettxout", vec![txid.clone(), json!(n)])
+            .await
+            .unwrap();
+        assert_eq!(o["value"], json!(QTIC / 10));
+    }
+    let fee = v["fee"].as_u64().unwrap();
+    assert_eq!(
+        r.call("getbalance", vec![]).await.unwrap(),
+        json!(60 * cb - 5 * QTIC - fee)
+    );
+    // La próxima usa otra dirección de cambio.
+    let v2 = r
+        .call(
+            "walletcreatefundedqpsbt",
+            vec![json!([{ recep[0].clone(): QTIC }])],
+        )
+        .await
+        .unwrap();
+    assert_eq!(v2["change_address"], json!(cambios[1]));
+
+    // Consolidar: suma las monedas chicas hasta el tope de tamaño, sin pasarlo.
+    let v3 = r
+        .call(
+            "walletcreatefundedqpsbt",
+            vec![
+                json!([{ recep[0].clone(): QTIC }]),
+                json!({ "consolidar": true }),
+            ],
+        )
+        .await
+        .unwrap();
+    let n3 = v3["inputs"].as_u64().unwrap();
+    assert!(n3 > 40, "{v3}");
+    assert!(v3["vsize_estimated"].as_u64().unwrap() <= 100_000, "{v3}");
+    // Opciones desconocidas y tarifas bajo la mínima: error.
+    for o in [json!({ "consolidad": true }), json!({ "feerate": 0 })] {
+        assert!(
+            r.call(
+                "walletcreatefundedqpsbt",
+                vec![json!([{ recep[0].clone(): QTIC }]), o]
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    // enviar a 50 destinos desde la cartera de la CLI, en una sola tx.
+    let ds: Vec<(String, u64)> = (0..50u8)
+        .map(|i| {
+            (
+                quantic_wallet::address::encode("rqt", &quantic_primitives::Hash48([0x80 + i; 48]))
+                    .unwrap(),
+                QTIC / 5,
+            )
+        })
+        .collect();
+    let e = pagador.preparar_envio_varios(&r, &ds, None).await.unwrap();
+    assert_eq!(e.monto, 10 * QTIC);
+    assert_eq!(e.destinos.len(), 50);
+    assert!(e.vsize <= cartera::MAX_VSIZE);
+    assert_eq!(e.tx.outputs.len(), 51, "50 destinos y el cambio al final");
+    let cambio_c = e.tx.outputs[50].commitment;
+    assert!(
+        pagador
+            .direcciones()
+            .iter()
+            .any(|d| d.change && d.commitment == cambio_c),
+        "el cambio va a una dirección de cambio de la cartera"
+    );
+    let t = cartera::enviar(&r, &e).await.unwrap();
+    minar(&r, 1, &dir_pagador).await;
+    let o = r.call("gettxout", vec![json!(t), json!(49)]).await.unwrap();
+    assert_eq!(o["value"], json!(QTIC / 5));
+}

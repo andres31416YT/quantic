@@ -135,7 +135,28 @@ pub fn build_raw(chain: &Chain, params: &[Value]) -> Result<Transaction, String>
             witness: Witness::default(),
         });
     }
-    let pares: Vec<(&String, &Value)> = match params.get(1) {
+    let outputs = parse_outputs(chain, params.get(1))?;
+    let lock_time = match params.get(2) {
+        None | Some(Value::Null) => 0,
+        Some(v) => v
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or("locktime inválido")?,
+    };
+    Ok(Transaction {
+        version: 1,
+        inputs,
+        outputs,
+        lock_time,
+        extensions: Vec::new(),
+    })
+}
+
+/// Salidas `[{"dirección": quanta}, …]` (en ese orden) o `{"dirección": quanta, …}` (en orden
+/// alfabético): montos enteros mayores que 0, direcciones de la red de `chain`, hasta
+/// [`MAX_SALIDAS`].
+pub fn parse_outputs(chain: &Chain, v: Option<&Value>) -> Result<Vec<TxOut>, String> {
+    let pares: Vec<(&String, &Value)> = match v {
         Some(Value::Object(m)) => m.iter().collect(),
         Some(Value::Array(a)) => a
             .iter()
@@ -165,26 +186,13 @@ pub fn build_raw(chain: &Chain, params: &[Value]) -> Result<Transaction, String>
             .ok_or_else(|| format!("{dir}: el monto va en quanta, entero y mayor que 0"))?;
         outputs.push(TxOut::pay(Amount(q), c));
     }
-    let lock_time = match params.get(2) {
-        None | Some(Value::Null) => 0,
-        Some(v) => v
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or("locktime inválido")?,
-    };
-    Ok(Transaction {
-        version: 1,
-        inputs,
-        outputs,
-        lock_time,
-        extensions: Vec::new(),
-    })
+    Ok(outputs)
 }
 
 /// La tx que creó `op` y su salida: del conjunto UTXO (leyendo el bloque de esa altura en la
 /// cadena activa) o de la mempool. Error si la salida ya se gastó en la cadena, no existe o
 /// su bloque se podó.
-fn prev_of(chain: &Chain, mp: &Mempool, op: &OutPoint) -> Result<(Transaction, TxOut), String> {
+pub fn prev_of(chain: &Chain, mp: &Mempool, op: &OutPoint) -> Result<(Transaction, TxOut), String> {
     if let Some(coin) = chain.state().coin(op) {
         let id = chain
             .hash_at(coin.height)

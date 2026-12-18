@@ -844,3 +844,285 @@ pub fn toca_la_cartera(chain: &Chain, mp: &Mempool, tx: &Transaction) -> bool {
                 .is_some_and(|c| w.contains(&c))
         })
 }
+
+/// Un cambio menor que esto (quanta) no se crea: va a la tarifa (como en `quantic-cli enviar`).
+pub const CAMBIO_MINIMO: u64 = 1_000;
+
+/// Tasa mínima de ahora: base del próximo bloque + propina mínima de la mempool.
+pub fn tasa_minima(chain: &Chain, mp: &Mempool) -> u64 {
+    chain
+        .next_block_base_fee()
+        .unwrap_or(quantic_consensus::fees::MIN_BASE_FEE)
+        .saturating_add(mp.min_tip_rate())
+}
+
+/// `walletcreatefundedqpsbt salidas [opciones]`: arma un QPSBT que paga `salidas` con monedas de
+/// la cartera vigilada, listo para `quantic-cli firmar`. Opciones (objeto):
+/// - `feerate`: quanta/vB (base + propina); por defecto la de `estimatefee 6` o la mínima;
+///   nunca menos que la mínima;
+/// - `minconf` (1): confirmaciones de las monedas;
+/// - `change_address`: dirección vigilada para el cambio; por defecto, la primera libre de la
+///   rama de cambio (que queda marcada como entregada);
+/// - `consolidar` (false): además de lo necesario, suma las monedas más chicas que todavía
+///   pagan su propio costo, sin pasar el tope de tamaño.
+///
+/// Elige de la moneda más grande a la más chica (las menos entradas posibles: cada una pesa
+/// unos 1 900 vB). Error si haría falta pasar el tope de 100 000 vB de la política.
+pub fn wallet_create_funded_qpsbt(
+    chain: &Chain,
+    mp: &Mempool,
+    params: &[Value],
+) -> Result<Value, String> {
+    use quantic_primitives::{Amount, TxIn, TxOut, Witness};
+    use quantic_wallet::qpsbt::{Qpsbt, QpsbtInput};
+    let salidas = crate::crudas::parse_outputs(chain, params.first())?;
+    let op = match params.get(1) {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => return Err("las opciones van en un objeto".into()),
+    };
+    for k in op.keys() {
+        if !["feerate", "minconf", "change_address", "consolidar"].contains(&k.as_str()) {
+            return Err(format!("opción desconocida: {k}"));
+        }
+    }
+    let minima = tasa_minima(chain, mp);
+    let tasa = match op.get("feerate") {
+        None | Some(Value::Null) => {
+            let base = chain
+                .next_block_base_fee()
+                .unwrap_or(quantic_consensus::fees::MIN_BASE_FEE);
+            mp.estimator()
+                .estimate(6)
+                .map_or(minima, |t| base.saturating_add(t))
+                .max(minima)
+        }
+        Some(v) => {
+            let t = v.as_u64().ok_or("feerate: quanta por vbyte, entero")?;
+            if t < minima {
+                return Err(format!(
+                    "feerate {t} es menor que la mínima de ahora ({minima} quanta/vB: base del \
+                     próximo bloque + propina mínima)"
+                ));
+            }
+            t
+        }
+    };
+    let minconf = op
+        .get("minconf")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+    let consolidar = op
+        .get("consolidar")
+        .map(|v| v.as_bool().ok_or("consolidar: true o false"))
+        .transpose()?
+        .unwrap_or(false);
+    let v = Vista::new(chain, mp)?;
+    let hrp = chain.params().hrp;
+    // Cambio.
+    let (cambio_c, marcar) = match op.get("change_address") {
+        Some(Value::String(s)) => {
+            let c = quantic_wallet::address::decode(hrp, s)
+                .ok_or("change_address: dirección inválida para esta red")?;
+            if !v.meta.contains_key(&c) {
+                return Err("change_address no está en la cartera vigilada".into());
+            }
+            (c, false)
+        }
+        Some(_) => return Err("change_address: una dirección".into()),
+        None => {
+            let mut libres: Vec<(u64, Hash48)> = v
+                .meta
+                .iter()
+                .filter(|(c, m)| {
+                    m.path.is_some_and(|(_, rama, _)| rama == 1)
+                        && !m.given
+                        && !v.salidas.values().any(|s| s.c == **c)
+                        && !v.txs.values().any(|t| t.gasta.iter().any(|g| g.1 == **c))
+                })
+                .map(|(c, m)| (m.n, *c))
+                .collect();
+            libres.sort();
+            let c = libres.first().map(|x| x.1).ok_or(
+                "sin dirección de cambio libre: exporte la rama de cambio con quantic-cli address \
+                 --listar N --rama-cambio --exportar archivo e impórtela, o use change_address",
+            )?;
+            (c, true)
+        }
+    };
+    // Monedas gastables, de la más grande a la más chica.
+    let mut monedas: Vec<(OutPoint, &Salida)> = v
+        .salidas
+        .iter()
+        .filter(|(_, s)| {
+            !s.gastada_en_cadena
+                && !s.gastada_en_mempool
+                && v.madura(s)
+                && s.height.is_some()
+                && v.conf(s.height) >= minconf
+        })
+        .map(|(o, s)| (*o, s))
+        .collect();
+    monedas.sort_by(|a, b| b.1.value.cmp(&a.1.value).then(a.0.cmp(&b.0)));
+    let pagar: u64 = salidas
+        .iter()
+        .try_fold(0u64, |a, o| a.checked_add(o.value.0))
+        .ok_or("montos fuera de rango")?;
+    let tope = quantic_mempool::MAX_STANDARD_VSIZE as usize;
+    // vsize con `n` entradas de la hoja A, con o sin cambio.
+    let vsize = |n: usize, con_cambio: bool| -> usize {
+        let mut outs = salidas.clone();
+        if con_cambio {
+            outs.push(TxOut::pay(Amount(1), cambio_c));
+        }
+        let tx = Transaction {
+            version: 1,
+            inputs: monedas
+                .iter()
+                .take(n)
+                .map(|(o, _)| TxIn {
+                    prevout: *o,
+                    sequence: u32::MAX,
+                    witness: Witness::default(),
+                })
+                .collect(),
+            outputs: outs,
+            lock_time: 0,
+            extensions: Vec::new(),
+        };
+        Qpsbt {
+            magic: chain.params().magic,
+            tx,
+            inputs: Vec::new(),
+        }
+        .vsize_firmada(&vec![quantic_wallet::qpsbt::HOJA_A_BYTES; n])
+    };
+    let mut n = 0;
+    let mut total = 0u64;
+    let elegidas = loop {
+        if n > 0 {
+            let fee = (vsize(n, true) as u64).saturating_mul(tasa);
+            if total >= pagar.saturating_add(fee) {
+                break n;
+            }
+            let fee_sin = (vsize(n, false) as u64).saturating_mul(tasa);
+            if total >= pagar.saturating_add(fee_sin) {
+                break n;
+            }
+        }
+        let Some((_, s)) = monedas.get(n) else {
+            return Err(format!(
+                "saldo gastable insuficiente: {total} quanta en {n} monedas no pagan {pagar} más \
+                 la tarifa"
+            ));
+        };
+        total += s.value;
+        n += 1;
+        if vsize(n, true) > tope {
+            return Err(format!(
+                "harían falta más de {} entradas y la tx pasaría de {tope} vB: consolide antes \
+                 (consolidar) o pague en varias tx",
+                n - 1
+            ));
+        }
+    };
+    // Consolidar: las más chicas que pagan su propio peso, sin pasar el tope.
+    let mut extra: Vec<OutPoint> = Vec::new();
+    if consolidar {
+        let por_entrada = (vsize(elegidas + 1, true) - vsize(elegidas, true)) as u64;
+        let mut k = elegidas;
+        for (o, s) in monedas[elegidas..].iter().rev() {
+            if s.value <= por_entrada.saturating_mul(tasa) || vsize(k + 1, true) > tope {
+                continue;
+            }
+            extra.push(*o);
+            total += s.value;
+            k += 1;
+        }
+    }
+    let mut entradas: Vec<OutPoint> = monedas.iter().take(elegidas).map(|(o, _)| *o).collect();
+    entradas.extend(extra);
+    // La tx final y su tarifa.
+    let armar = |con_cambio: bool, cambio: u64| -> Transaction {
+        let mut outs = salidas.clone();
+        if con_cambio {
+            outs.push(TxOut::pay(Amount(cambio), cambio_c));
+        }
+        Transaction {
+            version: 1,
+            inputs: entradas
+                .iter()
+                .map(|o| TxIn {
+                    prevout: *o,
+                    sequence: u32::MAX,
+                    witness: Witness::default(),
+                })
+                .collect(),
+            outputs: outs,
+            lock_time: 0,
+            extensions: Vec::new(),
+        }
+    };
+    let mut inputs = Vec::new();
+    for o in &entradas {
+        let (mut prev_tx, out) = crate::crudas::prev_of(chain, mp, o)?;
+        for x in &mut prev_tx.inputs {
+            x.witness = Witness::default();
+        }
+        inputs.push(QpsbtInput {
+            value: out.value.0,
+            commitment: out.commitment,
+            prev_tx,
+            leaf: None,
+            path: v.meta.get(&out.commitment).and_then(|m| m.path),
+        });
+    }
+    let lens = vec![quantic_wallet::qpsbt::HOJA_A_BYTES; entradas.len()];
+    let mut q = Qpsbt {
+        magic: chain.params().magic,
+        tx: armar(true, 1),
+        inputs,
+    };
+    let fee_con = (q.vsize_firmada(&lens) as u64).saturating_mul(tasa);
+    let cambio = total
+        .checked_sub(pagar)
+        .and_then(|x| x.checked_sub(fee_con));
+    let changepos: i64 = match cambio.filter(|c| *c >= CAMBIO_MINIMO) {
+        Some(c) => {
+            q.tx = armar(true, c);
+            salidas.len() as i64
+        }
+        None => {
+            q.tx = armar(false, 0);
+            -1
+        }
+    };
+    q.check().map_err(|e| e.to_string())?;
+    let vs = q.vsize_estimada();
+    if vs > tope {
+        return Err(format!("la tx mediría {vs} vB, más que el tope de {tope}"));
+    }
+    if marcar && changepos >= 0 {
+        let mut m = v.meta.get(&cambio_c).cloned().unwrap_or_default();
+        m.given = true;
+        chain
+            .state()
+            .set_wallet_meta(
+                &cambio_c,
+                serde_json::to_vec(&m).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    let fee = q.fee().unwrap_or(0);
+    Ok(json!({
+        "qpsbt": q.to_hex(),
+        "fee": fee,
+        "feerate": fee / (vs as u64).max(1),
+        "vsize_estimated": vs,
+        "size_estimated": q.size_estimada(),
+        "inputs": entradas.len(),
+        "changepos": changepos,
+        "change_address": (changepos >= 0).then(|| texto(chain, &cambio_c)),
+    }))
+}

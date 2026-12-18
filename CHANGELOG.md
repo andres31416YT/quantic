@@ -24,6 +24,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Retiros.** `quantic-cli enviar` a varios destinos en una tx (`--a dirección=monto`
+  repetido o `--csv`, hasta 1000). RPC `walletcreatefundedqpsbt`: QPSBT con monedas de la
+  cartera vigilada, de la más grande a la más chica (menos entradas), cambio a la rama de cambio
+  importada, opción `consolidar` y error claro antes de pasar los 100 000 vB.
 - **Cartera vigilada del nodo (solo vigilancia, sin llaves).** RPC `importaddresses`,
   `getnewaddress`, `getwalletinfo`, `getbalance`, `listunspent`, `getreceivedbyaddress`,
   `listreceivedbyaddress`, `gettransaction`, `listtransactions` y `listsinceblock` (con
