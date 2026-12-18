@@ -24,6 +24,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Guía para exchanges** (`docs/exchanges.md`, enlazada desde README y `docs/rpc.md`): el nodo
+  (índices, poda, acceso), las direcciones (`qt1…`, 88 caracteres, sin memo), acreditar con 21
+  confirmaciones y `safemode` en `false`, depósitos con `listsinceblock` y `removed`, retiros
+  por lotes con QPSBT firmada sin red, consolidación, tamaños y tarifas, coinbase a los 100
+  bloques, modo seguro y una lista de comprobación.
 - **Intercambios atómicos QTIC↔BTC.** `quantic-cli htlc secreto | llave | crear | cobrar |
   reembolsar | extraer-preimagen`. Usa la hoja 0x03 de siempre: cobro con hashlock SHA-256,
   reembolso con `after`. `crear` exige un vencimiento de más de `max_reorg_depth` bloques y

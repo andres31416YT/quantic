@@ -76,7 +76,7 @@ OP_EQUALVERIFY`, sobre todo si lo arma la otra parte.
 | --- | --- | --- |
 | `T_QTIC` desde ahora | **> 20 bloques** (`max_reorg_depth`): `htlc crear` lo exige. Se recomiendan **≥ 720** (24 h) y la CLI avisa por debajo | Que una reorganización no pueda deshacer el depósito después de un reembolso, y tiempo para reaccionar |
 | Diferencia entre vencimientos | El del iniciador vence **≥ 24 h** después que el de la contraparte | Después de que el iniciador cobra (y publica `s`), la contraparte tiene al menos 24 h para cobrar en la otra cadena, aunque haya congestión o una caída |
-| Confirmaciones de Quantic antes de actuar | **21** (`max_reorg_depth + 1`, ≈ 42 min) y `getsafemode` = `false` | Lo mismo que para un depósito. `htlc cobrar` se niega con menos, porque cobrar publica `s` |
+| Confirmaciones de Quantic antes de actuar | **21** (`max_reorg_depth + 1`, ≈ 42 min) y `getsafemode` = `false` | Lo mismo que para un depósito ([exchanges.md](exchanges.md)). `htlc cobrar` se niega con menos, porque cobrar publica `s` |
 | Confirmaciones de Bitcoin antes de publicar `s` | Según su política (p. ej. 6) | Una reorganización de Bitcoin podría borrar el HTLC de Bitcoin con `s` ya publicada |
 | Vencimientos | Por **altura** en las dos cadenas | Quantic: bloques de 2 min. Bitcoin: unos 10 min, pero varía. Convierta con margen y cuente alturas, no horas |
 

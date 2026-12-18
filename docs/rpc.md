@@ -1,5 +1,7 @@
 # API JSON-RPC
 
+Guía de integración para exchanges (depósitos, retiros, confirmaciones): [exchanges.md](exchanges.md).
+
 `POST /` con `Authorization: Bearer <token>`; el token está en la cookie de la red:
 `<datadir>/.cookie` en mainnet, `<datadir>/testnet/.cookie` y `<datadir>/regtest/.cookie` en
 las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puerto RPC de la red
