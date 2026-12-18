@@ -40,7 +40,7 @@ jq_() { python3 -I -c "import json,sys; v=json.load(sys.stdin)$1; print(v if isi
 
 # Puertos libres de 127.0.0.1.
 puerto() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
-BTC_RPC=$(puerto); BTC_P2P=$(puerto); Q_RPC=$(puerto); Q_P2P=$(puerto)
+BTC_RPC=$(puerto); Q_RPC=$(puerto); Q_P2P=$(puerto)
 
 echo "== Compilando quanticd y quantic-cli"
 cargo build -q -p quantic-node -p quantic-cli
@@ -49,8 +49,9 @@ CLI=target/debug/quantic-cli
 
 echo "== Arrancando bitcoind regtest (127.0.0.1:$BTC_RPC) y quanticd regtest (127.0.0.1:$Q_RPC)"
 mkdir -p "$T/btc"
-"$BTCD" -regtest -datadir="$T/btc" -rpcport="$BTC_RPC" -port="$BTC_P2P" -bind=127.0.0.1 \
-  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -listen=0 -dnsseed=0 -fixedseeds=0 \
+# Sin P2P: -listen=0 (bitcoind rechaza -bind junto con -listen=0), sin semillas ni pares.
+"$BTCD" -regtest -datadir="$T/btc" -rpcport="$BTC_RPC" \
+  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 \
   -fallbackfee=0.0002 -txindex=1 -printtoconsole=0 &
 PIDS+=($!)
 cat >"$T/q.toml" <<EOF
