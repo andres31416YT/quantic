@@ -31,6 +31,7 @@ mempool_mb = 300       # tope de la mempool
 persistmempool = true  # guardar la mempool al apagar y recargarla (revalidada) al arrancar
 txindex    = false     # índice de tx: getrawtransaction sin id de bloque (no con prune_mb)
 addrindex  = false     # índice de direcciones: getaddress*, scanutxos/scanhistory rápidos (no con prune_mb)
+# blocknotify = ["/ruta/absoluta/prog", "%s"]   # por cada punta nueva; sin shell, entorno vacío. docs/rpc.md
 
 # Dirección que cobra los bloques de getauxblock sin dirección (minería fusionada,
 # docs/mineria-fusionada.md). Prefijo de mainnet: qt1…

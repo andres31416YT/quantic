@@ -1184,6 +1184,8 @@ pub struct Shared {
     pub connman: Arc<ConnMan>,
     /// Contadores de bloques compactos.
     pub compact: Arc<CompactStats>,
+    /// Punta publicada para `blocknotify` y `waitfor*`.
+    pub avisos: Arc<crate::avisos::Avisos>,
 }
 
 /// Bucle del nodo: sincronización de bloques, retransmisión de transacciones y mempool al día
@@ -1201,6 +1203,7 @@ pub async fn run(
         mempool,
         connman,
         compact,
+        avisos,
     } = shared;
     let mut sync = Sync::with_stats(cfg, compact);
     let mut relay = TxRelay::new(rcfg);
@@ -1288,6 +1291,7 @@ pub async fn run(
         let (mut acts, height) = {
             let mut c = chain.lock();
             pool::update_mempool(&mut c, &mut mempool.lock());
+            avisos.tip_changed(&c);
             if cfg.prune_bytes > 0 && c.tip().map(|t| t.height) != last_height {
                 match c.prune_to_size(cfg.prune_bytes) {
                     Ok(0) => {}

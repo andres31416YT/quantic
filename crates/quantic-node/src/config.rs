@@ -50,6 +50,9 @@ pub struct Config {
     /// Índice de direcciones: `getaddress*` y `scanutxos`/`scanhistory` sin barrer la cadena.
     /// Necesita todos los bloques (no se puede con `prune_mb`).
     pub addrindex: bool,
+    /// Comando por cada punta nueva, sin shell y con el entorno vacío: `["/ruta/prog", "%s"]`
+    /// o `"/ruta/prog %s"` (`%s` = id del bloque). Ver `docs/rpc.md`.
+    pub blocknotify: Option<quantic_node::avisos::ComandoToml>,
 }
 
 impl Default for Config {
@@ -72,6 +75,7 @@ impl Default for Config {
             mining_address: None,
             txindex: false,
             addrindex: false,
+            blocknotify: None,
         }
     }
 }

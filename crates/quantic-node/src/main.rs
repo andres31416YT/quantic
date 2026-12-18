@@ -290,6 +290,13 @@ async fn main() -> anyhow::Result<()> {
         ),
         None => None,
     };
+    // blocknotify mal escrito se detecta al arrancar, no al primer bloque.
+    let blocknotify = cfg
+        .blocknotify
+        .as_ref()
+        .map(quantic_node::avisos::Comando::parse)
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
     create_private_dir(&cfg.datadir)?;
     config::check_index_mode(cfg.prune_mb, cfg.txindex, cfg.addrindex)?;
     let mut chain = Chain::open(open_store(&cfg)?, params.clone())?;
@@ -420,6 +427,10 @@ async fn main() -> anyhow::Result<()> {
     let token = hex::encode(quantic_crypto::rng::array::<32>()?);
     let cookie = write_cookie(&cfg.datadir, &token)?;
     info!(cookie = %cookie.display(), "token RPC escrito");
+    if let Some(cmd) = &blocknotify {
+        quantic_node::avisos::spawn_blocknotify(&node.avisos, cmd.clone());
+        info!(programa = %cmd.programa.display(), "blocknotify activo");
+    }
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
     let rpc_addr = endpoints.rpc;
     tokio::spawn(async move {
@@ -435,6 +446,7 @@ async fn main() -> anyhow::Result<()> {
             mempool: mempool.clone(),
             connman: connman.clone(),
             compact: Default::default(),
+            avisos: node.avisos.clone(),
         },
         rx,
         announce_rx,

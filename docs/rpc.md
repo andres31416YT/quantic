@@ -10,6 +10,8 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `getblockchaininfo` | – | red, altura (`blocks`), punta, trabajo acumulado, `headers` (altura del mejor encabezado válido: igual a `blocks` si está sincronizado, mayor mientras faltan cuerpos), modo seguro, tarifa base, `pruned`, `pruneheight` (0 = nada podado), `size_on_disk` (bytes de bloques guardados) |
 | `pruneblockchain` | altura | poda a mano hasta esa altura, como mucho la punta menos 1.440; devuelve la altura podada. Solo con `prune_mb` > 0. Ver [poda.md](poda.md) |
 | `getbestblockhash` | – | id de la punta activa |
+| `waitfornewblock` | [plazo en ms; 0 o nada = 10 min, el máximo] | `hash` y `height` de la punta cuando cambia, o la de ahora si vence el plazo. Espera sin bloquear el servidor; hasta 32 esperas a la vez |
+| `waitforblockheight` | altura, [plazo en ms] | `hash` y `height` en cuanto la punta llega a esa altura (enseguida si ya llegó), o la de ahora si vence el plazo |
 | `getblockhash` | altura | id en la cadena activa |
 | `getblockheader` | id | encabezado, altura, confirmaciones (−1 fuera de la cadena activa), trabajo acumulado, estado |
 | `getchaintips` | – | puntas de todas las ramas: `active`, `valid-fork`, `headers-only`, `invalid` |
@@ -50,3 +52,28 @@ base que ya tiene cadena se reconstruyen al arrancar, desde los bloques y sus da
 al apagarlos se olvidan y se reconstruyen al volver a encenderlos. Necesitan todos los bloques:
 con `prune_mb` el nodo no arranca, y con índices no se poda. Las direcciones de `getaddress*`
 tienen que ser de la red del nodo; una de otra red es un error.
+
+## Avisos de bloques
+
+`blocknotify` en el TOML ejecuta un programa cada vez que cambia la punta, con el id del bloque
+en lugar de `%s`:
+
+```toml
+blocknotify = ["/usr/local/bin/aviso-bloque", "--red", "testnet", "%s"]
+# o, separado por espacios (sin comillas ni nada de shell):
+blocknotify = "/usr/local/bin/aviso-bloque %s"
+```
+
+- **Sin shell:** el programa recibe los argumentos tal cual (`;`, `|` o `$()` no hacen nada) y
+  tiene que ser una ruta absoluta (no hay `PATH`). Un comando mal escrito impide arrancar.
+- **Entorno vacío:** no hereda variables del nodo. El token RPC está en la cookie y el proceso no
+  la recibe; si el programa necesita hablar con el RPC, que la lea él.
+- **Límites:** hasta 4 procesos a la vez y 60 s cada uno (después se mata). Si las puntas llegan
+  más rápido (descarga inicial, `generatetoaddress`), se salta a la última: el programa siempre
+  recibe la más reciente, pero puede no ver todas las intermedias. Para no perder ninguna,
+  `getblockhash` por altura desde la última procesada.
+- Un comando que falla, no existe o tarda deja un aviso en el registro; el nodo sigue.
+
+`waitfornewblock` y `waitforblockheight` sirven para lo mismo sin un programa aparte (long
+polling).
+

@@ -68,10 +68,18 @@ impl RpcError {
     }
 }
 
+/// Respuesta de un método que espera (long polling) sin ocupar un hilo.
+pub type RpcFuture = std::pin::Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send>>;
+
 /// Lo que el nodo expone.
 pub trait RpcBackend: Send + Sync + 'static {
     /// Ejecuta un método.
     fn call(&self, method: &str, params: &[Value]) -> Result<Value, RpcError>;
+    /// Métodos que esperan (como `waitfornewblock`): `Some` con la espera, que no bloquea el
+    /// servidor. `None` (por defecto): el método va por [`Self::call`].
+    fn call_async(&self, _method: &str, _params: &[Value]) -> Option<RpcFuture> {
+        None
+    }
 }
 
 struct AppState {
@@ -92,7 +100,11 @@ async fn handle(
     if !bool::from(auth.as_bytes().ct_eq(expected.as_bytes())) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let resp = match st.backend.call(&req.method, &req.params) {
+    let r = match st.backend.call_async(&req.method, &req.params) {
+        Some(f) => f.await,
+        None => st.backend.call(&req.method, &req.params),
+    };
+    let resp = match r {
         Ok(v) => Response {
             jsonrpc: "2.0",
             id: req.id,
@@ -146,6 +158,36 @@ mod tests {
                 m => Err(RpcError::not_found(m)),
             }
         }
+        fn call_async(&self, method: &str, _: &[Value]) -> Option<RpcFuture> {
+            (method == "espera").then(|| -> RpcFuture {
+                Box::pin(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    Ok(json!("listo"))
+                })
+            })
+        }
+    }
+
+    /// Una espera larga no bloquea el servidor: otras peticiones se responden mientras tanto.
+    #[tokio::test(flavor = "current_thread")]
+    async fn una_espera_no_bloquea_las_demas() {
+        let a = server().await;
+        let ok = Some("Bearer secreto");
+        let espera =
+            tokio::spawn(async move { post(a, ok, r#"{"id":1,"method":"espera"}"#).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let t = std::time::Instant::now();
+        let (code, _) = post(a, ok, ECO).await;
+        assert_eq!(code, 200);
+        assert!(t.elapsed() < std::time::Duration::from_millis(250));
+        let (code, body) = espera.await.unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["result"],
+            "listo"
+        );
+        // Sin token, una espera también da 401 (no llega al método).
+        assert_eq!(post(a, None, r#"{"id":1,"method":"espera"}"#).await.0, 401);
     }
 
     /// Sirve en un puerto libre de localhost y devuelve la dirección.

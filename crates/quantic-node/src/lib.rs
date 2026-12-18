@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auxblock;
+pub mod avisos;
 pub mod cartera;
 pub mod compact;
 pub mod indices;
