@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use rocksdb::{
-    ColumnFamilyDescriptor, DB, DBCompressionType, IteratorMode, Options, WriteBatch, WriteOptions,
+    ColumnFamilyDescriptor, DB, DBCompressionType, Direction, IteratorMode, Options, WriteBatch,
+    WriteOptions,
 };
 
 use crate::{Column, KvStore, Op, StorageError};
@@ -48,6 +49,25 @@ impl KvStore for RocksStore {
             .cf_handle(col.name())
             .ok_or_else(|| StorageError::Backend("cf".into()))?;
         for item in self.db.iterator_cf(&cf, IteratorMode::Start) {
+            let (k, v) = item.map_err(err)?;
+            if !f(&k, &v) {
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn for_each_from(
+        &self,
+        col: Column,
+        start: &[u8],
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError> {
+        let cf = self
+            .db
+            .cf_handle(col.name())
+            .ok_or_else(|| StorageError::Backend("cf".into()))?;
+        let mode = IteratorMode::From(start, Direction::Forward);
+        for item in self.db.iterator_cf(&cf, mode) {
             let (k, v) = item.map_err(err)?;
             if !f(&k, &v) {
                 break;

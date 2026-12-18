@@ -24,6 +24,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Índices opcionales para exchanges: `txindex` y `addrindex`** (apagados por defecto). Con
+  `txindex = true`, `getrawtransaction` encuentra cualquier tx confirmada sin el id del bloque.
+  Con `addrindex = true` hay RPC nuevos `getaddressutxos`, `getaddresstxids` (con alturas
+  `desde`/`hasta`), `getaddressbalance` y `getindexinfo`, y `scanutxos`/`scanhistory` leen solo
+  los compromisos pedidos en vez de barrer el UTXO y la cadena, con la misma respuesta. Los
+  índices se escriben en el mismo lote atómico que el UTXO al conectar y deshacer cada bloque,
+  se reconstruyen desde los bloques al encenderlos y no conviven con la poda (el nodo no
+  arranca con `prune_mb` y un índice, y con índices no se poda). Columnas nuevas de RocksDB
+  `txindex` y `addrindex`; `KvStore::for_each_from` para leer un prefijo sin recorrer la columna.
 - **Cartera en `quantic-cli`:** `saldo` (confirmado, inmaduro y sin confirmar), `listar-utxo`,
   `historial` y `enviar <dirección> <monto> [--tarifa]`, con `--cuenta` y `--json`. Deriva con
   SLIP-0021/SLIP-0027 (20 direcciones de recepción y 20 de cambio, más si hace falta), firma cada

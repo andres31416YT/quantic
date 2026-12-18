@@ -7,8 +7,9 @@
 //!   bloques de la cadena activa desde el génesis, y la mempool). En un nodo podado falla si
 //!   falta algún bloque.
 //!
-//! Los dos cuestan en proporción al UTXO o a la cadena: sirven para una cartera de referencia,
-//! no para un servicio con miles de usuarios.
+//! Sin índices, los dos cuestan en proporción al UTXO o a la cadena: sirven para una cartera de
+//! referencia, no para un servicio con miles de usuarios. Con `addrindex = true` leen solo los
+//! registros de esos compromisos y responden lo mismo.
 use std::collections::{HashMap, HashSet};
 
 use quantic_chainstate::Chain;
@@ -103,7 +104,13 @@ pub fn scan_history(chain: &Chain, mp: &Mempool, cs: &HashSet<Hash48>) -> Result
     let mut ours: HashMap<OutPoint, u64> = HashMap::new();
     let mut used: HashSet<Hash48> = HashSet::new();
     let mut rows = Vec::new();
-    let mut visit = |tx: &quantic_primitives::Transaction, coinbase: bool| -> Option<Value> {
+    fn visit(
+        cs: &HashSet<Hash48>,
+        ours: &mut HashMap<OutPoint, u64>,
+        used: &mut HashSet<Hash48>,
+        tx: &quantic_primitives::Transaction,
+        coinbase: bool,
+    ) -> Option<Value> {
         let txid = ids::txid(tx);
         let mut sent = 0u64;
         if !coinbase {
@@ -130,8 +137,10 @@ pub fn scan_history(chain: &Chain, mp: &Mempool, cs: &HashSet<Hash48>) -> Result
                 "sent": sent,
             })
         })
-    };
-    for h in 0..=tip {
+    }
+    // Con addrindex, solo el génesis se recorre (no está en el índice: no se aplica al UTXO).
+    let last = if chain.state().indices().addr { 0 } else { tip };
+    for h in 0..=last {
         let id = chain
             .hash_at(h)
             .ok_or_else(|| format!("sin bloque en la altura {h}"))?;
@@ -140,7 +149,7 @@ pub fn scan_history(chain: &Chain, mp: &Mempool, cs: &HashSet<Hash48>) -> Result
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("bloque {h} podado o sin datos: el historial necesita todos"))?;
         for (n, tx) in b.txs.iter().enumerate() {
-            if let Some(mut r) = visit(tx, n == 0) {
+            if let Some(mut r) = visit(cs, &mut ours, &mut used, tx, n == 0) {
                 r["height"] = json!(h);
                 r["blockhash"] = json!(id.to_string());
                 r["confirmations"] = json!(tip + 1 - h);
@@ -148,8 +157,11 @@ pub fn scan_history(chain: &Chain, mp: &Mempool, cs: &HashSet<Hash48>) -> Result
             }
         }
     }
+    if last < tip {
+        indexed_history(chain, cs, tip, &mut rows, &mut ours, &mut used)?;
+    }
     for (tx, _) in mp.snapshot() {
-        if let Some(mut r) = visit(&tx, false) {
+        if let Some(mut r) = visit(cs, &mut ours, &mut used, &tx, false) {
             r["height"] = Value::Null;
             r["confirmations"] = json!(0);
             rows.push(r);
@@ -158,4 +170,52 @@ pub fn scan_history(chain: &Chain, mp: &Mempool, cs: &HashSet<Hash48>) -> Result
     let mut used: Vec<String> = used.iter().map(ToString::to_string).collect();
     used.sort();
     Ok(json!({ "height": tip, "transactions": rows, "used": used }))
+}
+
+/// Parte confirmada de `scanhistory` (alturas ≥ 1) desde `addrindex`: las mismas filas, en el
+/// mismo orden, que recorriendo los bloques, y deja en `ours` las monedas sin gastar.
+fn indexed_history(
+    chain: &Chain,
+    cs: &HashSet<Hash48>,
+    tip: u64,
+    rows: &mut Vec<Value>,
+    ours: &mut HashMap<OutPoint, u64>,
+    used: &mut HashSet<Hash48>,
+) -> Result<(), String> {
+    // (altura, posición) → (txid, recibido, enviado).
+    let mut txs: std::collections::BTreeMap<(u64, u32), (Hash48, u64, u64)> =
+        std::collections::BTreeMap::new();
+    for c in cs {
+        let events = chain.state().addr_events(c).map_err(|e| e.to_string())?;
+        for e in &events {
+            let t = txs.entry((e.height, e.position)).or_insert((e.txid, 0, 0));
+            match e.what {
+                Ok(_) => {
+                    t.1 = t.1.saturating_add(e.value);
+                    used.insert(*c);
+                }
+                Err(_) => t.2 = t.2.saturating_add(e.value),
+            }
+        }
+        for o in quantic_chainstate::indices::outputs_from_events(&events) {
+            if o.spent_by.is_none() {
+                ours.insert(o.outpoint, o.value);
+            }
+        }
+    }
+    for ((h, pos), (txid, received, sent)) in txs {
+        let id = chain
+            .hash_at(h)
+            .ok_or_else(|| format!("sin bloque en la altura {h}"))?;
+        rows.push(json!({
+            "txid": txid.to_string(),
+            "coinbase": pos == 0,
+            "received": received,
+            "sent": sent,
+            "height": h,
+            "blockhash": id.to_string(),
+            "confirmations": tip + 1 - h,
+        }));
+    }
+    Ok(())
 }

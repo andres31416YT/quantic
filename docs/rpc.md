@@ -15,12 +15,16 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `getchaintips` | – | puntas de todas las ramas: `active`, `valid-fork`, `headers-only`, `invalid` |
 | `generatetoaddress` | n (≤ 1.000), dirección | ids de los bloques minados. **Solo regtest** |
 | `getblock` | id, [verbosidad 0/1/2, por defecto 1] | 0: el bloque en hex. 1: encabezado (como `getblockheader`) más `size`, `vsize`, `ntx`, `tx` (txids) y `nextblockhash`. 2: igual, con cada tx entera (como `getrawtransaction` detallado). Error claro si el bloque está podado o solo tenemos su encabezado |
-| `getrawtransaction` | txid, [detallado: `true`/`false` o 1/0], [id de bloque] | tx en hex; detallado: `txid`, `wtxid`, `size`, `vsize`, `vin` (con testigos en hex), `vout` (valor en quanta, `commitment`, `reveal` si es un commit), `hex`, y `blockhash`/`confirmations` o `in_mempool`. **No hay índice de transacciones:** una tx confirmada solo se encuentra dando el id del bloque |
+| `getrawtransaction` | txid, [detallado: `true`/`false` o 1/0], [id de bloque] | tx en hex; detallado: `txid`, `wtxid`, `size`, `vsize`, `vin` (con testigos en hex), `vout` (valor en quanta, `commitment`, `reveal` si es un commit), `hex`, y `blockhash`/`confirmations` o `in_mempool`. Una tx confirmada se encuentra sin el id del bloque solo con `txindex = true`; sin él, hay que darlo |
 | `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
 | `gettxout` | txid, n, [con mempool, por defecto `true`] | salida sin gastar: `value`, `commitment`, `coinbase`, `height`, `confirmations`, `bestblock`; `null` si no existe, ya se gastó o (con mempool) la gasta una tx de la mempool. Solo salidas confirmadas |
 | `sendrawtransaction` | tx en hex | txid |
-| `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Recorre todo el UTXO. Para la cartera de `quantic-cli` |
-| `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Recorre todos los bloques de la cadena activa: en un nodo podado falla si falta alguno |
+| `scanutxos` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `coinbase_maturity`, `confirmed` (por moneda: `txid`, `vout`, `value`, `commitment`, `height`, `confirmations`, `coinbase`, `mature`, `spent_in_mempool`) y `unconfirmed` (salidas de la mempool que les pagan). Sin `addrindex` recorre todo el UTXO; con él, solo esos compromisos. Para la cartera de `quantic-cli` |
+| `scanhistory` | lista de compromisos (hex de 48 B, hasta 1.000) | `height`, `transactions` (`txid`, `height` o `null` en la mempool, `blockhash`, `confirmations`, `coinbase`, `received`, `sent`) y `used` (compromisos que recibieron algo). Sin `addrindex` recorre todos los bloques de la cadena activa (en un nodo podado falla si falta alguno); con él, solo los registros de esos compromisos, con la misma respuesta |
+| `getaddressutxos` | lista de direcciones de la red (hasta 1.000) | monedas confirmadas sin gastar, en orden de la cadena: `address`, `txid`, `vout`, `value`, `height`, `confirmations`, `coinbase`, `mature`. Necesita `addrindex` |
+| `getaddresstxids` | lista de direcciones, [desde], [hasta] (alturas inclusivas) | txids confirmados que les pagan o gastan sus monedas, sin repetir, en orden de la cadena. Necesita `addrindex` |
+| `getaddressbalance` | lista de direcciones | `balance` (confirmado sin gastar, en quanta), `immature` (la parte de coinbase inmadura), `received` (total recibido), `height`. Necesita `addrindex` |
+| `getindexinfo` | – | por índice encendido (`txindex`, `addrindex`): `synced` y `best_block_height`. `{}` sin índices |
 | `estimatefee` | bloques objetivo | base + propina sugerida (quanta/vB) |
 | `getmempoolinfo` | – | tamaño, bytes |
 | `getpeerinfo` | – | por par: dirección, entrante/saliente, tipo (`inbound`, `outbound-full`, `block-relay`, `manual`, `feeler`), versión, altura inicial, servicios (`1` completo, `1024` podado), puntaje de mal comportamiento, bytes enviados/recibidos, latencia |
@@ -35,3 +39,14 @@ las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puert
 | `createauxblock` | dirección | Igual que `getauxblock` |
 | `submitauxblock` | id, auxpow en hex | `true`, o error con el motivo (plantilla vencida u obsoleta, compromiso, rama Merkle, trabajo, validación del bloque) |
 | `getsafemode` | – | `false`, o la altura de la bifurcación, la profundidad y la punta que no se siguió |
+
+## Índices opcionales
+
+`txindex = true` y `addrindex = true` en el TOML (apagados por defecto) mantienen un índice de
+transacciones (txid → bloque) y otro de direcciones (compromiso → salidas que le pagan y sus
+gastos). Se escriben en el mismo lote atómico que el UTXO al conectar y al deshacer cada bloque:
+una reorganización los corrige y un corte de luz no los deja a medias. Al encenderlos en una
+base que ya tiene cadena se reconstruyen al arrancar, desde los bloques y sus datos de deshacer;
+al apagarlos se olvidan y se reconstruyen al volver a encenderlos. Necesitan todos los bloques:
+con `prune_mb` el nodo no arranca, y con índices no se poda. Las direcciones de `getaddress*`
+tienen que ser de la red del nodo; una de otra red es un error.

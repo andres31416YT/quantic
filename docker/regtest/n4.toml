@@ -6,3 +6,6 @@ rpc_listen = "127.0.0.1:29734"          # el predeterminado de regtest; solo loc
 addnode    = ["n1:29733"]
 dnsseed    = false
 fixedseeds = false
+# Índices opcionales: el script comprueba que sobreviven a los reinicios (RocksDB).
+txindex    = true
+addrindex  = true

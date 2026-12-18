@@ -30,11 +30,15 @@ pub enum Column {
     Meta,
     /// id → AuxPoW del bloque (para servir `headers` sin leer bloques enteros).
     AuxPow,
+    /// txid → bloque, altura y posición (`txindex`, opcional).
+    TxIndex,
+    /// compromiso ‖ altura ‖ posición ‖ … → salidas y gastos (`addrindex`, opcional).
+    AddrIndex,
 }
 
 impl Column {
     /// Todas las columnas.
-    pub const ALL: [Column; 8] = [
+    pub const ALL: [Column; 10] = [
         Column::Headers,
         Column::Blocks,
         Column::Undo,
@@ -43,6 +47,8 @@ impl Column {
         Column::Checkpoints,
         Column::Meta,
         Column::AuxPow,
+        Column::TxIndex,
+        Column::AddrIndex,
     ];
     /// Nombre en disco.
     pub fn name(self) -> &'static str {
@@ -55,6 +61,8 @@ impl Column {
             Column::Checkpoints => "checkpoints",
             Column::Meta => "meta",
             Column::AuxPow => "auxpow",
+            Column::TxIndex => "txindex",
+            Column::AddrIndex => "addrindex",
         }
     }
 }
@@ -88,6 +96,24 @@ pub trait KvStore: Send + Sync {
         col: Column,
         f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), StorageError>;
+    /// Recorre una columna en orden de clave desde la primera clave ≥ `start`; `f` devuelve
+    /// `false` para cortar (para leer un prefijo sin recorrer la columna entera).
+    fn for_each_from(
+        &self,
+        col: Column,
+        start: &[u8],
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError>;
+}
+
+/// Recorre las claves de `col` que empiezan con `prefix`.
+pub fn for_each_prefix(
+    store: &dyn KvStore,
+    col: Column,
+    prefix: &[u8],
+    f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+) -> Result<(), StorageError> {
+    store.for_each_from(col, prefix, &mut |k, v| k.starts_with(prefix) && f(k, v))
 }
 
 type MemMap = BTreeMap<(Column, Vec<u8>), Vec<u8>>;
@@ -121,9 +147,17 @@ impl KvStore for MemoryStore {
         col: Column,
         f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), StorageError> {
+        self.for_each_from(col, &[], f)
+    }
+    fn for_each_from(
+        &self,
+        col: Column,
+        start: &[u8],
+        f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), StorageError> {
         let m = self.inner.read();
         for ((_, k), v) in m
-            .range((col, Vec::new())..)
+            .range((col, start.to_vec())..)
             .take_while(|((c, _), _)| *c == col)
         {
             if !f(k, v) {
@@ -198,6 +232,28 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!(n, 2, "se corta cuando f devuelve false");
+        // Desde una clave: la primera ≥ `start`, aunque `start` no exista; y por prefijo.
+        let mut desde = Vec::new();
+        s.for_each_from(Column::Headers, &[0x01, 0x00], &mut |k, _| {
+            desde.push(k.to_vec());
+            true
+        })
+        .unwrap();
+        assert_eq!(desde, vec![vec![0x01, 0xff], vec![0x02], vec![0x10]]);
+        let mut pre = Vec::new();
+        for_each_prefix(s, Column::Headers, &[0x01], &mut |k, _| {
+            pre.push(k.to_vec());
+            true
+        })
+        .unwrap();
+        assert_eq!(pre, vec![vec![0x01, 0xff]]);
+        let mut nada = 0;
+        s.for_each_from(Column::Headers, &[0x11], &mut |_, _| {
+            nada += 1;
+            true
+        })
+        .unwrap();
+        assert_eq!(nada, 0, "no pasa a la columna siguiente");
         // Valores grandes (un bloque de 8 MB).
         let big = vec![0xab; 8_000_000];
         s.write(vec![Op::Put(Column::Blocks, b"b".to_vec(), big.clone())])

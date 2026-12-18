@@ -286,6 +286,14 @@ wait_until 60 "RPC de n4 después del segundo reinicio" rpc_up n4
 guardar_frase n4 frase-nueva "$W2"
 saldo=$(cli n4 frase-nueva saldo --json)
 [ "$(json_field "$saldo" confirmado)" = 150000000 ] || die "saldo después de reiniciar: $saldo"
+# n4 tiene txindex y addrindex (RocksDB): después de dos reinicios siguen al día.
+rpc n4 getindexinfo | grep -q '"addrindex"' || die "n4 sin addrindex: $(rpc n4 getindexinfo)"
+bal=$(rpc n4 getaddressbalance "[\"$DEST\"]")
+[ "$(json_field "$bal" balance)" = 150000000 ] || die "getaddressbalance de n4: $bal"
+rpc n4 getrawtransaction "\"$TXID\"" true | grep -q '"blockhash"' ||
+  die "getrawtransaction sin id de bloque falló en n4 (txindex)"
+# n3 no tiene índices: el error lo dice.
+if rpc n3 getrawtransaction "\"$TXID\"" >/dev/null 2>&1; then die "n3 encontró la tx sin txindex"; fi
 cli n4 frase-nueva historial --json >"$OUT/historial.json"
 python3 - "$OUT/historial.json" "$TXID" <<'PY'
 import json, sys

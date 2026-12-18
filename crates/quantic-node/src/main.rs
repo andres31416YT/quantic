@@ -291,10 +291,16 @@ async fn main() -> anyhow::Result<()> {
         None => None,
     };
     create_private_dir(&cfg.datadir)?;
-    let chain = Chain::open(open_store(&cfg)?, params.clone())?;
+    config::check_index_mode(cfg.prune_mb, cfg.txindex, cfg.addrindex)?;
+    let mut chain = Chain::open(open_store(&cfg)?, params.clone())?;
     // Un nodo que ya podó no tiene los bloques viejos: no puede volver a anunciarse como
     // archivo. Para eso hay que borrar el directorio de datos y sincronizar desde cero.
     config::check_prune_mode(cfg.prune_mb, chain.prune_height()?)?;
+    // Índices opcionales: si falta alguno, se reconstruye ahora desde los bloques.
+    chain.set_indices(quantic_chainstate::Indices {
+        tx: cfg.txindex,
+        addr: cfg.addrindex,
+    })?;
     match chain.tip() {
         Some(t) => info!(height = t.height, tip = %t.id, "cadena cargada"),
         // SUPUESTO S4: mainnet y testnet arrancan sin génesis hasta la ceremonia.
