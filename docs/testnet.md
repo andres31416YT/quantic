@@ -37,7 +37,8 @@ Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
 - **`min_chainwork`:** 0 hasta el génesis. Después del lanzamiento se fija en cada versión con el
   trabajo de la cadena real, igual que en mainnet.
 - **Minería fusionada:** con **testnet4** de Bitcoin (decidido; `getauxblock` /
-  `submitauxblock`, `mineria-fusionada.md`).
+  `submitauxblock`, `mineria-fusionada.md`). Al principio la mina un minero propio; los pools
+  reales de testnet4 se invitan después ([ADR 0009](adr/0009-mineria-testnet.md)).
 
 ## 2. Qué se prueba en la fase 1
 

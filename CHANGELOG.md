@@ -24,6 +24,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **ADR 0009: minería de testnet** ([`docs/adr/0009-mineria-testnet.md`](docs/adr/0009-mineria-testnet.md)).
+  La mina desde el lanzamiento un minero propio (el pool de prueba de
+  `scripts/regtest-4-nodos.sh`, adaptado a plantillas reales de testnet4); los pools reales de
+  testnet4 se invitan después. Explica que `check_auxpow` solo exige que el encabezado padre
+  alcance el objetivo de Quantic y no verifica la cadena padre (como Namecoin), que la seguridad
+  de mainnet depende del hash de Bitcoin que participe y que por eso existen los checkpoints y
+  el tope de reorganización. Reglas: RPC del minero solo en `127.0.0.1` o por túnel SSH; las 7
+  llaves de custodio de testnet son de prueba y nunca se reutilizan en mainnet. Solo
+  documentación.
 - **Compromiso L2: clase de extensión `0x0002`, solo política**
   ([QIP-0003](docs/qip/0003-compromiso-l2.md), registrada en QIP-0002). La mempool acepta,
   retransmite y pone en plantillas una tx de versión 2 **solo** si trae una única extensión
