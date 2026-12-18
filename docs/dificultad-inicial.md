@@ -10,7 +10,8 @@ congelados en `crates/quantic-consensus/tests/parametros_congelados.rs`, en la t
 ASERT (C4, [ADR-0006](adr/0006-asert.md)) ancla la dificultad al génesis: el bloque 1 tiene
 exactamente los `bits` del ancla, y desde ahí la dificultad se mueve según cuánto se adelanta o
 atrasa la cadena respecto del horario (un bloque cada 120 s desde la hora del génesis). Con el
-ancla en `pow_limit` (~7 TH/s) y una vida media de 12 h, una red que arranca con mucha más
+ancla en `pow_limit` (`0x1d00ffff`: en promedio 2^32 ≈ 4,3·10^9 hashes SHA-256d por bloque,
+≈ 36 MH/s con bloques de 120 s) y una vida media de 12 h, una red que arranca con mucha más
 potencia mina miles de bloques por encima del horario antes de llegar al equilibrio (~68 h). Esos
 bloques son emisión regalada a los primeros mineros. Y si la hora del génesis es anterior al
 arranque real, ASERT cree que la cadena va atrasada y regala un bloque por cada 120 s de

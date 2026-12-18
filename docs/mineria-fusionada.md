@@ -125,3 +125,5 @@ aparecer **exactamente una vez**, una misma coinbase no puede minar a la vez tes
 de Quantic.
 
 Testnet todavía no está lanzada (no tiene génesis): hasta la ceremonia no hay a qué fusionar.
+Quién la mina al principio, y qué asegura (y qué no) la AuxPoW en mainnet:
+[ADR 0009](adr/0009-mineria-testnet.md).
