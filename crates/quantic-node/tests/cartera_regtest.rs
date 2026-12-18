@@ -1430,3 +1430,255 @@ fn rpcauth_mal_escrito_no_arranca() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Lado QTIC de un intercambio atómico con `htlc` (docs/intercambio-btc.md), en regtest:
+/// Alicia (emisora) paga al HTLC; Bob (receptor) no puede cobrar hasta max_reorg_depth + 1
+/// confirmaciones ni con la llave de otro; cobra con la preimagen y Alicia la extrae de su tx
+/// (en la mempool y ya en un bloque). En otro HTLC, el reembolso se niega antes de `vence`, el
+/// nodo rechaza una tx de reembolso adelantada, y a la altura `vence` se acepta.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn htlc_cobro_extraccion_y_reembolso() {
+    use quantic_cli::htlc::{self, Htlc, Rama};
+    let nodo = arrancar("htlc");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut alicia = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let dir_alicia = alicia.texto(&alicia.direcciones()[0]).unwrap();
+    let bob_dir = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let dir_bob = bob_dir.texto(&bob_dir.direcciones()[0]).unwrap();
+    let wa = quantic_wallet::Wallet::from_mnemonic(FRASE_1, "").unwrap();
+    let wb = quantic_wallet::Wallet::from_mnemonic(FRASE_2, "").unwrap();
+    let ka = htlc::llave_de_cartera(&wa, &p, 1, false, 0).unwrap();
+    let kb = htlc::llave_de_cartera(&wb, &p, 1, false, 0).unwrap();
+    minar(&r, 105, &dir_alicia).await;
+
+    let pre = [0x42u8; 32];
+    let hash = hex::encode(quantic_crypto::hash::sha256(&pre));
+    let punta = htlc::punta(&r).await.unwrap();
+    assert!(htlc::comprobar_vence(&p, (punta + 20) as u32, punta).is_err());
+    let h = Htlc::new(
+        &hash,
+        punta + 60,
+        &htlc::llave(&kb.hybrid.public()),
+        &htlc::llave(&ka.hybrid.public()),
+    )
+    .unwrap();
+    let addr = h.direccion(&p).unwrap();
+
+    // Alicia paga al HTLC con su cartera de siempre.
+    let pagar = async |alicia: &mut Cartera| {
+        let e = alicia
+            .preparar_envio(&r, &addr, 2 * QTIC, None)
+            .await
+            .unwrap();
+        let t = cartera::enviar(&r, &e).await.unwrap();
+        let n =
+            e.tx.outputs
+                .iter()
+                .position(|o| o.commitment == h.compromiso().unwrap())
+                .unwrap();
+        htlc::outpoint(&format!("{t}:{n}")).unwrap()
+    };
+    let utxo = pagar(&mut alicia).await;
+    minar(&r, 1, &dir_alicia).await;
+
+    // Con 1 confirmación, cobrar (que publica la preimagen) se niega.
+    let e = htlc::preparar(
+        &r,
+        &p,
+        &h,
+        &Rama::Cobro(pre),
+        utxo,
+        &dir_bob,
+        None,
+        &kb.hybrid,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(e.contains("confirmaciones"), "{e}");
+    // Reembolsar antes de vencer, también.
+    let e = htlc::preparar(
+        &r,
+        &p,
+        &h,
+        &Rama::Reembolso,
+        utxo,
+        &dir_alicia,
+        None,
+        &ka.hybrid,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(e.contains("faltan"), "{e}");
+    minar(&r, 20, &dir_alicia).await;
+    // La llave de Alicia no cobra; una preimagen equivocada tampoco.
+    assert!(
+        htlc::preparar(
+            &r,
+            &p,
+            &h,
+            &Rama::Cobro(pre),
+            utxo,
+            &dir_bob,
+            None,
+            &ka.hybrid
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        htlc::preparar(
+            &r,
+            &p,
+            &h,
+            &Rama::Cobro([1; 32]),
+            utxo,
+            &dir_bob,
+            None,
+            &kb.hybrid
+        )
+        .await
+        .is_err()
+    );
+    let g = htlc::preparar(
+        &r,
+        &p,
+        &h,
+        &Rama::Cobro(pre),
+        utxo,
+        &dir_bob,
+        None,
+        &kb.hybrid,
+    )
+    .await
+    .unwrap();
+    assert!(g.aviso.is_none());
+    let txid = htlc::enviar(&r, &g).await.unwrap();
+    // Alicia saca la preimagen de la mempool...
+    assert_eq!(htlc::extraer(&r, &h, &txid, None).await.unwrap(), pre);
+    minar(&r, 1, &dir_alicia).await;
+    // ... o del bloque (sin txindex hace falta el bloque).
+    assert!(htlc::extraer(&r, &h, &txid, None).await.is_err());
+    let bloque = r.call("getbestblockhash", vec![]).await.unwrap();
+    assert_eq!(
+        htlc::extraer(&r, &h, &txid, bloque.as_str()).await.unwrap(),
+        pre
+    );
+    let o = r
+        .call("gettxout", vec![json!(txid), json!(0)])
+        .await
+        .unwrap();
+    assert_eq!(o["value"], json!(2 * QTIC - g.tarifa));
+    // La salida ya gastada no se vuelve a gastar.
+    assert!(
+        htlc::preparar(
+            &r,
+            &p,
+            &h,
+            &Rama::Reembolso,
+            utxo,
+            &dir_alicia,
+            None,
+            &ka.hybrid
+        )
+        .await
+        .is_err()
+    );
+
+    // Otro HTLC (mismo H, vence antes) que Bob nunca cobra: vuelve a Alicia.
+    let punta = htlc::punta(&r).await.unwrap();
+    let h2 = Htlc::new(
+        &hash,
+        punta + 25,
+        &htlc::llave(&kb.hybrid.public()),
+        &htlc::llave(&ka.hybrid.public()),
+    )
+    .unwrap();
+    let addr2 = h2.direccion(&p).unwrap();
+    let e = alicia.preparar_envio(&r, &addr2, QTIC, None).await.unwrap();
+    let t = cartera::enviar(&r, &e).await.unwrap();
+    let n =
+        e.tx.outputs
+            .iter()
+            .position(|o| o.commitment == h2.compromiso().unwrap())
+            .unwrap();
+    let utxo2 = htlc::outpoint(&format!("{t}:{n}")).unwrap();
+    minar(&r, 1, &dir_alicia).await;
+    // Una tx de reembolso firmada antes de tiempo: el nodo la rechaza (no final).
+    let adelantada = h2
+        .gastar(
+            &Rama::Reembolso,
+            utxo2,
+            QTIC,
+            quantic_cli::cartera::decodificar_destino(&p, &dir_alicia).unwrap(),
+            10,
+            &ka.hybrid,
+        )
+        .unwrap();
+    assert!(
+        r.call(
+            "sendrawtransaction",
+            vec![json!(hex::encode(quantic_primitives::Encodable::to_bytes(
+                &adelantada
+            )))]
+        )
+        .await
+        .is_err()
+    );
+    let falta = h2.vence as u64 - htlc::punta(&r).await.unwrap();
+    minar(&r, falta - 1, &dir_alicia).await;
+    assert!(
+        htlc::preparar(
+            &r,
+            &p,
+            &h2,
+            &Rama::Reembolso,
+            utxo2,
+            &dir_alicia,
+            None,
+            &ka.hybrid
+        )
+        .await
+        .is_err(),
+        "una altura antes de vencer"
+    );
+    minar(&r, 1, &dir_alicia).await;
+    // Al vencer, Bob todavía podría cobrar: se le avisa.
+    let gb = htlc::preparar(
+        &r,
+        &p,
+        &h2,
+        &Rama::Cobro(pre),
+        utxo2,
+        &dir_bob,
+        None,
+        &kb.hybrid,
+    )
+    .await
+    .unwrap();
+    assert!(gb.aviso.unwrap().contains("venció"));
+    let g2 = htlc::preparar(
+        &r,
+        &p,
+        &h2,
+        &Rama::Reembolso,
+        utxo2,
+        &dir_alicia,
+        None,
+        &ka.hybrid,
+    )
+    .await
+    .unwrap();
+    assert_eq!(g2.tx.lock_time, h2.vence);
+    let t2 = htlc::enviar(&r, &g2).await.unwrap();
+    minar(&r, 1, &dir_alicia).await;
+    let o = r.call("gettxout", vec![json!(t2), json!(0)]).await.unwrap();
+    assert_eq!(o["value"], json!(QTIC - g2.tarifa));
+    // El reembolso no publica ninguna preimagen.
+    let b = r.call("getbestblockhash", vec![]).await.unwrap();
+    assert!(htlc::extraer(&r, &h2, &t2, b.as_str()).await.is_err());
+}

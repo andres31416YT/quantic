@@ -1,0 +1,39 @@
+# Intercambio atómico QTIC↔BTC de punta a punta (docs/intercambio-btc.md) con bitcoind y quanticd
+# en regtest efímero, dentro del runner. Es OPCIONAL: no está entre los 9 chequeos de ci.yml que
+# se exigen para fusionar, así que una caída de bitcoincore.org no bloquea una fusión.
+# No arranca ninguna red pública: todo escucha en 127.0.0.1 y se borra al terminar.
+name: Intercambio BTC (opcional)
+on:
+  pull_request:
+    paths:
+      - "crates/quantic-cli/**"
+      - "crates/quantic-script/**"
+      - "crates/quantic-wallet/**"
+      - "scripts/intercambio*"
+      - "docs/intercambio-btc.md"
+      - ".github/workflows/intercambio-btc.yml"
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: always
+  # Bitcoin Core 32.1. Hash de SHA256SUMS de bitcoincore.org, con la firma de SHA256SUMS.asc
+  # verificada con 8 llaves de compiladores de bitcoin-core/guix.sigs (2026-12-17).
+  BITCOIN_VERSION: "32.1"
+  BITCOIN_SHA256: "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963"
+jobs:
+  intercambio-btc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Bitcoin Core (hash fijado)
+        run: |
+          f="bitcoin-${BITCOIN_VERSION}-x86_64-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" \
+            "https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}/$f"
+          echo "${BITCOIN_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "BITCOIN_BIN=$RUNNER_TEMP/bitcoin-${BITCOIN_VERSION}/bin" >> "$GITHUB_ENV"
+      - run: bash scripts/intercambio-btc-regtest.sh

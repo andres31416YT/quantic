@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Intercambios atómicos QTIC↔BTC.** `quantic-cli htlc secreto | llave | crear | cobrar |
+  reembolsar | extraer-preimagen`. Usa la hoja 0x03 de siempre: cobro con hashlock SHA-256,
+  reembolso con `after`. `crear` exige un vencimiento de más de `max_reorg_depth` bloques y
+  avisa por debajo de 720. `cobrar` exige 21 confirmaciones. Guía en `docs/intercambio-btc.md`:
+  script P2WSH con `OP_SIZE 32 OP_EQUALVERIFY`, tiempos y el aviso de que el lado de Bitcoin no
+  es poscuántico. Workflow opcional con `bitcoind` regtest (Bitcoin Core 32.1, hash fijado).
 - **Acceso al RPC.** Usuarios `rpcauth` (sal y HMAC-SHA256, como en Bitcoin Core; `quantic-cli
   rpcauth` los genera) con lista de métodos por usuario (`rpcwhitelist`, 403 fuera de la lista).
   Lotes JSON-RPC de hasta 100. Topes de cuerpo (16 MiB, 413) y de peticiones a la vez (64, 503).

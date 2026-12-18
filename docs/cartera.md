@@ -207,3 +207,9 @@ quantic-cli --network regtest firmar <archivo.qpsbt> [--salida <ruta>] [--buscar
   que el token y todas las direcciones de la cartera viajan en claro. Para un nodo en otra
   máquina, un túnel cifrado: `ssh -L 19734:127.0.0.1:19734 <servidor>`.
 
+## Intercambios atómicos con Bitcoin
+
+`quantic-cli htlc secreto | llave | crear | cobrar | reembolsar | extraer-preimagen`. La llave
+del HTLC es una llave más de la cartera (`--cuenta`, `--indice`, `--rama-cambio`), así que la
+frase la recupera. Ver [intercambio-btc.md](intercambio-btc.md).
+

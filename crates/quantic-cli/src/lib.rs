@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cartera;
+pub mod htlc;
 pub mod monto;
 pub mod nueva;
 pub mod rpc;

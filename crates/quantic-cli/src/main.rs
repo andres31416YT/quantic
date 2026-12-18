@@ -7,6 +7,7 @@ use std::{
 use clap::{Parser, Subcommand};
 use quantic_cli::{
     cartera::{self, Cartera, Envio},
+    htlc,
     monto::{format_qtic, format_signed, parse_qtic},
     nueva,
     rpc::{self, Rpc},
@@ -177,6 +178,11 @@ enum Cmd {
         #[command(flatten)]
         c: CarteraArgs,
     },
+    /// Intercambios atómicos QTIC↔BTC con un HTLC (ver docs/intercambio-btc.md).
+    Htlc {
+        #[command(subcommand)]
+        accion: HtlcCmd,
+    },
     /// Genera un usuario para el RPC del nodo (`rpcauth`): una contraseña al azar y la línea
     /// `usuario:sal$hmac` para la configuración (el nodo guarda solo el HMAC-SHA256, nunca la
     /// contraseña). Sin red.
@@ -251,6 +257,114 @@ impl FraseArgs {
         let c = secreto::contrasena(&self.fuente_contrasena())?;
         Ok((f, c))
     }
+}
+
+/// Pasos de un intercambio con HTLC.
+#[derive(Subcommand)]
+enum HtlcCmd {
+    /// Genera la preimagen (32 bytes al azar) en un archivo NUEVO 0600 (solo Unix) y muestra su
+    /// SHA-256 (el `H` que va en los dos HTLC). Solo la genera quien inicia el intercambio.
+    Secreto {
+        /// Archivo de la preimagen (no debe existir).
+        #[arg(long, value_name = "RUTA")]
+        archivo: PathBuf,
+    },
+    /// Muestra el hash de la llave de política de esta cartera en una ruta: lo que se le pasa a
+    /// la otra parte (`--receptor` o `--emisor`). Sin red.
+    Llave {
+        /// Índice de la llave (use uno que no tenga otro uso; mejor en una cuenta aparte).
+        #[arg(long)]
+        indice: u32,
+        /// En la rama de cambio.
+        #[arg(long)]
+        rama_cambio: bool,
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
+    /// Arma el HTLC (sin llaves): dirección a la que el emisor paga y archivo para las dos
+    /// partes. Consulta la altura al nodo: `--vence` tiene que dejar más de max_reorg_depth
+    /// bloques (avisa por debajo de 720, 24 h).
+    Crear {
+        /// Hash de llave del que cobra con la preimagen.
+        #[arg(long)]
+        receptor: String,
+        /// Hash de llave del que se reembolsa al vencer.
+        #[arg(long)]
+        emisor: String,
+        /// SHA-256 de la preimagen (64 hex).
+        #[arg(long)]
+        hash: String,
+        /// Altura desde la que vale el reembolso.
+        #[arg(long)]
+        vence: u64,
+        /// Archivo del HTLC (nuevo).
+        #[arg(long, value_name = "RUTA")]
+        salida: PathBuf,
+    },
+    /// Cobra con la preimagen (la publica). Exige que la salida tenga max_reorg_depth + 1
+    /// confirmaciones.
+    Cobrar {
+        /// Archivo del HTLC.
+        archivo: PathBuf,
+        /// Salida que paga al HTLC: txid:n.
+        #[arg(long)]
+        utxo: String,
+        /// Archivo con la preimagen (de `htlc secreto` o de `htlc extraer-preimagen`).
+        #[arg(long, value_name = "RUTA")]
+        preimagen_archivo: PathBuf,
+        /// Dirección a la que va lo cobrado.
+        #[arg(long)]
+        a: String,
+        #[command(flatten)]
+        g: GastoHtlcArgs,
+    },
+    /// Recupera la salida después del vencimiento.
+    Reembolsar {
+        /// Archivo del HTLC.
+        archivo: PathBuf,
+        /// Salida que paga al HTLC: txid:n.
+        #[arg(long)]
+        utxo: String,
+        /// Dirección a la que vuelve.
+        #[arg(long)]
+        a: String,
+        #[command(flatten)]
+        g: GastoHtlcArgs,
+    },
+    /// Saca la preimagen de la tx que cobró el HTLC y la guarda en un archivo NUEVO 0600 (solo
+    /// Unix).
+    ExtraerPreimagen {
+        /// Archivo del HTLC.
+        archivo: PathBuf,
+        /// Txid del cobro (en la mempool, con txindex o con `--bloque`).
+        #[arg(long, conflicts_with = "hex")]
+        tx: Option<String>,
+        /// Bloque que contiene la tx.
+        #[arg(long, requires = "tx")]
+        bloque: Option<String>,
+        /// La tx en hex, sin consultar al nodo.
+        #[arg(long, required_unless_present = "tx")]
+        hex: Option<String>,
+        /// Archivo de la preimagen (no debe existir).
+        #[arg(long, value_name = "RUTA")]
+        salida: PathBuf,
+    },
+}
+
+/// Llave y tarifa de un cobro o reembolso.
+#[derive(clap::Args)]
+struct GastoHtlcArgs {
+    /// Índice de la llave de esta cartera (el de `htlc llave`).
+    #[arg(long)]
+    indice: u32,
+    /// La llave está en la rama de cambio.
+    #[arg(long)]
+    rama_cambio: bool,
+    /// Tasa en quanta por vbyte. Si falta: la estimada, nunca menos que la mínima.
+    #[arg(long)]
+    tarifa: Option<u64>,
+    #[command(flatten)]
+    c: CarteraArgs,
 }
 
 #[derive(clap::Args)]
@@ -472,6 +586,7 @@ async fn main() -> anyhow::Result<()> {
             usuario,
             contrasena_archivo,
         } => rpcauth(&usuario, contrasena_archivo.as_deref())?,
+        Cmd::Htlc { accion } => htlc_cmd(accion, cli.network, &cli.r).await?,
         Cmd::Firmar {
             archivo,
             salida,
@@ -487,6 +602,198 @@ async fn main() -> anyhow::Result<()> {
             cli.network,
         )?,
     }
+    Ok(())
+}
+
+/// Lee un archivo de HTLC (tope de 64 KiB).
+fn leer_htlc(p: &std::path::Path, net: &ChainParams) -> anyhow::Result<htlc::Htlc> {
+    let t = leer_chico(p, 64 * 1024)?;
+    let v: Value = serde_json::from_str(&t)
+        .map_err(|e| anyhow::anyhow!("{}: no es JSON ({e})", p.display()))?;
+    htlc::Htlc::from_json(net, &v)
+}
+
+/// Lee un archivo de texto de hasta `max` bytes.
+fn leer_chico(p: &std::path::Path, max: u64) -> anyhow::Result<String> {
+    use std::io::Read;
+    let mut t = String::new();
+    std::fs::File::open(p)
+        .map_err(|e| anyhow::anyhow!("no se pudo abrir {}: {e}", p.display()))?
+        .take(max + 1)
+        .read_to_string(&mut t)?;
+    if t.len() as u64 > max {
+        anyhow::bail!("{} pasa de {max} bytes", p.display());
+    }
+    Ok(t)
+}
+
+/// Pide «si» después de un resumen ya mostrado.
+fn pedir_si(que: &str) -> anyhow::Result<bool> {
+    eprint!("¿{que}? Escriba «si» para confirmar: ");
+    let mut l = String::new();
+    std::io::stdin().lock().read_line(&mut l)?;
+    let r = l.trim().to_lowercase();
+    Ok(r == "si" || r == "sí")
+}
+
+async fn htlc_cmd(accion: HtlcCmd, network: Option<String>, r: &RpcArgs) -> anyhow::Result<()> {
+    let net = pick_network(network.as_deref(), None)?;
+    match accion {
+        HtlcCmd::Secreto { archivo } => {
+            let pre = Zeroizing::new(quantic_crypto::rng::array::<32>()?);
+            quantic_cli::secreto::escribir_archivo_privado_nuevo(
+                &archivo,
+                &format!("{}\n", hex::encode(*pre)),
+            )?;
+            println!(
+                "hash_sha256: {}",
+                hex::encode(quantic_crypto::hash::sha256(&*pre))
+            );
+            eprintln!(
+                "Preimagen en {} (0600). No la comparta: quien la tiene cobra los dos HTLC.",
+                archivo.display()
+            );
+        }
+        HtlcCmd::Llave {
+            indice,
+            rama_cambio,
+            c,
+        } => {
+            let w = {
+                let (frase, contrasena) = c.s.leer()?;
+                Wallet::from_mnemonic(&frase, &contrasena)?
+            };
+            let k = htlc::llave_de_cartera(&w, &net, c.cuenta, rama_cambio, indice)?;
+            println!("{}", htlc::llave(&k.hybrid.public()));
+        }
+        HtlcCmd::Crear {
+            receptor,
+            emisor,
+            hash,
+            vence,
+            salida,
+        } => {
+            let h = htlc::Htlc::new(&hash, vence, &receptor, &emisor)?;
+            let rpc = r.abrir(&net)?;
+            let punta = htlc::punta(&rpc).await?;
+            if let Some(a) = htlc::comprobar_vence(&net, h.vence, punta)? {
+                eprintln!("{a}");
+            }
+            let v = h.to_json(&net)?;
+            escribir_nuevo(&salida, &format!("{}\n", serde_json::to_string_pretty(&v)?))?;
+            println!("{}", v["address"].as_str().unwrap_or(""));
+            eprintln!(
+                "HTLC en {} (vence en la altura {}, punta {punta}). La otra parte tiene que \
+                 llegar a la misma dirección con los mismos datos antes de pagar.",
+                salida.display(),
+                h.vence
+            );
+        }
+        HtlcCmd::Cobrar {
+            archivo,
+            utxo,
+            preimagen_archivo,
+            a,
+            g,
+        } => {
+            let h = leer_htlc(&archivo, &net)?;
+            let pre = htlc::preimagen(&leer_chico(&preimagen_archivo, 1024)?)?;
+            gasto_htlc(&net, r, &h, htlc::Rama::Cobro(pre), &utxo, &a, g).await?;
+        }
+        HtlcCmd::Reembolsar {
+            archivo,
+            utxo,
+            a,
+            g,
+        } => {
+            let h = leer_htlc(&archivo, &net)?;
+            gasto_htlc(&net, r, &h, htlc::Rama::Reembolso, &utxo, &a, g).await?;
+        }
+        HtlcCmd::ExtraerPreimagen {
+            archivo,
+            tx,
+            bloque,
+            hex,
+            salida,
+        } => {
+            let h = leer_htlc(&archivo, &net)?;
+            if salida.exists() {
+                anyhow::bail!("{} ya existe: no se pisa", salida.display());
+            }
+            let pre = match (tx, hex) {
+                (Some(t), _) => {
+                    let rpc = r.abrir(&net)?;
+                    htlc::extraer(&rpc, &h, &t, bloque.as_deref()).await?
+                }
+                (None, Some(x)) => h
+                    .extraer_preimagen(&htlc::decodificar_tx(&x)?)?
+                    .ok_or_else(|| anyhow::anyhow!("la tx no cobra este HTLC con la preimagen"))?,
+                (None, None) => anyhow::bail!("falta --tx o --hex"),
+            };
+            quantic_cli::secreto::escribir_archivo_privado_nuevo(
+                &salida,
+                &format!("{}\n", hex::encode(pre)),
+            )?;
+            eprintln!(
+                "Preimagen (comprobada contra el hash del HTLC) en {}.",
+                salida.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn gasto_htlc(
+    net: &ChainParams,
+    r: &RpcArgs,
+    h: &htlc::Htlc,
+    rama: htlc::Rama,
+    utxo: &str,
+    a: &str,
+    g: GastoHtlcArgs,
+) -> anyhow::Result<()> {
+    let utxo = htlc::outpoint(utxo)?;
+    cartera::decodificar_destino(net, a)?;
+    let rpc = r.abrir(net)?;
+    let k = {
+        let (frase, contrasena) = g.c.s.leer()?;
+        let w = Wallet::from_mnemonic(&frase, &contrasena)?;
+        htlc::llave_de_cartera(&w, net, g.c.cuenta, g.rama_cambio, g.indice)?
+    };
+    let que = match rama {
+        htlc::Rama::Cobro(_) => "Cobro",
+        htlc::Rama::Reembolso => "Reembolso",
+    };
+    let gasto = htlc::preparar(&rpc, net, h, &rama, utxo, a, g.tarifa, &k.hybrid).await?;
+    eprintln!("{que} del HTLC (red {}):", net.network.name());
+    eprintln!(
+        "  salida:   {}:{} ({} QTIC)",
+        utxo.txid,
+        utxo.vout,
+        format_qtic(gasto.valor)
+    );
+    eprintln!(
+        "  a:        {} QTIC a {}",
+        format_qtic(gasto.tx.outputs[0].value.0),
+        gasto.destino
+    );
+    eprintln!(
+        "  tarifa:   {} QTIC ({} quanta/vB × {} vB)",
+        format_qtic(gasto.tarifa),
+        gasto.tasa,
+        gasto.tx.vsize()
+    );
+    if matches!(rama, htlc::Rama::Cobro(_)) {
+        eprintln!("  OJO: cobrar publica la preimagen; con ella la otra parte cobra en Bitcoin.");
+    }
+    if let Some(a) = &gasto.aviso {
+        eprintln!("  {a}");
+    }
+    if !pedir_si("Enviar")? {
+        anyhow::bail!("cancelado: no se envió nada");
+    }
+    println!("{}", htlc::enviar(&rpc, &gasto).await?);
     Ok(())
 }
 

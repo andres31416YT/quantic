@@ -250,3 +250,12 @@ Cada sistema se conecta con su propio usuario de `rpcauth` y la lista de método
 alcance. El nodo de depósitos no necesita `sendrawtransaction`, y el de retiros no necesita
 `importaddresses`.
 
+## Intercambios atómicos (HTLC)
+
+`quantic-cli htlc` no usa métodos nuevos. `crear` lee la altura (`getblockchaininfo`); `cobrar`
+y `reembolsar` comprueban la salida con `gettxout` (que exista, que no esté gastada, que pague a
+este HTLC y, para cobrar, que tenga 21 confirmaciones) y envían con `sendrawtransaction`;
+`extraer-preimagen --tx` usa `getrawtransaction` (en la mempool, con `txindex` o con el id del
+bloque). El nodo rechaza un reembolso antes de `vence`: no es final. Guía completa, con el script
+de Bitcoin y los tiempos: [intercambio-btc.md](intercambio-btc.md).
+
