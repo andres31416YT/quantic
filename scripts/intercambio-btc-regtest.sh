@@ -5,6 +5,7 @@
 #   1. Alicia (tiene QTIC, quiere BTC) genera la preimagen y bloquea QTIC en un HTLC
 #      (quantic-cli htlc crear + enviar), que vence más tarde;
 #   2. Bob (tiene BTC) bloquea BTC en un HTLC P2WSH con OP_SIZE 32 OP_EQUALVERIFY, que vence antes;
+#   3a. una preimagen de 33 bytes no pasa por OP_SIZE 32 (y pasaría sin él: control);
 #   3. Alicia cobra en Bitcoin (una preimagen equivocada no pasa) y así publica la preimagen;
 #   4. Bob la saca del testigo de Bitcoin y cobra en Quantic (quantic-cli htlc cobrar);
 #   5. otro HTLC de Bitcoin que nadie cobra: el reembolso no vale antes de `vence` y sí después.
@@ -40,7 +41,7 @@ jq_() { python3 -I -c "import json,sys; v=json.load(sys.stdin)$1; print(v if isi
 
 # Puertos libres de 127.0.0.1.
 puerto() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
-BTC_RPC=$(puerto); BTC_P2P=$(puerto); Q_RPC=$(puerto); Q_P2P=$(puerto)
+BTC_RPC=$(puerto); Q_RPC=$(puerto); Q_P2P=$(puerto)
 
 echo "== Compilando quanticd y quantic-cli"
 cargo build -q -p quantic-node -p quantic-cli
@@ -49,8 +50,9 @@ CLI=target/debug/quantic-cli
 
 echo "== Arrancando bitcoind regtest (127.0.0.1:$BTC_RPC) y quanticd regtest (127.0.0.1:$Q_RPC)"
 mkdir -p "$T/btc"
-"$BTCD" -regtest -datadir="$T/btc" -rpcport="$BTC_RPC" -port="$BTC_P2P" -bind=127.0.0.1 \
-  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -listen=0 -dnsseed=0 -fixedseeds=0 \
+# Sin P2P: -listen=0 (bitcoind rechaza -bind junto con -listen=0), sin semillas ni pares.
+"$BTCD" -regtest -datadir="$T/btc" -rpcport="$BTC_RPC" \
+  -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -listen=0 -connect=0 -dnsseed=0 -fixedseeds=0 \
   -fallbackfee=0.0002 -txindex=1 -printtoconsole=0 &
 PIDS+=($!)
 cat >"$T/q.toml" <<EOF
@@ -131,6 +133,32 @@ import json,sys
 t=json.load(sys.stdin)
 print([o['n'] for o in t['vout'] if o['scriptPubKey'].get('address')=='$ADDR_B'][0])")
 ok "1 BTC bloqueado en $ADDR_B ($TX_B:$N_B)"
+
+echo "== 3a. Preimagen de 33 bytes: OP_SIZE 32 la rechaza (Quantic solo acepta 32)"
+# Control: el mismo HTLC sin OP_SIZE 32 sí aceptaría la preimagen de 33 bytes, así que el rechazo
+# viene de OP_SIZE 32. Ninguna de estas tx se envía.
+PRE33=$(printf '%066x' 33)
+H33=$(python3 -I -c "import hashlib; print(hashlib.sha256(bytes.fromhex('$PRE33')).hexdigest())")
+for modo in crear crear-sin-size-control; do
+  HX=$(py "$modo" "$H33" "$VENCE_B" "$PUB_A" "$PUB_B")
+  SC=$(echo "$HX" | jq_ "['script']"); AD=$(echo "$HX" | jq_ "['address']")
+  TXX=$(btc -rpcwallet=bob sendtoaddress "$AD" 0.1)
+  btc generatetoaddress 1 "$BTC_BOB" >/dev/null
+  NX=$(btc getrawtransaction "$TXX" true | python3 -I -c "
+import json,sys
+t=json.load(sys.stdin)
+print([o['n'] for o in t['vout'] if o['scriptPubKey'].get('address')=='$AD'][0])")
+  SPK_X=$(btc -rpcwallet=alicia getaddressinfo "$(btc -rpcwallet=alicia getnewaddress)" | jq_ "['scriptPubKey']")
+  CX=$(py cobrar "$SC" "$TXX" "$NX" 10000000 "$PRIV_A" "$PRE33" "$SPK_X" 2000 | jq_ "['hex']")
+  R=$(btc testmempoolaccept "[\"$CX\"]")
+  if [ "$modo" = crear ]; then
+    echo "$R" | grep -q '"allowed": false' || die "OP_SIZE 32 no rechazó una preimagen de 33 bytes"
+    ok "con OP_SIZE 32: preimagen de 33 bytes rechazada ($(echo "$R" | jq_ "[0].get('reject-reason','')"))"
+  else
+    echo "$R" | grep -q '"allowed": true' || { echo "$R"; die "el control sin OP_SIZE tendría que aceptarla"; }
+    ok "control sin OP_SIZE 32: la habría aceptado (por eso es obligatorio)"
+  fi
+done
 
 echo "== 3. Alicia cobra el BTC y publica la preimagen"
 SPK_A=$(btc -rpcwallet=alicia getaddressinfo "$(btc -rpcwallet=alicia getnewaddress)" | jq_ "['scriptPubKey']")

@@ -143,6 +143,8 @@ quantic-cli htlc extraer-preimagen htlc.json --tx <txid> [--bloque <id>] --salid
 - `scripts/intercambio-btc-regtest.sh` corre el intercambio completo con `bitcoind` y `quanticd`
   en regtest efímero (127.0.0.1, carpeta temporal) y la CLI real:
   - Alicia bloquea QTIC y Bob bloquea BTC con el P2WSH de arriba;
+  - una preimagen de 33 bytes no pasa en Bitcoin por `OP_SIZE 32`, y el mismo HTLC sin esa
+    comprobación (solo como control, nunca enviado) la habría aceptado;
   - una preimagen equivocada no pasa en Bitcoin y Alicia cobra con la buena;
   - Bob saca `s` del testigo y cobra en Quantic;
   - un reembolso de Bitcoin no vale antes de vencer y sí después.

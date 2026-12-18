@@ -17,6 +17,7 @@ Script P2WSH del HTLC (docs/intercambio-btc.md):
 Subcomandos (todo en JSON por stdout):
     llave                                  -> {"priv", "pub"}
     crear H vence pub_receptor pub_emisor  -> {"script", "address", "spk"}
+    crear-sin-size-control …               -> igual, SIN OP_SIZE 32 (solo control de la prueba)
     cobrar  script txid vout valor priv preimagen spk_destino tarifa -> {"hex"}
     reembolsar script txid vout valor priv spk_destino tarifa vence -> {"hex"}
 """
@@ -122,11 +123,14 @@ OP_SIZE, OP_EQUALVERIFY, OP_SHA256 = 0x82, 0x88, 0xA8
 OP_CLTV, OP_DROP, OP_CHECKSIG = 0xB1, 0x75, 0xAC
 
 
-def script_htlc(h, vence, pub_receptor, pub_emisor):
+def script_htlc(h, vence, pub_receptor, pub_emisor, con_size=True):
+    # con_size=False existe SOLO como control negativo de la prueba (muestra que sin OP_SIZE 32
+    # Bitcoin aceptaría una preimagen de otro largo); nunca para fondos.
+    tamano = bytes([OP_SIZE]) + numero(32) + bytes([OP_EQUALVERIFY]) if con_size else b""
     return (
-        bytes([OP_IF, OP_SIZE])
-        + numero(32)
-        + bytes([OP_EQUALVERIFY, OP_SHA256])
+        bytes([OP_IF])
+        + tamano
+        + bytes([OP_SHA256])
         + empujar(h)
         + bytes([OP_EQUALVERIFY])
         + empujar(pub_receptor)
@@ -212,10 +216,10 @@ def main(a):
     if cmd == "llave":
         priv = secrets.randbelow(N - 1) + 1
         out = {"priv": hex(priv)[2:], "pub": publica(priv).hex()}
-    elif cmd == "crear":
+    elif cmd in ("crear", "crear-sin-size-control"):
         h, vence, pr, pe = bytes.fromhex(a[1]), int(a[2]), bytes.fromhex(a[3]), bytes.fromhex(a[4])
         assert len(h) == 32
-        s = script_htlc(h, vence, pr, pe)
+        s = script_htlc(h, vence, pr, pe, con_size=(cmd == "crear"))
         prog = sha256(s)
         out = {"script": s.hex(), "address": bech32("bcrt", 0, prog), "spk": "0020" + prog.hex()}
     elif cmd == "cobrar":
