@@ -33,6 +33,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   el tope de reorganización. Reglas: RPC del minero solo en `127.0.0.1` o por túnel SSH; las 7
   llaves de custodio de testnet son de prueba y nunca se reutilizan en mainnet. Solo
   documentación.
+- **`docs/dificultad-inicial.md`:** `pow_limit` (`0x1d00ffff`) equivale a 2^32 hashes por bloque
+  en promedio, ≈ 36 MH/s con bloques de 120 s (decía «~7 TH/s», que era un error). Solo
+  documentación.
 - **Compromiso L2: clase de extensión `0x0002`, solo política**
   ([QIP-0003](docs/qip/0003-compromiso-l2.md), registrada en QIP-0002). La mempool acepta,
   retransmite y pone en plantillas una tx de versión 2 **solo** si trae una única extensión
