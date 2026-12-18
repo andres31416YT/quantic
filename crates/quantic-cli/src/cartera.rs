@@ -615,6 +615,23 @@ impl Cartera {
         Ok(base.saturating_add(propina))
     }
 
+    /// Tasa de un envío (quanta/vB): la pedida, que no puede ser menor que la mínima de ahora;
+    /// sin pedir, la de `estimatefee 6` o, sin datos, la mínima.
+    pub async fn tasa(rpc: &Rpc, pedida: Option<u64>) -> anyhow::Result<u64> {
+        let minima = Self::tasa_minima(rpc).await?;
+        Ok(match pedida {
+            Some(t) if t < minima => anyhow::bail!(
+                "--tarifa {t} quanta/vB es menor que la mínima de ahora ({minima}: base del \
+                 próximo bloque + propina mínima)"
+            ),
+            Some(t) => t,
+            None => match rpc.call("estimatefee", vec![json!(6)]).await {
+                Ok(e) => e["fee_rate"].as_u64().unwrap_or(minima).max(minima),
+                Err(_) => minima,
+            },
+        })
+    }
+
     /// Arma y firma el envío de `monto` quanta a `destino`. `tasa`: quanta por vbyte en total
     /// (base + propina); si falta, la de `estimatefee 6` o, sin datos, la mínima. Nunca menos
     /// que la mínima. No envía nada.
@@ -657,18 +674,7 @@ impl Cartera {
             v => format!("{} destinos", v.len()),
         };
         let (_, used) = self.historial(rpc).await?;
-        let minima = Self::tasa_minima(rpc).await?;
-        let tasa = match tasa {
-            Some(t) if t < minima => anyhow::bail!(
-                "--tarifa {t} quanta/vB es menor que la mínima de ahora ({minima}: base del \
-                 próximo bloque + propina mínima)"
-            ),
-            Some(t) => t,
-            None => match rpc.call("estimatefee", vec![json!(6)]).await {
-                Ok(e) => e["fee_rate"].as_u64().unwrap_or(minima).max(minima),
-                Err(_) => minima,
-            },
-        };
+        let tasa = Self::tasa(rpc, tasa).await?;
         let mut gastables: Vec<Moneda> = self
             .monedas(rpc)
             .await?

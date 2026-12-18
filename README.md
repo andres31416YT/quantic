@@ -170,6 +170,9 @@ quantic-cli --network <red> rpc <método> [parámetros JSON…]
   rechaza direcciones de otra red, firma con Schnorr + ML-DSA-87 y muestra destino, monto,
   tarifa y cambio antes de pedir «si». Ninguno imprime la frase ni las llaves.
   [`docs/cartera.md`](docs/cartera.md#cartera-en-la-línea-de-comandos).
+- `htlc` arma intercambios atómicos con Bitcoin: preimagen, HTLC, cobro, reembolso y extracción
+  de la preimagen. Guía con el script P2WSH y los tiempos en
+  [`docs/intercambio-btc.md`](docs/intercambio-btc.md).
 - `rpc` encuentra el puerto y la cookie de la red; `--datadir` cambia dónde se busca. El token
   nunca va como argumento ni del entorno: `--token-archivo <ruta>` (0600) o `--pedir-token`
   (sin eco). `--rpc <url>` solo acepta un nodo de esta máquina (127.0.0.0/8, `::1`,

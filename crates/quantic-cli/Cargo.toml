@@ -18,6 +18,7 @@ quantic-wallet.workspace = true
 quantic-consensus.workspace = true
 quantic-primitives.workspace = true
 quantic-crypto.workspace = true
+quantic-script.workspace = true
 hex.workspace = true
 hmac.workspace = true
 sha2.workspace = true
@@ -36,5 +37,3 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
-# Solo para pruebas: verificar las firmas de `firmar`.
-quantic-script.workspace = true
