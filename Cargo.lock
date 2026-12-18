@@ -3038,6 +3038,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hex",
+ "hmac",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
@@ -3047,6 +3048,7 @@ dependencies = [
  "rpassword",
  "rustix",
  "serde_json",
+ "sha2",
  "tokio",
  "zeroize",
 ]
@@ -3107,6 +3109,7 @@ name = "quantic-node"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "clap",
  "hex",
  "parking_lot 0.13.0",
@@ -3162,8 +3165,12 @@ name = "quantic-rpc"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
+ "hex",
+ "hmac",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
  "tokio",
  "tracing",

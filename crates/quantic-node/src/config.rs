@@ -56,6 +56,11 @@ pub struct Config {
     /// Comando por cada tx de la cartera vigilada (al entrar en la mempool y al confirmarse),
     /// con las mismas reglas que `blocknotify` (`%s` = txid).
     pub txnotify: Option<quantic_node::avisos::ComandoToml>,
+    /// Usuarios del RPC además de la cookie: `usuario:sal$hmac` (HMAC-SHA256 de la contraseña
+    /// con la sal; `quantic-cli rpcauth` los genera). Nunca la contraseña.
+    pub rpcauth: Vec<String>,
+    /// Métodos permitidos por usuario de `rpcauth`: `usuario:método,método`. Sin línea, todos.
+    pub rpcwhitelist: Vec<String>,
 }
 
 impl Default for Config {
@@ -80,6 +85,8 @@ impl Default for Config {
             addrindex: false,
             blocknotify: None,
             txnotify: None,
+            rpcauth: Vec::new(),
+            rpcwhitelist: Vec::new(),
         }
     }
 }

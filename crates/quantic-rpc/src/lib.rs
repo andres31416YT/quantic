@@ -1,22 +1,32 @@
 //! JSON-RPC 2.0 sobre HTTP. El nodo implementa [`RpcBackend`]; este crate solo enruta,
 //! autentica y serializa.
 //!
+//! Acceso ([`Auth`]): el token de la cookie (`Authorization: Bearer <token>`, o Basic con el
+//! usuario `__cookie__`) puede todo; los usuarios de `rpcauth` (Basic `usuario:contraseña`,
+//! guardados como sal y HMAC-SHA256, nunca la contraseña) pueden limitarse a una lista de
+//! métodos. Comparaciones en tiempo constante; un fallo de autenticación espera 250 ms. Exige
+//! `Content-Type: application/json` (un formulario de otro sitio no puede mandarlo sin
+//! permiso del navegador), con tope de cuerpo, de lote y de peticiones a la vez.
+//!
 //! Métodos al lanzamiento:
 //! `getblockchaininfo`, `getblock`, `getrawtransaction`, `sendrawtransaction`,
 //! `estimatefee`, `getmempoolinfo`, `getpeerinfo`, `getcheckpointstatus`,
 //! `getauxblock` / `submitauxblock` (minería fusionada), `getsafemode`.
 #![forbid(unsafe_code)]
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::State,
+    body::Bytes,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     routing::post,
 };
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 /// Petición JSON-RPC.
@@ -82,63 +92,292 @@ pub trait RpcBackend: Send + Sync + 'static {
     }
 }
 
-struct AppState {
-    backend: Arc<dyn RpcBackend>,
-    token: String,
+/// Tope del cuerpo de una petición (bytes).
+pub const MAX_BODY: usize = 16 * 1024 * 1024;
+/// Tope de peticiones en un lote.
+pub const MAX_BATCH: usize = 100;
+/// Peticiones HTTP atendidas a la vez (un lote cuenta como una); más, 503.
+pub const MAX_CONCURRENT: usize = 64;
+/// Espera después de una autenticación fallida (frena la fuerza bruta sin bloquear a nadie).
+pub const AUTH_FAIL_DELAY: Duration = Duration::from_millis(250);
+/// Usuario de Basic que usa el token de la cookie (como Bitcoin Core).
+pub const COOKIE_USER: &str = "__cookie__";
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// HMAC-SHA256 de `password` con la clave `salt` (el formato `rpcauth` de Bitcoin Core).
+pub fn rpcauth_hmac(salt: &str, password: &str) -> [u8; 32] {
+    // HMAC acepta claves de cualquier largo.
+    let mut m = <HmacSha256 as KeyInit>::new_from_slice(salt.as_bytes())
+        .unwrap_or_else(|_| unreachable!("HMAC acepta cualquier clave"));
+    m.update(password.as_bytes());
+    m.finalize().into_bytes().into()
 }
 
-async fn handle(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<Request>,
-) -> Result<Json<Response>, StatusCode> {
-    let auth = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let expected = format!("Bearer {}", st.token);
-    if !bool::from(auth.as_bytes().ct_eq(expected.as_bytes())) {
-        return Err(StatusCode::UNAUTHORIZED);
+/// Línea `rpcauth` para `user` con esta sal y contraseña: `usuario:sal$hmac`.
+pub fn rpcauth_line(user: &str, salt: &str, password: &str) -> String {
+    format!(
+        "{user}:{salt}${}",
+        hex::encode(rpcauth_hmac(salt, password))
+    )
+}
+
+/// Usuario de `rpcauth`.
+#[derive(Clone, Debug)]
+pub struct RpcUser {
+    /// Nombre.
+    pub name: String,
+    salt: String,
+    hash: [u8; 32],
+    /// Métodos permitidos (`None` = todos).
+    pub whitelist: Option<BTreeSet<String>>,
+}
+
+impl RpcUser {
+    /// Lee `usuario:sal$hmac` (hmac en hex, 64 caracteres). El nombre no puede tener `:` ni ser
+    /// el de la cookie.
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let (name, rest) = s
+            .split_once(':')
+            .ok_or("rpcauth: se espera usuario:sal$hmac")?;
+        let (salt, h) = rest
+            .split_once('$')
+            .ok_or("rpcauth: se espera usuario:sal$hmac")?;
+        if name.is_empty() || name == COOKIE_USER || salt.is_empty() {
+            return Err(format!("rpcauth: usuario o sal inválidos ({name})"));
+        }
+        let hash: [u8; 32] = hex::decode(h)
+            .ok()
+            .and_then(|b| b.try_into().ok())
+            .ok_or_else(|| format!("rpcauth de {name}: el hmac son 64 caracteres hex"))?;
+        Ok(Self {
+            name: name.to_string(),
+            salt: salt.to_string(),
+            hash,
+            whitelist: None,
+        })
     }
-    let r = match st.backend.call_async(&req.method, &req.params) {
-        Some(f) => f.await,
-        None => st.backend.call(&req.method, &req.params),
-    };
-    let resp = match r {
+
+    fn check(&self, password: &str) -> bool {
+        bool::from(rpcauth_hmac(&self.salt, password).ct_eq(&self.hash))
+    }
+}
+
+/// Quién puede llamar.
+#[derive(Clone, Debug)]
+pub struct Auth {
+    token: String,
+    users: Vec<RpcUser>,
+}
+
+/// Quién llamó.
+enum Caller {
+    Cookie,
+    User(usize),
+}
+
+impl Auth {
+    /// Solo el token de la cookie.
+    pub fn cookie(token: String) -> Self {
+        Self {
+            token,
+            users: Vec::new(),
+        }
+    }
+
+    /// Con usuarios de `rpcauth` (nombres sin repetir) y sus listas de métodos
+    /// (`usuario:método,método`; un usuario sin lista puede todo).
+    pub fn new(token: String, rpcauth: &[String], whitelist: &[String]) -> Result<Self, String> {
+        let mut users: Vec<RpcUser> = Vec::new();
+        for l in rpcauth {
+            let u = RpcUser::parse(l)?;
+            if users.iter().any(|x| x.name == u.name) {
+                return Err(format!("rpcauth: usuario repetido ({})", u.name));
+            }
+            users.push(u);
+        }
+        for l in whitelist {
+            let (name, ms) = l
+                .split_once(':')
+                .ok_or("rpcwhitelist: se espera usuario:método,método")?;
+            let u = users
+                .iter_mut()
+                .find(|u| u.name == name)
+                .ok_or_else(|| format!("rpcwhitelist: {name} no está en rpcauth"))?;
+            let set: BTreeSet<String> = ms
+                .split(',')
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+                .collect();
+            u.whitelist.get_or_insert_with(BTreeSet::new).extend(set);
+        }
+        Ok(Self { token, users })
+    }
+
+    /// Usuarios de `rpcauth`.
+    pub fn users(&self) -> &[RpcUser] {
+        &self.users
+    }
+
+    fn verify(&self, header: &str) -> Option<Caller> {
+        use base64::Engine;
+        if let Some(t) = header.strip_prefix("Bearer ") {
+            return bool::from(t.as_bytes().ct_eq(self.token.as_bytes())).then_some(Caller::Cookie);
+        }
+        let b = header.strip_prefix("Basic ")?;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(b.trim())
+            .ok()?;
+        let s = String::from_utf8(raw).ok()?;
+        let (user, pass) = s.split_once(':')?;
+        if user == COOKIE_USER {
+            return bool::from(pass.as_bytes().ct_eq(self.token.as_bytes()))
+                .then_some(Caller::Cookie);
+        }
+        let i = self.users.iter().position(|u| u.name == user)?;
+        self.users[i].check(pass).then_some(Caller::User(i))
+    }
+
+    fn allowed(&self, c: &Caller, method: &str) -> bool {
+        match c {
+            Caller::Cookie => true,
+            Caller::User(i) => self.users[*i]
+                .whitelist
+                .as_ref()
+                .is_none_or(|w| w.contains(method)),
+        }
+    }
+}
+
+struct AppState {
+    backend: Arc<dyn RpcBackend>,
+    auth: Auth,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+
+fn response(id: Value, r: Result<Value, RpcError>) -> Response {
+    match r {
         Ok(v) => Response {
             jsonrpc: "2.0",
-            id: req.id,
+            id,
             result: Some(v),
             error: None,
         },
         Err(e) => Response {
             jsonrpc: "2.0",
-            id: req.id,
+            id,
             result: None,
             error: Some(json!({"code": e.code, "message": e.message})),
         },
+    }
+}
+
+async fn run_one(st: &AppState, req: Result<Request, String>) -> Response {
+    match req {
+        Ok(req) => {
+            let r = match st.backend.call_async(&req.method, &req.params) {
+                Some(f) => f.await,
+                None => st.backend.call(&req.method, &req.params),
+            };
+            response(req.id, r)
+        }
+        Err(m) => response(
+            Value::Null,
+            Err(RpcError {
+                code: -32600,
+                message: m,
+            }),
+        ),
+    }
+}
+
+async fn handle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, StatusCode> {
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let Some(caller) = st.auth.verify(auth) else {
+        tokio::time::sleep(AUTH_FAIL_DELAY).await;
+        return Err(StatusCode::UNAUTHORIZED);
     };
-    Ok(Json(resp))
+    let json_ct = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+        });
+    if !json_ct {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let Ok(_slot) = st.slots.clone().try_acquire_owned() else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let v: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let parse = |x: Value| serde_json::from_value::<Request>(x).map_err(|e| e.to_string());
+    let (batch, reqs) = match v {
+        Value::Array(a) => {
+            if a.is_empty() || a.len() > MAX_BATCH {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            (true, a.into_iter().map(parse).collect::<Vec<_>>())
+        }
+        // Una petición suelta mal formada se rechaza como antes, sin llegar al nodo; en un lote,
+        // cada una mal formada lleva su error -32600.
+        x => (
+            false,
+            vec![Ok(parse(x).map_err(|_| StatusCode::BAD_REQUEST)?)],
+        ),
+    };
+    // Todo o nada: un método fuera de la lista del usuario rechaza la petición entera.
+    if reqs
+        .iter()
+        .flatten()
+        .any(|r| !st.auth.allowed(&caller, &r.method))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut out = Vec::with_capacity(reqs.len());
+    for r in reqs {
+        out.push(run_one(&st, r).await);
+    }
+    let v = if batch {
+        serde_json::to_value(out)
+    } else {
+        serde_json::to_value(out.into_iter().next())
+    };
+    v.map(Json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 /// Router listo para servir.
-pub fn router(backend: Arc<dyn RpcBackend>, token: String) -> Router {
+pub fn router(backend: Arc<dyn RpcBackend>, auth: Auth) -> Router {
     Router::new()
         .route("/", post(handle))
-        .with_state(Arc::new(AppState { backend, token }))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(Arc::new(AppState {
+            backend,
+            auth,
+            slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT)),
+        }))
 }
 
 /// Sirve en `addr` (por defecto 127.0.0.1:9734).
 pub async fn serve(
     addr: SocketAddr,
     backend: Arc<dyn RpcBackend>,
-    token: String,
+    auth: Auth,
 ) -> std::io::Result<()> {
     if !addr.ip().is_loopback() {
         tracing::warn!(%addr, "RPC expuesto fuera de localhost: use un proxy TLS");
     }
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(backend, token)).await
+    axum::serve(listener, router(backend, auth)).await
 }
 
 #[cfg(test)]
@@ -195,7 +434,7 @@ mod tests {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::serve(l, router(Arc::new(Eco), "secreto".into()))
+            axum::serve(l, router(Arc::new(Eco), Auth::cookie("secreto".into())))
                 .await
                 .unwrap();
         });
@@ -267,6 +506,169 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap()["result"],
             json!([])
+        );
+    }
+
+    async fn server_con(auth: Auth) -> SocketAddr {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(l, router(Arc::new(Eco), auth)).await.unwrap();
+        });
+        addr
+    }
+
+    fn basic(user: &str, pass: &str) -> String {
+        use base64::Engine;
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+        )
+    }
+
+    fn usuarios() -> Auth {
+        Auth::new(
+            "secreto".into(),
+            &[
+                rpcauth_line("operador", "sal1", "clave-op"),
+                rpcauth_line("lector", "sal2", "clave-lec"),
+            ],
+            &["lector:eco, falla".into()],
+        )
+        .unwrap()
+    }
+
+    /// rpcauth: contraseña correcta, incorrecta, usuario desconocido y la cookie por Basic.
+    #[tokio::test]
+    async fn rpcauth_y_cookie() {
+        let a = server_con(usuarios()).await;
+        assert_eq!(
+            post(a, Some(&basic("operador", "clave-op")), ECO).await.0,
+            200
+        );
+        assert_eq!(post(a, Some(&basic("operador", "otra")), ECO).await.0, 401);
+        assert_eq!(post(a, Some(&basic("nadie", "clave-op")), ECO).await.0, 401);
+        assert_eq!(
+            post(a, Some(&basic(COOKIE_USER, "secreto")), ECO).await.0,
+            200
+        );
+        assert_eq!(post(a, Some("Bearer secreto"), ECO).await.0, 200);
+        assert_eq!(post(a, Some("Bearer clave-op"), ECO).await.0, 401);
+        // Un fallo espera AUTH_FAIL_DELAY.
+        let t = std::time::Instant::now();
+        assert_eq!(post(a, Some("Bearer mal"), ECO).await.0, 401);
+        assert!(t.elapsed() >= AUTH_FAIL_DELAY);
+    }
+
+    /// Lista blanca: 403 por un método fuera de la lista, también dentro de un lote (todo o
+    /// nada); quien no tiene lista (y la cookie) puede todo.
+    #[tokio::test]
+    async fn metodo_fuera_de_la_lista_da_403() {
+        let a = server_con(usuarios()).await;
+        let lector = basic("lector", "clave-lec");
+        assert_eq!(post(a, Some(&lector), ECO).await.0, 200);
+        let otro = r#"{"id":1,"method":"espera"}"#;
+        assert_eq!(post(a, Some(&lector), otro).await.0, 403);
+        let lote = format!("[{ECO},{otro}]");
+        assert_eq!(post(a, Some(&lector), &lote).await.0, 403);
+        assert_eq!(
+            post(a, Some(&basic("operador", "clave-op")), otro).await.0,
+            200
+        );
+        assert_eq!(post(a, Some("Bearer secreto"), &lote).await.0, 200);
+    }
+
+    /// Lote mixto: cada respuesta con su id, en orden; los errores (método desconocido, petición
+    /// mal formada) no cortan el resto. Lote vacío o de más de MAX_BATCH: 400.
+    #[tokio::test]
+    async fn lote_mixto() {
+        let a = server_con(usuarios()).await;
+        let ok = Some("Bearer secreto");
+        let lote = r#"[{"id":1,"method":"eco","params":[1]},{"id":2,"method":"no-existe"},{"id":3},{"id":4,"method":"falla"}]"#;
+        let (code, body) = post(a, ok, lote).await;
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let v = v.as_array().unwrap();
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0]["id"], 1);
+        assert_eq!(v[0]["result"], json!([1]));
+        assert_eq!(v[1]["error"]["code"], -32601);
+        assert_eq!(v[2]["error"]["code"], -32600);
+        assert_eq!(v[3]["id"], 4);
+        assert_eq!(v[3]["error"]["message"], "motivo");
+        assert_eq!(post(a, ok, "[]").await.0, 400);
+        let grande = format!("[{}]", vec![ECO; MAX_BATCH + 1].join(","));
+        assert_eq!(post(a, ok, &grande).await.0, 400);
+        let justo = format!("[{}]", vec![ECO; MAX_BATCH].join(","));
+        assert_eq!(post(a, ok, &justo).await.0, 200);
+    }
+
+    /// Sin `Content-Type: application/json` (un formulario de otro sitio), 415; cuerpo de más
+    /// de MAX_BODY, 413.
+    #[tokio::test]
+    async fn tipo_y_tamano_del_cuerpo() {
+        let a = server_con(usuarios()).await;
+        let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+        let req = format!(
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nAuthorization: Bearer \
+             secreto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ECO}",
+            ECO.len()
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        assert!(out.starts_with("HTTP/1.1 415"), "{out}");
+        let grande = format!("[\"{}\"]", "x".repeat(MAX_BODY));
+        let (code, _) = post(a, Some("Bearer secreto"), &grande).await;
+        assert_eq!(code, 413);
+    }
+
+    /// Más de MAX_CONCURRENT peticiones a la vez: 503 para las de más, sin bloquear.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tope_de_peticiones_a_la_vez() {
+        let a = server_con(usuarios()).await;
+        let espera = r#"{"id":1,"method":"espera"}"#;
+        let mut h = Vec::new();
+        for _ in 0..MAX_CONCURRENT {
+            h.push(tokio::spawn(async move {
+                post(a, Some("Bearer secreto"), espera).await.0
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(post(a, Some("Bearer secreto"), ECO).await.0, 503);
+        for x in h {
+            assert_eq!(x.await.unwrap(), 200);
+        }
+        assert_eq!(post(a, Some("Bearer secreto"), ECO).await.0, 200);
+    }
+
+    #[test]
+    fn rpcauth_mal_escrito() {
+        for (auth, wl) in [
+            (vec!["sin-separador".to_string()], vec![]),
+            (vec!["u:sal$00".to_string()], vec![]),
+            (vec![format!("{COOKIE_USER}:s$00")], vec![]),
+            (
+                vec![rpcauth_line("u", "s", "p"), rpcauth_line("u", "t", "q")],
+                vec![],
+            ),
+            (
+                vec![rpcauth_line("u", "s", "p")],
+                vec!["otro:eco".to_string()],
+            ),
+        ] {
+            assert!(
+                Auth::new("t".into(), &auth, &wl).is_err(),
+                "{auth:?} {wl:?}"
+            );
+        }
+        // Vector (calculado aparte con hmac y hashlib de Python): HMAC-SHA256(clave = "sal", "pass").
+        assert_eq!(
+            rpcauth_line("u", "sal", "pass"),
+            format!(
+                "u:sal${}",
+                "60cca9c2cdeda1106a5238206e3b11bb3bbbd6cf8b4ef377f33a5655d85b238b"
+            )
         );
     }
 

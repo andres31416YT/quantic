@@ -52,6 +52,7 @@ x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["
 sha3             = "=0.12.0"
 sha2             = "=0.11.3"
 hmac             = "=0.13.0"
+base64           = "0.23"
 tiny-keccak      = { version = "2.0.2", features = ["kmac"] }
 chacha20poly1305 = "=0.11.0"
 zeroize          = { version = "1.9", features = ["derive"] }

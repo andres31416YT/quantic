@@ -33,6 +33,8 @@ txindex    = false     # índice de tx: getrawtransaction sin id de bloque (no c
 addrindex  = false     # índice de direcciones: getaddress*, scanutxos/scanhistory rápidos (no con prune_mb)
 # blocknotify = ["/ruta/absoluta/prog", "%s"]   # por cada punta nueva; sin shell, entorno vacío. docs/rpc.md
 # txnotify = ["/ruta/absoluta/prog", "%s"]      # por cada tx de la cartera vigilada (importaddresses). docs/rpc.md
+# rpcauth = ["usuario:sal$hmac"]                 # usuarios del RPC además de la cookie (quantic-cli rpcauth)
+# rpcwhitelist = ["usuario:getblockchaininfo,listsinceblock"]  # sus métodos; sin línea, todos. docs/rpc.md#acceso
 
 # Dirección que cobra los bloques de getauxblock sin dirección (minería fusionada,
 # docs/mineria-fusionada.md). Prefijo de testnet: tqt1…

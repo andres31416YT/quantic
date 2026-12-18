@@ -3,7 +3,8 @@
 `POST /` con `Authorization: Bearer <token>`; el token está en la cookie de la red:
 `<datadir>/.cookie` en mainnet, `<datadir>/testnet/.cookie` y `<datadir>/regtest/.cookie` en
 las redes de prueba. `quantic-cli --network <red>` la lee sola y apunta al puerto RPC de la red
-(9734, 19734 o 29734, siempre en 127.0.0.1 salvo `rpc_allow_remote = true`).
+(9734, 19734 o 29734, siempre en 127.0.0.1 salvo `rpc_allow_remote = true`). Otros usuarios,
+con su lista de métodos, en [Acceso](#acceso). Admite lotes (un arreglo de peticiones).
 
 | Método | Parámetros | Devuelve |
 | --- | --- | --- |
@@ -181,4 +182,71 @@ quantic-cli rpc sendrawtransaction "$(cat retiro.hex)"
   armar el siguiente.
 - Desde la CLI, sin nodo vigilado: `quantic-cli enviar --a <dirección>=<monto> …` (repetido, hasta
   1000) o `--csv pagos.csv` (`dirección,monto` por línea, montos en QTIC).
+
+## Acceso
+
+**Quién entra.**
+- **La cookie** (`Authorization: Bearer <token>`, o Basic con el usuario `__cookie__`) puede todo.
+  La crea el nodo en cada arranque, con permisos 0600.
+- **Usuarios de `rpcauth`** (Basic `usuario:contraseña`): cada uno con una sal y el HMAC-SHA256 de
+  su contraseña, como en Bitcoin Core. El nodo no guarda la contraseña. Se generan sin red:
+
+  ```sh
+  quantic-cli rpcauth retiros --contrasena-archivo /etc/exchange/rpc-retiros   # archivo nuevo 0600
+  # rpcauth = ["retiros:3f9c…$5b1e…"]   ← va a la configuración del nodo
+  ```
+
+- **Lista de métodos** (`rpcwhitelist`): por usuario, `usuario:método,método`. Un usuario sin
+  línea puede todo. Un método fuera de la lista da **HTTP 403**, y en un lote rechaza el lote
+  entero, sin ejecutar ninguna petición.
+
+```toml
+rpcauth = ["depositos:…$…", "retiros:…$…"]
+rpcwhitelist = [
+  "depositos:getblockchaininfo,getbestblockhash,getblockhash,getblock,listsinceblock,gettransaction,getbalance,getnewaddress,waitfornewblock,getsafemode",
+  "retiros:walletcreatefundedqpsbt,decodeqpsbt,sendrawtransaction,gettransaction,getsafemode",
+]
+```
+
+Una configuración mal escrita (hmac que no tiene 64 caracteres hex, usuario repetido o una lista
+para un usuario que no existe) **no arranca** el nodo.
+
+**Lotes.** Un arreglo de hasta **100** peticiones recibe un arreglo de respuestas en el mismo
+orden, cada una con su `id`. Una petición inválida o un método desconocido llevan su propio error
+(`-32600`, `-32601`) sin cortar las demás. Un lote vacío o de más de 100 da HTTP 400.
+
+**Límites.**
+
+| Límite | Valor | Al pasarlo |
+| --- | --- | --- |
+| Cuerpo de la petición | 16 MiB | 413 |
+| Peticiones a la vez (un lote cuenta como una) | 64 | 503, sin esperar |
+| `Content-Type` | `application/json` | 415 (un formulario de otro sitio no puede mandarlo) |
+| Autenticación fallida | espera 250 ms | 401 |
+
+Las credenciales se comparan en tiempo constante.
+
+**Fuera de la máquina: TLS con un proxy inverso.** El RPC no cifra. `rpc_allow_remote` sigue en
+`false` por defecto y el nodo escucha en 127.0.0.1. Para llegar desde otra máquina, sin tocar
+`rpc_listen`, ponga delante un proxy con TLS (y, mejor, con certificados de cliente) en la misma
+máquina. Por ejemplo, con nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    ssl_certificate     /etc/ssl/quantic/servidor.pem;
+    ssl_certificate_key /etc/ssl/quantic/servidor.key;
+    ssl_client_certificate /etc/ssl/quantic/ca-clientes.pem;   # solo clientes con certificado
+    ssl_verify_client on;
+    client_max_body_size 16m;
+    location = / {
+        limit_except POST { deny all; }
+        proxy_pass http://127.0.0.1:9734;   # el Authorization del cliente pasa tal cual
+    }
+}
+```
+
+Cada sistema se conecta con su propio usuario de `rpcauth` y la lista de métodos más corta que le
+alcance. El nodo de depósitos no necesita `sendrawtransaction`, y el de retiros no necesita
+`importaddresses`.
 

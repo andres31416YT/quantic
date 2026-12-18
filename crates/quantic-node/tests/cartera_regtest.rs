@@ -1321,3 +1321,112 @@ async fn retiros_a_50_destinos_y_consolidacion() {
     let o = r.call("gettxout", vec![json!(t), json!(49)]).await.unwrap();
     assert_eq!(o["value"], json!(QTIC / 5));
 }
+
+/// POST JSON-RPC crudo con un `Authorization` dado. Devuelve (código HTTP, cuerpo).
+fn post_crudo(puerto: u16, auth: &str, cuerpo: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", puerto)).unwrap();
+    write!(
+        s,
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",
+        cuerpo.len()
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let code = out[9..12].parse().unwrap();
+    (code, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+}
+
+fn basic(u: &str, p: &str) -> String {
+    use base64::Engine;
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"))
+    )
+}
+
+/// rpcauth en el nodo real: un usuario de solo lectura (lista de métodos) recibe 403 por
+/// `sendrawtransaction`, también dentro de un lote; el operador sin lista y la cookie pueden
+/// todo; una contraseña mala da 401. Un lote mixto responde cada petición en orden.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpcauth_lista_de_metodos_y_lotes() {
+    let lector = quantic_rpc::rpcauth_line("lector", "5a17", "clave-lector");
+    let operador = quantic_rpc::rpcauth_line("operador", "0abc", "clave-operador");
+    let nodo = arrancar_con(
+        "rpcauth",
+        &format!(
+            "rpcauth = ['{lector}', '{operador}']\n\
+             rpcwhitelist = ['lector:getblockchaininfo,getbestblockhash']"
+        ),
+    );
+    let r = rpc(&nodo).await;
+    let p = nodo.rpc_port;
+    let info = r#"{"jsonrpc":"2.0","id":1,"method":"getblockchaininfo","params":[]}"#;
+    let enviar = r#"{"jsonrpc":"2.0","id":2,"method":"sendrawtransaction","params":["00"]}"#;
+    let (code, body) = post_crudo(p, &basic("lector", "clave-lector"), info);
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("\"network\":\"Regtest\""), "{body}");
+    assert_eq!(
+        post_crudo(p, &basic("lector", "clave-lector"), enviar).0,
+        403
+    );
+    let lote = format!("[{info},{enviar}]");
+    assert_eq!(
+        post_crudo(p, &basic("lector", "clave-lector"), &lote).0,
+        403
+    );
+    assert_eq!(post_crudo(p, &basic("lector", "otra"), info).0, 401);
+    // El operador no tiene lista: llega al nodo, que rechaza la tx mal formada.
+    let (code, body) = post_crudo(p, &basic("operador", "clave-operador"), &lote);
+    assert_eq!(code, 200, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v[0]["id"], 1);
+    assert_eq!(v[0]["result"]["network"], "Regtest");
+    assert_eq!(v[1]["id"], 2);
+    assert!(v[1]["error"]["code"].is_i64(), "{body}");
+    // La cookie sigue funcionando (la CLI la usa).
+    assert!(r.call("getbestblockhash", vec![]).await.is_ok());
+}
+
+#[test]
+fn rpcauth_mal_escrito_no_arranca() {
+    for (cfg, msg) in [
+        ("rpcauth = ['sin-hmac']", "rpcauth"),
+        ("rpcauth = ['u:sal$00']", "64 caracteres"),
+        (
+            "rpcwhitelist = ['nadie:getbestblockhash']",
+            "no está en rpcauth",
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!("quantic-rpcauth-mal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("q.toml");
+        std::fs::write(
+            &f,
+            format!(
+                "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
+                 rpc_listen = '127.0.0.1:{}'\ndnsseed = false\nfixedseeds = false\n{cfg}\n",
+                dir.join("datos").display(),
+                puerto_libre(),
+                puerto_libre()
+            ),
+        )
+        .unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_quanticd"))
+            .arg("--config")
+            .arg(&f)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{cfg}");
+        assert!(err.contains(msg), "{cfg}: {err}");
+        assert!(
+            !dir.join("datos").exists(),
+            "falla antes de crear el directorio de datos"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
