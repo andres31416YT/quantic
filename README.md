@@ -146,6 +146,7 @@ quantic-cli --network regtest saldo                     # confirmado, inmaduro y
 quantic-cli --network regtest listar-utxo               # monedas, confirmadas y en la mempool
 quantic-cli --network regtest historial                 # movimientos de la cartera
 quantic-cli --network regtest enviar rqt1… 1.5 [--tarifa <quanta/vB>]   # pide «si» antes de enviar
+quantic-cli --network regtest firmar pago.qpsbt          # firma sin red un QPSBT de createqpsbt
 quantic-cli --network <red> rpc <método> [parámetros JSON…]
 ```
 

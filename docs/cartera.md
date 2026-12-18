@@ -156,6 +156,7 @@ quantic-cli --network regtest saldo         [--cuenta N] [--json]
 quantic-cli --network regtest listar-utxo   [--cuenta N] [--json]
 quantic-cli --network regtest historial     [--cuenta N] [--json]
 quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <quanta/vB>] [--cuenta N]
+quantic-cli --network regtest firmar <archivo.qpsbt> [--salida <ruta>] [--buscar N] [--tarifa-maxima <quanta/vB>] [--cuenta N]
 ```
 
 - **Direcciones:** las de `address` (misma ruta, misma hoja de recuperación de la red). Se
@@ -177,6 +178,17 @@ quantic-cli --network regtest enviar <dirección> <monto en QTIC> [--tarifa <qua
   quanta va a la tarifa. Cada entrada se firma con la hoja A: Schnorr BIP-340 **y** ML-DSA-87.
   Una dirección de otra red (`qt`, `tqt`, `rqt`) se rechaza diciendo de qué red es. Antes de
   enviar muestra destino, monto, tarifa, cambio y entradas, y solo sigue si se escribe «si».
+- **Firma fuera de línea (`firmar`):** para un nodo de solo vigilancia, que arma la tx con
+  `createqpsbt` sin tener llaves (ver `docs/rpc.md`, «Transacciones sin firmar»). `firmar` no
+  se conecta a nada. Antes de mostrar nada comprueba el QPSBT: red, la tx anterior de cada
+  entrada (su txid y su salida tienen que dar el valor y el compromiso declarados, así que un
+  valor falso se rechaza) y que las salidas no sumen más que las entradas. Ubica cada entrada
+  por la ruta que trae (y comprueba que sea esa dirección) o buscando en las primeras
+  `--buscar` direcciones de cada rama (1000 por defecto). Muestra entradas, salidas (marca las
+  de la cartera), tarifa total, quanta/vB, vbytes y bytes (unos 7 KB y 1 900 vB por entrada) y
+  solo firma con «si». Se niega con más de 100 000 vB o más de `--tarifa-maxima` quanta/vB
+  (1000 por defecto). La tx firmada va a stdout o a `--salida` (archivo nuevo; no pisa uno que
+  exista), y se envía con `quantic-cli rpc sendrawtransaction <hex>`.
 - **Secretos:** la frase se borra de la memoria al terminar (`zeroize`) y ningún comando la
   imprime ni la registra, ni las llaves. Los tipos que las contienen no implementan `Debug`.
 - **Nodo:** por defecto el de esta máquina, con la cookie de la red. El token RPC nunca va como

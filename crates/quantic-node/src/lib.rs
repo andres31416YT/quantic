@@ -5,6 +5,7 @@ pub mod auxblock;
 pub mod avisos;
 pub mod cartera;
 pub mod compact;
+pub mod crudas;
 pub mod indices;
 pub mod mempool_file;
 pub mod pool;

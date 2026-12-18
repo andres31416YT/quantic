@@ -254,6 +254,7 @@ son el primer nivel de la ruta.
 | `QTC-CMPCT-v1` | ids cortos de los bloques compactos | no (P2P) | sin cambio |
 | `QTC-PRESYNC-v1` | muestreo de encabezados en la presincronización | no (nodo) | `Quantic/presync` |
 | `QTC-WALLET-v1` | etiqueta de aplicación SLIP-0021: primer nivel de toda ruta de la cartera (`docs/cartera.md`) | no (cartera) | reemplaza a las tres etiquetas de la derivación KMAC256 propia, retirada |
+| `QTC-PSBT-v1` | prefijo del formato QPSBT, la tx sin firmar para firmar fuera de línea (`docs/rpc.md`); no es una etiqueta de hash | no (cartera) | nueva |
 
 `QNTCBLK:` no es una etiqueta de hash: es el marcador AuxPoW que va una vez en la coinbase de
 Bitcoin (S3, C6), y no cambia.

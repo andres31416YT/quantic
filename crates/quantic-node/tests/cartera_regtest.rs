@@ -732,3 +732,160 @@ fn blocknotify_mal_escrito_no_arranca() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Tx sin firmar de punta a punta: el nodo (sin llaves) arma la tx y el QPSBT, la cartera lo
+/// firma sin red y el nodo la acepta. También `validateaddress` y `decoderawtransaction`, y un
+/// QPSBT con un valor de entrada falso que el firmante rechaza.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crear_firmar_fuera_y_enviar() {
+    use quantic_wallet::qpsbt::Qpsbt;
+    let nodo = arrancar("qpsbt");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut w1 = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let w2 = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let a1 = w1.texto(&w1.direcciones()[0]).unwrap();
+    let cambio = w1
+        .texto(w1.direcciones().iter().find(|d| d.change).unwrap())
+        .unwrap();
+    let a2 = w2.texto(&w2.direcciones()[0]).unwrap();
+    minar(&r, 2, &a1).await;
+    minar(&r, 100, &a2).await;
+
+    // validateaddress: de esta red, de otra, basura.
+    let v = r.call("validateaddress", vec![json!(a1)]).await.unwrap();
+    assert_eq!(v["isvalid"], json!(true));
+    assert_eq!(
+        v["commitment"],
+        json!(w1.direcciones()[0].commitment.to_string())
+    );
+    let otra = quantic_wallet::address::encode("qt", &w1.direcciones()[0].commitment).unwrap();
+    let v = r.call("validateaddress", vec![json!(otra)]).await.unwrap();
+    assert_eq!(v["isvalid"], json!(false));
+    assert!(v["error"].as_str().unwrap().contains("otra red"), "{v}");
+    let v = r
+        .call("validateaddress", vec![json!("rqt1nada")])
+        .await
+        .unwrap();
+    assert_eq!(v["isvalid"], json!(false));
+
+    // Las dos coinbase maduras de w1.
+    let u = r
+        .call(
+            "scanutxos",
+            vec![json!([w1.direcciones()[0].commitment.to_string()])],
+        )
+        .await
+        .unwrap();
+    let mut ins: Vec<serde_json::Value> = u["confirmed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| json!({ "txid": x["txid"], "vout": x["vout"] }))
+        .collect();
+    ins.sort_by_key(|x| x["txid"].as_str().unwrap().to_string());
+    assert_eq!(ins.len(), 2);
+    let total = 2 * subsidy(1);
+    let tarifa = 20_000;
+    // En lista, el orden de las salidas es el dado (en un objeto JSON queda el alfabético).
+    let salidas = json!([{ a2.clone(): 7 * QTIC }, { cambio.clone(): total - 7 * QTIC - tarifa }]);
+
+    // createrawtransaction y decoderawtransaction.
+    let raw = r
+        .call("createrawtransaction", vec![json!(ins), salidas.clone()])
+        .await
+        .unwrap();
+    let d = r
+        .call("decoderawtransaction", vec![raw.clone()])
+        .await
+        .unwrap();
+    assert_eq!(d["vin"].as_array().unwrap().len(), 2);
+    assert_eq!(d["vout"][0]["value"], json!(7 * QTIC));
+    let e = r
+        .call(
+            "decoderawtransaction",
+            vec![json!(format!("{}00", raw.as_str().unwrap()))],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("mal formada"), "{e}");
+
+    // createqpsbt y decodeqpsbt: tarifa y tamaño previsto (≈7 KB por entrada).
+    let hexq = r
+        .call("createqpsbt", vec![json!(ins), salidas.clone()])
+        .await
+        .unwrap();
+    let d = r.call("decodeqpsbt", vec![hexq.clone()]).await.unwrap();
+    assert_eq!(d["fee"], json!(tarifa));
+    assert_eq!(d["total_in"], json!(total));
+    let vs = d["vsize_estimated"].as_u64().unwrap();
+    // ≈7 KB por entrada; en vbytes, ≈1 900 (el testigo cuenta 1/4).
+    assert!((3_600..4_200).contains(&vs), "{vs}");
+    let bytes = d["size_estimated"].as_u64().unwrap();
+    assert!((14_000..16_000).contains(&bytes), "{bytes}");
+    assert_eq!(d["inputs"][0]["address"], json!(a1));
+
+    // Firma sin red con la cartera; la tx entra en la mempool y se confirma.
+    let q = Qpsbt::from_hex(hexq.as_str().unwrap(), p.magic).unwrap();
+    let f = w1.preparar_qpsbt(q.clone(), 100).unwrap();
+    assert_eq!((f.tarifa, f.vsize), (tarifa, vs));
+    assert_eq!(
+        f.salidas[1].2,
+        Some(true),
+        "el cambio se reconoce como propio"
+    );
+    assert_eq!(f.salidas[0].2, None);
+    f.comprobar(cartera::TASA_MAXIMA_POR_DEFECTO).unwrap();
+    let tx = w1.firmar_qpsbt(&f).unwrap();
+    assert_eq!(tx.vsize() as u64, vs);
+    assert_eq!(
+        quantic_primitives::Encodable::to_bytes(&tx).len() as u64,
+        bytes
+    );
+    // Otra cartera no la firma.
+    let mut w2b = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let e = w2b.preparar_qpsbt(q.clone(), 40).err().unwrap().to_string();
+    assert!(e.contains("no es de esta cartera"), "{e}");
+    let txid = r
+        .call(
+            "sendrawtransaction",
+            vec![json!(hex::encode(quantic_primitives::Encodable::to_bytes(
+                &tx
+            )))],
+        )
+        .await
+        .unwrap();
+    minar(&r, 1, &a2).await;
+    let v = r
+        .call("gettxout", vec![txid.clone(), json!(0)])
+        .await
+        .unwrap();
+    assert_eq!(v["value"], json!(7 * QTIC));
+
+    // Valor de entrada falso: el nodo no lo arma, pero alguien podría editar el archivo. El
+    // firmante lo rechaza (la tx anterior dice otra cosa), con o sin tx anterior inventada.
+    let mut falso = q.clone();
+    falso.inputs[0].value += 5 * QTIC;
+    let e = Qpsbt::from_hex(&falso.to_hex(), p.magic)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("valor o compromiso falsos"), "{e}");
+    let e = w1
+        .preparar_qpsbt(falso.clone(), 100)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("valor o compromiso falsos"), "{e}");
+    falso.inputs[0].prev_tx.outputs[0].value.0 += 5 * QTIC;
+    let e = w1.preparar_qpsbt(falso, 100).err().unwrap().to_string();
+    assert!(e.contains("otro txid"), "{e}");
+
+    // createqpsbt rechaza entradas ya gastadas.
+    let e = r
+        .call("createqpsbt", vec![json!(ins), salidas])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("ya se gastó"), "{e}");
+}

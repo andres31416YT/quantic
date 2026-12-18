@@ -3041,6 +3041,7 @@ dependencies = [
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
+ "quantic-script",
  "quantic-wallet",
  "reqwest",
  "rpassword",

@@ -397,6 +397,24 @@ impl RpcBackend for Node {
                 self.connman.set_tip(c.height());
                 Ok(json!(true))
             }
+            "validateaddress" => quantic_node::crudas::validate_address(&self.chain.lock(), params)
+                .map_err(RpcError::invalid),
+            "decoderawtransaction" => {
+                quantic_node::crudas::decode_raw_transaction(params).map_err(RpcError::invalid)
+            }
+            "createrawtransaction" => {
+                let tx = quantic_node::crudas::build_raw(&self.chain.lock(), params)
+                    .map_err(RpcError::invalid)?;
+                Ok(json!(hex::encode(tx.to_bytes())))
+            }
+            "createqpsbt" => {
+                let c = self.chain.lock();
+                let q = quantic_node::crudas::create_qpsbt(&c, &self.mempool.lock(), params)
+                    .map_err(RpcError::invalid)?;
+                Ok(json!(q.to_hex()))
+            }
+            "decodeqpsbt" => quantic_node::crudas::decode_qpsbt(&self.chain.lock(), params)
+                .map_err(RpcError::invalid),
             "sendrawtransaction" => {
                 let hex_tx = params
                     .first()
@@ -712,40 +730,7 @@ impl Node {
     }
 }
 
-/// Transacción en JSON (valores en quanta; ids y testigos en hex).
-fn tx_json(tx: &Transaction) -> Value {
-    json!({
-        "txid": ids::txid(tx).to_string(),
-        "wtxid": ids::wtxid(tx).to_string(),
-        "version": tx.version,
-        "size": tx.to_bytes().len(),
-        "vsize": tx.vsize(),
-        "locktime": tx.lock_time,
-        "vin": tx.inputs.iter().map(|i| {
-            if i.prevout.is_null() {
-                json!({ "coinbase": true, "sequence": i.sequence })
-            } else {
-                json!({
-                    "txid": i.prevout.txid.to_string(),
-                    "vout": i.prevout.vout,
-                    "sequence": i.sequence,
-                    "witness": i.witness.0.iter().map(hex::encode).collect::<Vec<_>>(),
-                })
-            }
-        }).collect::<Vec<_>>(),
-        "vout": tx.outputs.iter().enumerate().map(|(n, o)| {
-            let mut v = json!({
-                "n": n,
-                "value": o.value.0,
-                "commitment": o.commitment.to_string(),
-            });
-            if let Some(r) = o.reveal {
-                v["reveal"] = json!(r.to_string());
-            }
-            v
-        }).collect::<Vec<_>>(),
-    })
-}
+use quantic_node::crudas::tx_json;
 
 /// Booleano opcional (`true`/`false`, o 0/1 como en Bitcoin Core). Falta = `false`.
 fn bool_param(params: &[Value], i: usize) -> Result<bool, RpcError> {

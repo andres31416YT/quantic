@@ -113,6 +113,9 @@ pub mod tags {
     /// Cartera: etiqueta de aplicación SLIP-0021, primer nivel de toda ruta de la cartera
     /// (`docs/cartera.md`; no es consenso).
     pub const WALLET: &str = "QTC-WALLET-v1";
+    /// Formato QPSBT: transacción sin firmar para firmar fuera de línea
+    /// (`crates/quantic-wallet/src/qpsbt.rs`; no es consenso ni se usa como etiqueta de hash).
+    pub const QPSBT: &str = "QTC-PSBT-v1";
 
     /// Todas las etiquetas, para las pruebas de formato y unicidad.
     pub const ALL: &[&str] = &[
@@ -143,6 +146,7 @@ pub mod tags {
         CMPCT,
         PRESYNC,
         WALLET,
+        QPSBT,
     ];
 
     /// ¿`t` tiene el formato `QTC-<NOMBRE>-v1`?

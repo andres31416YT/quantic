@@ -20,6 +20,7 @@ use quantic_primitives::{Amount, Encodable, Hash48, OutPoint, Transaction, TxIn,
 use quantic_wallet::{
     AccountKeys, Wallet, WalletPath, address,
     builder::{commitment, sign_input},
+    qpsbt::Qpsbt,
 };
 use serde_json::{Value, json};
 
@@ -366,6 +367,101 @@ impl Cartera {
             .collect()
     }
 
+    /// Prepara la firma de un QPSBT, **sin red**: ubica la dirección de cada entrada (por la
+    /// ruta que trae o derivando hasta `buscar` direcciones por rama) y calcula tarifa y
+    /// tamaño. Todavía no firma nada.
+    pub fn preparar_qpsbt(&mut self, q: Qpsbt, buscar: u32) -> anyhow::Result<FirmaQpsbt> {
+        if q.magic != self.params.magic {
+            anyhow::bail!("el QPSBT es de otra red");
+        }
+        q.check()?;
+        let mut rutas = Vec::new();
+        for (n, d) in q.inputs.iter().enumerate() {
+            let ruta = match d.path {
+                Some((cuenta, rama, indice)) => {
+                    if cuenta != self.account {
+                        anyhow::bail!(
+                            "la entrada {n} es de la cuenta {cuenta}: use --cuenta {cuenta}"
+                        );
+                    }
+                    let coin = self.params.bip44_coin_type;
+                    let path = match rama {
+                        0 => WalletPath::receive(coin, cuenta, indice)?,
+                        1 => WalletPath::change(coin, cuenta, indice)?,
+                        _ => anyhow::bail!("la entrada {n} trae una rama inválida ({rama})"),
+                    };
+                    if commitment(&self.llaves(&path)?) != d.commitment {
+                        anyhow::bail!(
+                            "la entrada {n} dice ser de la ruta {cuenta}/{rama}/{indice}, pero                              esa dirección no es la que gasta: no se firma"
+                        );
+                    }
+                    path
+                }
+                None => self.buscar(&d.commitment, buscar)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "la entrada {n} no es de esta cartera (se buscó en las primeras {buscar}                          direcciones de cada rama de la cuenta {}; vea --buscar y --cuenta)",
+                        self.account
+                    )
+                })?,
+            };
+            rutas.push(ruta);
+        }
+        let propias = self.por_compromiso();
+        let mut salidas = Vec::new();
+        for o in &q.tx.outputs {
+            let texto = address::encode(self.params.hrp, &o.commitment)
+                .ok_or_else(|| anyhow::anyhow!("hrp inválido"))?;
+            let propia = propias.get(&o.commitment).map(|d| d.change);
+            salidas.push((texto, o.value.0, propia));
+        }
+        let vsize = q.vsize_firmada(&vec![quantic_wallet::qpsbt::HOJA_A_BYTES; q.inputs.len()]);
+        let tarifa = q
+            .fee()
+            .ok_or_else(|| anyhow::anyhow!("las salidas suman más que las entradas"))?;
+        Ok(FirmaQpsbt {
+            entradas: q.total_in().unwrap_or(0),
+            tasa: tarifa / (vsize as u64).max(1),
+            tarifa,
+            vsize: vsize as u64,
+            salidas,
+            rutas,
+            q,
+        })
+    }
+
+    /// Firma lo preparado. Comprueba que el tamaño sea el previsto.
+    pub fn firmar_qpsbt(&self, f: &FirmaQpsbt) -> anyhow::Result<Transaction> {
+        let mut tx = f.q.tx.clone();
+        for (n, ruta) in f.rutas.iter().enumerate() {
+            f.q.firmar_entrada(&mut tx, n, &self.llaves(ruta)?)?;
+        }
+        if tx.vsize() as u64 != f.vsize {
+            anyhow::bail!(
+                "la tx firmada mide {} vB y se anunciaron {}: no se entrega",
+                tx.vsize(),
+                f.vsize
+            );
+        }
+        Ok(tx)
+    }
+
+    /// Busca `c` entre las direcciones de la cuenta, derivando de a [`GAP`] por rama hasta
+    /// `hasta`.
+    fn buscar(&mut self, c: &Hash48, hasta: u32) -> anyhow::Result<Option<WalletPath>> {
+        loop {
+            if let Some(d) = self.direcciones.iter().find(|d| d.commitment == *c) {
+                return Ok(Some(d.path));
+            }
+            let ya = self.cuantas(false).min(self.cuantas(true));
+            if ya >= hasta {
+                return Ok(None);
+            }
+            let n = ya.saturating_add(GAP).min(hasta);
+            self.derivar(false, n)?;
+            self.derivar(true, n)?;
+        }
+    }
+
     fn por_compromiso(&self) -> HashMap<Hash48, &Direccion> {
         self.direcciones.iter().map(|d| (d.commitment, d)).collect()
     }
@@ -620,6 +716,49 @@ impl Cartera {
                 .map_err(|e| anyhow::anyhow!("no se pudo firmar la entrada {i}: {e}"))?;
         }
         Ok(tx)
+    }
+}
+
+/// Tope de tarifa por vbyte que `firmar` acepta sin `--tarifa-maxima` (quanta/vB): 1000 veces
+/// la mínima. Una tarifa así casi siempre es un error (o un QPSBT armado para quemar fondos).
+pub const TASA_MAXIMA_POR_DEFECTO: u64 = 1_000;
+
+/// Un QPSBT listo para firmar, con lo que hay que mostrar antes.
+pub struct FirmaQpsbt {
+    /// El QPSBT (ya comprobado).
+    pub q: Qpsbt,
+    /// Ruta de cada entrada.
+    pub rutas: Vec<WalletPath>,
+    /// Suma de entradas (quanta).
+    pub entradas: u64,
+    /// Salidas: dirección, monto y, si es de la cartera, si es de cambio.
+    pub salidas: Vec<(String, u64, Option<bool>)>,
+    /// Tarifa total (quanta).
+    pub tarifa: u64,
+    /// Tamaño de la tx firmada (vbytes).
+    pub vsize: u64,
+    /// Tarifa por vbyte.
+    pub tasa: u64,
+}
+
+impl FirmaQpsbt {
+    /// Se niega a firmar algo fuera de política: más de [`MAX_VSIZE`] vbytes o una tarifa por
+    /// vbyte por encima de `tasa_maxima`.
+    pub fn comprobar(&self, tasa_maxima: u64) -> anyhow::Result<()> {
+        if self.vsize > MAX_VSIZE {
+            anyhow::bail!(
+                "la tx firmada mediría {} vbytes, más que el tope de {MAX_VSIZE}: la mempool no                  la aceptaría",
+                self.vsize
+            );
+        }
+        if self.tasa > tasa_maxima {
+            anyhow::bail!(
+                "tarifa de {} quanta/vB ({} QTIC en total), más que el tope de {tasa_maxima}: no                  se firma (si es a propósito, suba --tarifa-maxima)",
+                self.tasa,
+                crate::monto::format_qtic(self.tarifa)
+            );
+        }
+        Ok(())
     }
 }
 

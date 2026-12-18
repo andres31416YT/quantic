@@ -24,6 +24,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Transacciones sin firmar y QPSBT.** RPC `validateaddress`, `decoderawtransaction`,
+  `createrawtransaction`, `createqpsbt` y `decodeqpsbt`; formato `QTC-PSBT-v1` con la tx
+  anterior completa de cada entrada; `quantic-cli firmar archivo.qpsbt`, sin red: rechaza
+  valores de entrada falsos, muestra tarifa total, vbytes y bytes antes de firmar, pide «si» y
+  se niega por encima de 100 000 vB o de `--tarifa-maxima` (1000 quanta/vB por defecto).
 - **Avisos de bloques: `blocknotify`, `waitfornewblock` y `waitforblockheight`.**
   `blocknotify` ejecuta un programa (ruta absoluta, `%s` = id del bloque) por cada punta nueva,
   **sin shell** y con el **entorno vacío**, hasta 4 a la vez y 60 s cada uno; si las puntas

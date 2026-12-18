@@ -158,6 +158,25 @@ enum Cmd {
         #[command(flatten)]
         c: CarteraArgs,
     },
+    /// Firma un QPSBT (de `createqpsbt` en un nodo de solo vigilancia) **sin conectarse a
+    /// nada**. Comprueba el valor de cada entrada con su tx anterior, muestra entradas,
+    /// salidas, tarifa total y tamaño (unos 7 KB por entrada) y pide «si». Escribe la tx
+    /// firmada en hex (en `--salida` o en stdout), para enviarla con `rpc sendrawtransaction`.
+    Firmar {
+        /// Archivo con el QPSBT en hex.
+        archivo: PathBuf,
+        /// Escribe la tx firmada en este archivo NUEVO (no pisa uno que exista).
+        #[arg(long, value_name = "RUTA")]
+        salida: Option<PathBuf>,
+        /// Direcciones por rama en que se buscan las entradas sin ruta.
+        #[arg(long, default_value_t = 1_000, value_name = "N")]
+        buscar: u32,
+        /// Tarifa máxima en quanta/vB: por encima no se firma.
+        #[arg(long, default_value_t = cartera::TASA_MAXIMA_POR_DEFECTO, value_name = "Q")]
+        tarifa_maxima: u64,
+        #[command(flatten)]
+        c: CarteraArgs,
+    },
 }
 
 /// De dónde salen la frase y la contraseña BIP-39. Por defecto, la frase se pide sin eco en la
@@ -357,6 +376,107 @@ async fn main() -> anyhow::Result<()> {
             };
             cartera_cmd(a, c, cli.network, &cli.r).await?
         }
+        Cmd::Firmar {
+            archivo,
+            salida,
+            buscar,
+            tarifa_maxima,
+            c,
+        } => firmar(
+            &archivo,
+            salida.as_deref(),
+            buscar,
+            tarifa_maxima,
+            c,
+            cli.network,
+        )?,
+    }
+    Ok(())
+}
+
+/// Tope del archivo QPSBT (en hex).
+const MAX_QPSBT_HEX: u64 = 64 * 1024 * 1024;
+
+/// `firmar`: sin red. Lee y comprueba el QPSBT, muestra el resumen, pide «si» y firma.
+fn firmar(
+    archivo: &std::path::Path,
+    salida: Option<&std::path::Path>,
+    buscar: u32,
+    tasa_maxima: u64,
+    args: CarteraArgs,
+    network: Option<String>,
+) -> anyhow::Result<()> {
+    use std::io::Read;
+    let net = pick_network(network.as_deref(), None)?;
+    let mut texto = String::new();
+    std::fs::File::open(archivo)
+        .map_err(|e| anyhow::anyhow!("no se pudo abrir {}: {e}", archivo.display()))?
+        .take(MAX_QPSBT_HEX + 1)
+        .read_to_string(&mut texto)?;
+    if texto.len() as u64 > MAX_QPSBT_HEX {
+        anyhow::bail!("el QPSBT pasa de {MAX_QPSBT_HEX} bytes");
+    }
+    let q = quantic_wallet::qpsbt::Qpsbt::from_hex(&texto, net.magic)?;
+    if let Some(s) = salida
+        && s.exists()
+    {
+        anyhow::bail!("{} ya existe: no se pisa", s.display());
+    }
+    let mut w = {
+        let (frase, contrasena) = args.s.leer()?;
+        Cartera::new(net.clone(), &frase, &contrasena, args.cuenta)?
+    };
+    let f = w.preparar_qpsbt(q, buscar)?;
+    f.comprobar(tasa_maxima)?;
+    eprintln!("Resumen de la firma (red {}):", net.network.name());
+    eprintln!(
+        "  entradas: {} por {} QTIC (valores comprobados con sus tx anteriores)",
+        f.rutas.len(),
+        format_qtic(f.entradas)
+    );
+    for (dir, v, propia) in &f.salidas {
+        let marca = match propia {
+            Some(true) => "  (cambio: de esta cartera)",
+            Some(false) => "  (de esta cartera)",
+            None => "",
+        };
+        eprintln!("  salida:   {} QTIC a {dir}{marca}", format_qtic(*v));
+    }
+    eprintln!(
+        "  tarifa:   {} QTIC ({} quanta/vB × {} vB)",
+        format_qtic(f.tarifa),
+        f.tasa,
+        f.vsize
+    );
+    eprintln!(
+        "  tamaño:   {} bytes firmada (unos 7 KB por entrada: firmas poscuánticas)",
+        f.q.size_estimada()
+    );
+    eprint!("¿Firmar? Escriba «si» para confirmar: ");
+    let mut l = String::new();
+    std::io::stdin().lock().read_line(&mut l)?;
+    let r = l.trim().to_lowercase();
+    if r != "si" && r != "sí" {
+        anyhow::bail!("cancelado: no se firmó nada");
+    }
+    let tx = w.firmar_qpsbt(&f)?;
+    let hex_tx = hex::encode(quantic_primitives::Encodable::to_bytes(&tx));
+    match salida {
+        Some(s) => {
+            use std::io::Write;
+            let mut fh = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(s)
+                .map_err(|e| anyhow::anyhow!("no se pudo crear {}: {e}", s.display()))?;
+            writeln!(fh, "{hex_tx}")?;
+            eprintln!(
+                "Tx firmada en {} (txid {}). Envíela con: quantic-cli rpc sendrawtransaction <hex>",
+                s.display(),
+                quantic_crypto::ids::txid(&tx)
+            );
+        }
+        None => println!("{hex_tx}"),
     }
     Ok(())
 }

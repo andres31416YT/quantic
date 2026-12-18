@@ -7,6 +7,7 @@ pub mod builder;
 pub mod keys;
 pub mod path;
 pub mod policy;
+pub mod qpsbt;
 
 pub use keys::{AccountKeys, Wallet, WalletError};
 pub use path::{PathError, WalletPath};
