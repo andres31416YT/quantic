@@ -204,10 +204,12 @@ Formato y registro de clases: [QIP-0002](qip/0002-extensiones.md).
   versión 1 sigue siendo `QTC-SIGHASH-v1`, sin cambios. Los dominios separados hacen que una
   firma de versión 1 nunca valga en una tx de versión ≥ 2, ni al revés. Vectores:
   `spec/vectors/sighash_ext.json`.
-- **Semántica:** hoy ninguna clase tiene reglas; todas se ignoran. `0x0001` queda reservada para
-  activos nativos (borrador, no activo).
-- **Mempool (política):** `version ≠ 1` o cualquier extensión → `NonStandard`. No se
-  retransmite ni va a plantillas.
+- **Semántica:** hoy ninguna clase tiene reglas de consenso; todas se ignoran. `0x0001` queda
+  reservada para activos nativos (borrador, no activo); `0x0002` es el compromiso L2
+  ([QIP-0003](qip/0003-compromiso-l2.md)), solo de política.
+- **Mempool (política):** estándar solo versión 1 sin extensiones, o versión 2 con **una**
+  extensión `0x0002` de exactamente 32 B (QIP-0003, sin descuento). Todo lo demás →
+  `NonStandard`: no se retransmite ni va a plantillas.
 
 ## Etiquetas de dominio
 

@@ -2,7 +2,7 @@
 
 - Autor: equipo de Quantic
 - Tipo: consenso (registro de clases; el formato entra con L2-5, C24)
-- Estado: vigente (formato); ninguna clase activa
+- Estado: vigente (formato); clase activa: `0x0002` (solo política, [QIP-0003](0003-compromiso-l2.md))
 
 ## Motivación
 
@@ -27,7 +27,9 @@ nueva entra por **soft fork**: se le dan reglas a una clase que hoy se ignora.
   tamaño del bloque: sin el descuento de 1/4 del testigo. Así, guardar datos en una extensión
   nunca es más barato que en una salida.
 - **Política:** una tx de `version ≥ 2` o con extensiones no se retransmite ni va a
-  plantillas. Para que una clase se retransmita hace falta un QIP que la active.
+  plantillas. Para que una clase se retransmita hace falta un QIP que la active. Hoy la única
+  forma activa es la de [QIP-0003](0003-compromiso-l2.md): versión 2 con una sola extensión
+  `0x0002` de exactamente 32 B.
 
 ## Registro de clases
 
@@ -35,16 +37,19 @@ nueva entra por **soft fork**: se le dan reglas a una clase que hoy se ignora.
 |---|---|---|---|
 | `0x0000` | — | inválida (nunca se asigna) | — |
 | `0x0001` | activos nativos | **borrador, no activo** | [esbozo abajo](#esbozo-activos-nativos-kind-0x0001) |
-| `0x0002`–`0xFFFF` | libres | — | — |
+| `0x0002` | compromiso L2: exactamente 32 B, el hash del encabezado de un lote de una L2 | **activa en política** (regtest, testnet y mainnet desde el génesis); el consenso la ignora | [QIP-0003](0003-compromiso-l2.md) |
+| `0x0003`–`0xFFFF` | libres | — | — |
 
-Una clase se asigna aquí, sin repetirse, antes de activarse.
+Una clase se asigna aquí, sin repetirse, antes de activarse. **Una clase asignada no cambia de
+formato:** si la L2 necesita otro (otro largo, varios compromisos, datos extra), `0x0002` no se
+modifica y se registra una clase nueva (por ejemplo `0x0003`) con su propio QIP.
 
 ## ¿Baja la seguridad?
 
 No:
 - La versión 1 queda igual byte a byte (`spec/vectors/hashes.json` no cambia).
 - Lo nuevo pesa completo, tiene topes duros y está firmado.
-- Al lanzamiento no se retransmite.
+- Al lanzamiento solo se retransmite la forma mínima de QIP-0003 (36 vB, sin descuento).
 - El único costo es que un minero puede meter hasta 4 096 B por tx de datos que el consenso
   ignora. Los paga a tarifa completa y entran en el límite de bytes y de costo del bloque,
   igual que cualquier otro byte.

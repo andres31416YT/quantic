@@ -19,8 +19,21 @@ pub const MAX_ENTRADAS: usize = 1_000;
 /// Tope de salidas.
 pub const MAX_SALIDAS: usize = 1_000;
 
-/// Transacción en JSON (valores en quanta; ids y testigos en hex).
+/// Transacción en JSON (valores en quanta; ids y testigos en hex). Con extensiones (versión
+/// ≥ 2) agrega `extensions`: `kind` y `data` en hex de cada una (QIP-0002, QIP-0003).
 pub fn tx_json(tx: &Transaction) -> Value {
+    let mut v = tx_json_base(tx);
+    if !tx.extensions.is_empty() {
+        v["extensions"] = tx
+            .extensions
+            .iter()
+            .map(|e| json!({ "kind": e.kind, "data": hex::encode(&e.data) }))
+            .collect();
+    }
+    v
+}
+
+fn tx_json_base(tx: &Transaction) -> Value {
     json!({
         "txid": ids::txid(tx).to_string(),
         "wtxid": ids::wtxid(tx).to_string(),

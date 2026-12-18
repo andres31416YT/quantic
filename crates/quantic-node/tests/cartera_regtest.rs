@@ -1682,3 +1682,69 @@ async fn htlc_cobro_extraccion_y_reembolso() {
     let b = r.call("getbestblockhash", vec![]).await.unwrap();
     assert!(htlc::extraer(&r, &h2, &t2, b.as_str()).await.is_err());
 }
+
+/// QIP-0003 de punta a punta: la cartera publica la raíz de un lote L2 (extensión 0x0002 de
+/// 32 B en una tx de versión 2), el nodo la acepta en la mempool y la mina, y
+/// `getrawtransaction` la muestra antes y después de confirmar.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compromiso_l2_publicar_y_leer() {
+    let nodo = arrancar("compromiso-l2");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut alicia = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let dir_alicia = alicia.texto(&alicia.direcciones()[0]).unwrap();
+    let bob = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let dir_bob = bob.texto(&bob.direcciones()[0]).unwrap();
+    minar(&r, 101, &dir_alicia).await;
+
+    let raiz = [0xC3u8; 32];
+    let e = alicia
+        .preparar_envio_con_compromiso_l2(&r, &[(dir_bob, QTIC)], raiz, None)
+        .await
+        .unwrap();
+    assert_eq!(e.tx.version, 2);
+    assert_eq!(e.compromiso_l2, Some(raiz));
+    // Sin descuento: la tarifa cubre los 36 vB de la extensión como cualquier otro byte.
+    assert!(
+        e.tarifa >= e.vsize * e.tasa,
+        "{} < {} · {}",
+        e.tarifa,
+        e.vsize,
+        e.tasa
+    );
+    let txid = cartera::enviar(&r, &e).await.unwrap();
+
+    let ver = |v: &serde_json::Value| {
+        assert_eq!(v["version"], 2, "{v}");
+        assert_eq!(
+            v["extensions"],
+            json!([{ "kind": 2, "data": hex::encode(raiz) }]),
+            "{v}"
+        );
+    };
+    let v = r
+        .call("getrawtransaction", vec![json!(txid), json!(true)])
+        .await
+        .unwrap();
+    ver(&v);
+    assert_eq!(v["in_mempool"], true);
+
+    minar(&r, 1, &dir_alicia).await;
+    let punta = r.call("getbestblockhash", vec![]).await.unwrap();
+    let v = r
+        .call(
+            "getrawtransaction",
+            vec![json!(txid), json!(true), punta.clone()],
+        )
+        .await
+        .unwrap();
+    ver(&v);
+    assert_eq!(v["confirmations"], 1);
+    assert_eq!(v["blockhash"], punta);
+    // Los bytes crudos traen la raíz tal cual.
+    let crudo = r
+        .call("getrawtransaction", vec![json!(txid), json!(false), punta])
+        .await
+        .unwrap();
+    assert!(crudo.as_str().unwrap().contains(&hex::encode(raiz)));
+}

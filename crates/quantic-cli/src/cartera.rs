@@ -16,7 +16,9 @@ use std::collections::{HashMap, HashSet};
 
 use quantic_consensus::{ChainParams, Network};
 use quantic_crypto::ids;
-use quantic_primitives::{Amount, Encodable, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness};
+use quantic_primitives::{
+    Amount, Encodable, Extension, Hash48, OutPoint, Transaction, TxIn, TxOut, Witness,
+};
 use quantic_wallet::{
     AccountKeys, Wallet, WalletPath, address,
     builder::{commitment, sign_input},
@@ -167,6 +169,8 @@ pub struct Envio {
     pub entradas: usize,
     /// vbytes.
     pub vsize: u64,
+    /// Raíz publicada como compromiso L2 (extensión 0x0002, QIP-0003), si hay.
+    pub compromiso_l2: Option<[u8; 32]>,
 }
 
 /// Lee una dirección de destino de la red `p`. Una dirección de otra red se rechaza con un
@@ -418,6 +422,16 @@ impl Cartera {
             anyhow::bail!("el QPSBT es de otra red");
         }
         q.check()?;
+        // Las extensiones no se muestran antes de firmar: con la versión 2 ya estándar
+        // (compromiso L2, QIP-0003), un nodo vigilante podría colar una. Solo versión 1.
+        if q.tx.version != 1 || !q.tx.extensions.is_empty() {
+            anyhow::bail!(
+                "el QPSBT trae una tx de versión {} con {} extensiones: solo se firman tx de \
+                 versión 1 sin extensiones",
+                q.tx.version,
+                q.tx.extensions.len()
+            );
+        }
         let mut rutas = Vec::new();
         for (n, d) in q.inputs.iter().enumerate() {
             let ruta = match d.path {
@@ -654,6 +668,30 @@ impl Cartera {
         destinos: &[(String, u64)],
         tasa: Option<u64>,
     ) -> anyhow::Result<Envio> {
+        self.preparar(rpc, destinos, tasa, None).await
+    }
+
+    /// Como [`Self::preparar_envio_varios`], y además publica `raiz` (32 B, el hash del
+    /// encabezado de un lote de la L2) como compromiso L2: la tx sale en versión 2 con una sola
+    /// extensión 0x0002 (QIP-0003), la única forma con extensiones que la mempool retransmite.
+    /// La extensión va firmada y paga su tarifa completa (36 vB más).
+    pub async fn preparar_envio_con_compromiso_l2(
+        &mut self,
+        rpc: &Rpc,
+        destinos: &[(String, u64)],
+        raiz: [u8; 32],
+        tasa: Option<u64>,
+    ) -> anyhow::Result<Envio> {
+        self.preparar(rpc, destinos, tasa, Some(raiz)).await
+    }
+
+    async fn preparar(
+        &mut self,
+        rpc: &Rpc,
+        destinos: &[(String, u64)],
+        tasa: Option<u64>,
+        compromiso_l2: Option<[u8; 32]>,
+    ) -> anyhow::Result<Envio> {
         if destinos.is_empty() || destinos.len() > MAX_DESTINOS {
             anyhow::bail!("entre 1 y {MAX_DESTINOS} destinos");
         }
@@ -710,7 +748,7 @@ impl Cartera {
                 v.push((cambio_dir.commitment, cambio));
                 v
             };
-            let vs2 = self.firmar(entradas, &con(1))?.vsize() as u64;
+            let vs2 = self.firmar(entradas, &con(1), compromiso_l2)?.vsize() as u64;
             if vs2 > MAX_VSIZE {
                 anyhow::bail!("harían falta demasiadas entradas (más de {MAX_VSIZE} vbytes)");
             }
@@ -720,7 +758,7 @@ impl Cartera {
                 .and_then(|x| x.checked_sub(tarifa2))
                 .filter(|c| *c >= CAMBIO_MINIMO)
             {
-                let tx = self.firmar(entradas, &con(cambio))?;
+                let tx = self.firmar(entradas, &con(cambio), compromiso_l2)?;
                 return Ok(Envio {
                     vsize: tx.vsize() as u64,
                     tx,
@@ -732,12 +770,13 @@ impl Cartera {
                     cambio,
                     direccion_cambio: Some(self.texto(&cambio_dir)?),
                     entradas: k,
+                    compromiso_l2,
                 });
             }
             // Sin cambio: lo que sobra (menos que el mínimo de cambio) va a la tarifa.
-            let vs1 = self.firmar(entradas, &dests)?.vsize() as u64;
+            let vs1 = self.firmar(entradas, &dests, compromiso_l2)?.vsize() as u64;
             if vs1 <= MAX_VSIZE && total >= monto.saturating_add(vs1.saturating_mul(tasa)) {
-                let tx = self.firmar(entradas, &dests)?;
+                let tx = self.firmar(entradas, &dests, compromiso_l2)?;
                 return Ok(Envio {
                     vsize: tx.vsize() as u64,
                     tx,
@@ -749,6 +788,7 @@ impl Cartera {
                     cambio: 0,
                     direccion_cambio: None,
                     entradas: k,
+                    compromiso_l2,
                 });
             }
         }
@@ -759,14 +799,20 @@ impl Cartera {
     }
 
     /// Arma la tx que gasta `entradas` hacia `salidas` y firma cada entrada con la hoja A
-    /// (Schnorr + ML-DSA-87) de su dirección.
+    /// (Schnorr + ML-DSA-87) de su dirección. Con `compromiso_l2`, versión 2 y la extensión
+    /// 0x0002 (la firma la cubre: sighash `QTC-SH-EXT-v1`); si no, versión 1 sin extensiones.
     fn firmar(
         &self,
         entradas: &[Moneda],
         salidas: &[(Hash48, u64)],
+        compromiso_l2: Option<[u8; 32]>,
     ) -> anyhow::Result<Transaction> {
+        let (version, extensions) = match compromiso_l2 {
+            Some(raiz) => (2, vec![Extension::compromiso_l2(raiz)]),
+            None => (1, Vec::new()),
+        };
         let mut tx = Transaction {
-            version: 1,
+            version,
             inputs: entradas
                 .iter()
                 .map(|m| TxIn {
@@ -780,7 +826,7 @@ impl Cartera {
                 .map(|(c, v)| TxOut::pay(Amount(*v), *c))
                 .collect(),
             lock_time: 0,
-            extensions: Vec::new(),
+            extensions,
         };
         let spent: Vec<TxOut> = entradas
             .iter()

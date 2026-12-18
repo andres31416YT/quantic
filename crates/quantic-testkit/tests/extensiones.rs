@@ -286,3 +286,96 @@ fn genera_vectores_sighash_ext() {
         .collect();
     std::fs::write(path, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
 }
+
+/// Raíz de prueba de un lote L2 (32 B).
+const RAIZ: [u8; 32] = [0xA7; 32];
+
+/// (a) QIP-0003: versión 2 con una sola extensión 0x0002 de 32 B es estándar, entra en la
+/// plantilla y en un bloque. Pesa completa (sin descuento) y paga su tarifa.
+#[test]
+fn compromiso_l2_estandar_entra_en_plantilla() {
+    let mut w = W::new();
+    let tx = w.spend(0, 2, vec![Extension::compromiso_l2(RAIZ)]);
+    // Sin descuento (C24): la misma tx en versión 1 mide 36 vB menos (cantidad 1 B, clase 2 B,
+    // largo 1 B y 32 B de datos), todos a peso completo.
+    let v1 = w.spend(0, 1, vec![]);
+    assert_eq!(tx.vsize(), v1.vsize() + 1 + 2 + 1 + 32);
+    let mut mp = Mempool::default();
+    mp.accept(tx.clone(), w.c.state(), &accept_ctx(&w.c))
+        .unwrap();
+    let base = w.c.next_block_base_fee().unwrap();
+    let plantilla = mp.select(usize::MAX, base);
+    assert_eq!(plantilla, vec![tx.clone()]);
+    assert!(w.block(plantilla).is_some());
+    let id = w.c.tip().unwrap().id;
+    let b = w.c.block(&id).unwrap().unwrap();
+    assert_eq!(b.txs[1].extensions, vec![Extension::compromiso_l2(RAIZ)]);
+    assert_eq!(b.txs[1].version, 2);
+}
+
+/// (b) y (c): cualquier otra forma sigue sin ser estándar, aunque el consenso la acepte.
+#[test]
+fn compromiso_l2_otras_formas_no_estandar() {
+    let mut w = W::new();
+    let mut mp = Mempool::default();
+    let casos: Vec<(&str, u32, Vec<Extension>)> = vec![
+        ("otra clase (0x0001)", 2, vec![ext(1, 32)]),
+        ("otra clase (0x0003)", 2, vec![ext(3, 32)]),
+        ("otra clase (0xFFFF)", 2, vec![ext(0xFFFF, 32)]),
+        ("31 B", 2, vec![ext(2, 31)]),
+        ("33 B", 2, vec![ext(2, 33)]),
+        ("0 B", 2, vec![ext(2, 0)]),
+        (
+            "dos extensiones",
+            2,
+            vec![Extension::compromiso_l2(RAIZ), ext(3, 32)],
+        ),
+        (
+            "dos extensiones (0x0001 antes)",
+            2,
+            vec![ext(1, 0), Extension::compromiso_l2(RAIZ)],
+        ),
+        ("versión 2 sin extensiones", 2, vec![]),
+        ("versión 0", 0, vec![]),
+        ("versión 3", 3, vec![Extension::compromiso_l2(RAIZ)]),
+        (
+            "versión 0xFFFFFFFF",
+            u32::MAX,
+            vec![Extension::compromiso_l2(RAIZ)],
+        ),
+    ];
+    let mut no_estandar = Vec::new();
+    for (qué, v, e) in casos {
+        let t = w.spend(0, v, e);
+        assert_eq!(check_tx_basic(&t), Ok(()), "{qué}: válida en consenso");
+        assert_eq!(
+            mp.accept(t.clone(), w.c.state(), &accept_ctx(&w.c)),
+            Err(MempoolError::NonStandard("versión, extensiones o coinbase")),
+            "{qué}"
+        );
+        no_estandar.push(t);
+    }
+    assert!(mp.select(usize::MAX, u64::MAX).is_empty());
+    // Un minero puede meter una de ellas: el consenso no cambió.
+    assert!(w.block(vec![no_estandar.swap_remove(0)]).is_some());
+}
+
+/// (d) La raíz está firmada: cambiar un byte invalida la firma (en bloque y en la mempool).
+#[test]
+fn compromiso_l2_esta_firmado() {
+    let mut w = W::new();
+    let tx = w.spend(0, 2, vec![Extension::compromiso_l2(RAIZ)]);
+    for byte in [0, 17, 31] {
+        let mut t = tx.clone();
+        t.extensions[0].data[byte] ^= 1;
+        assert_ne!(ids::txid(&t), ids::txid(&tx));
+        let mut mp = Mempool::default();
+        assert_eq!(
+            mp.accept(t.clone(), w.c.state(), &accept_ctx(&w.c)),
+            Err(MempoolError::BadSignature),
+            "byte {byte}"
+        );
+        assert!(w.block(vec![t]).is_none(), "byte {byte}");
+    }
+    assert!(w.block(vec![tx]).is_some());
+}
