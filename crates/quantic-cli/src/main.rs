@@ -121,9 +121,17 @@ enum Cmd {
         #[arg(long)]
         hrp: Option<String>,
         /// Lista N direcciones desde `--index`, una por línea: índice, dirección y si ya
-        /// recibió fondos (hasta 1000).
+        /// recibió fondos (hasta 1000; con `--exportar`, hasta 100 000).
         #[arg(long, value_name = "N")]
         listar: Option<u32>,
+        /// Con `--listar`: escribe las direcciones en este archivo NUEVO (JSON, sin secretos:
+        /// red, cuenta, rama, índice y dirección; permisos 0600 en Unix), para importarlas en un
+        /// nodo de solo vigilancia con `importaddresses`. No consulta al nodo.
+        #[arg(long, value_name = "RUTA", requires = "listar")]
+        exportar: Option<PathBuf>,
+        /// Con `--exportar`: la rama de cambio (1) en vez de la de recepción (0).
+        #[arg(long, requires = "exportar")]
+        rama_cambio: bool,
         /// No consulta al nodo (sin saber si la dirección ya recibió fondos).
         #[arg(long)]
         sin_nodo: bool,
@@ -298,12 +306,28 @@ async fn main() -> anyhow::Result<()> {
             account,
             hrp,
             listar,
+            exportar,
+            rama_cambio,
             sin_nodo,
             s,
         } => {
             let params = pick_network(cli.network.as_deref(), hrp.as_deref())?;
             let cuantas = listar.unwrap_or(1);
-            anyhow::ensure!((1..=1000).contains(&cuantas), "--listar va de 1 a 1000");
+            let tope = if exportar.is_some() { 100_000 } else { 1_000 };
+            anyhow::ensure!(
+                (1..=tope).contains(&cuantas),
+                "--listar va de 1 a {tope}{}",
+                if exportar.is_some() {
+                    ""
+                } else {
+                    " (con --exportar, hasta 100000)"
+                }
+            );
+            if let Some(f) = &exportar
+                && f.exists()
+            {
+                anyhow::bail!("{} ya existe: no se pisa", f.display());
+            }
             // La frase y la cartera se sueltan (y se borran) antes de consultar al nodo.
             let filas = {
                 let (frase, contrasena) = s.leer()?;
@@ -313,7 +337,11 @@ async fn main() -> anyhow::Result<()> {
                         let idx = index
                             .checked_add(i)
                             .ok_or_else(|| anyhow::anyhow!("índice fuera de rango"))?;
-                        let path = WalletPath::receive(params.bip44_coin_type, account, idx)?;
+                        let path = if rama_cambio {
+                            WalletPath::change(params.bip44_coin_type, account, idx)?
+                        } else {
+                            WalletPath::receive(params.bip44_coin_type, account, idx)?
+                        };
                         // Hoja de recuperación estándar de la red (S6).
                         let c = commitment(&w.keys(&path, params.recovery_params)?);
                         let a = address::encode(params.hrp, &c)
@@ -322,6 +350,36 @@ async fn main() -> anyhow::Result<()> {
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?
             };
+            if let Some(f) = exportar {
+                let lista: Vec<Value> = filas
+                    .iter()
+                    .map(|(idx, _, a, _)| {
+                        json!({ "index": idx, "change": u32::from(rama_cambio), "address": a })
+                    })
+                    .collect();
+                let doc = json!({
+                    "quantic_direcciones": 1,
+                    "network": params.network.name(),
+                    "account": account,
+                    "change": u32::from(rama_cambio),
+                    "addresses": lista,
+                });
+                escribir_nuevo(&f, &format!("{}\n", serde_json::to_string_pretty(&doc)?))?;
+                eprintln!(
+                    "{} direcciones de la rama {} (índices {}…{}) en {}. Sin secretos: impórtelas \
+                     en el nodo con importaddresses",
+                    filas.len(),
+                    if rama_cambio {
+                        "de cambio"
+                    } else {
+                        "de recepción"
+                    },
+                    index,
+                    filas.last().map_or(index, |f| f.0),
+                    f.display()
+                );
+                return Ok(());
+            }
             let recibieron = if sin_nodo {
                 None
             } else {
@@ -391,6 +449,25 @@ async fn main() -> anyhow::Result<()> {
             cli.network,
         )?,
     }
+    Ok(())
+}
+
+/// Crea `path` (que no debe existir) con `contenido`; en Unix con permisos 0600: no hay secretos,
+/// pero la lista de direcciones dice qué fondos son de quién.
+fn escribir_nuevo(path: &std::path::Path, contenido: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("no se pudo crear {} ({e})", path.display()))?;
+    f.write_all(contenido.as_bytes())?;
+    f.sync_all()?;
     Ok(())
 }
 

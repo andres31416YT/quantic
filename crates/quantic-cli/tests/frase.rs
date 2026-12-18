@@ -183,3 +183,92 @@ fn archivo_no_disponible_fuera_de_unix() {
     assert!(!o.status.success());
     assert!(texto(&o).1.contains("solo está disponible en Unix"));
 }
+
+/// `address --listar N --exportar archivo`: JSON sin secretos con las direcciones de una rama,
+/// en un archivo nuevo (0600 en Unix), sin consultar al nodo.
+#[test]
+fn exportar_direcciones() {
+    let dir = std::env::temp_dir().join(format!("quantic-cli-exportar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("dirs.json");
+    let exportar = |extra: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_quantic-cli"));
+        c.env("QUANTIC_MNEMONIC", FRASE)
+            // Un nodo que no existe: exportar no lo consulta.
+            .args([
+                "--network",
+                "regtest",
+                "--rpc",
+                "http://127.0.0.1:1",
+                "address",
+            ])
+            .args([
+                "--frase-del-entorno-para-pruebas",
+                "--listar",
+                "3",
+                "--index",
+                "5",
+            ])
+            .arg("--exportar")
+            .arg(&f)
+            .args(extra);
+        c.output().unwrap()
+    };
+    let o = exportar(&[]);
+    let (out, err) = texto(&o);
+    assert!(o.status.success(), "{err}");
+    assert!(out.is_empty());
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    assert_eq!(doc["network"], "regtest");
+    assert_eq!(doc["quantic_direcciones"], 1);
+    let p = ChainParams::regtest();
+    let w = Wallet::from_mnemonic(FRASE, "").unwrap();
+    let lista = doc["addresses"].as_array().unwrap();
+    assert_eq!(lista.len(), 3);
+    for (i, x) in lista.iter().enumerate() {
+        let idx = 5 + i as u32;
+        let k = w
+            .keys(
+                &WalletPath::receive(p.bip44_coin_type, 0, idx).unwrap(),
+                p.recovery_params,
+            )
+            .unwrap();
+        assert_eq!(x["index"], idx);
+        assert_eq!(x["change"], 0);
+        assert_eq!(
+            x["address"],
+            address::encode(p.hrp, &commitment(&k)).unwrap()
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let m = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+        assert_eq!(m, 0o600);
+    }
+    // No pisa un archivo que existe.
+    let o = exportar(&[]);
+    let (_, err) = texto(&o);
+    assert!(!o.status.success());
+    assert!(err.contains("ya existe"), "{err}");
+    // Rama de cambio.
+    std::fs::remove_file(&f).unwrap();
+    let o = exportar(&["--rama-cambio"]);
+    assert!(o.status.success());
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    assert_eq!(doc["change"], 1);
+    let k = w
+        .keys(
+            &WalletPath::change(p.bip44_coin_type, 0, 5).unwrap(),
+            p.recovery_params,
+        )
+        .unwrap();
+    assert_eq!(
+        doc["addresses"][0]["address"],
+        address::encode(p.hrp, &commitment(&k)).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

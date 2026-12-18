@@ -3,6 +3,9 @@
 //! **byte a byte** iguales a los de aplicar de cero la cadena activa, y responden lo mismo que un
 //! modelo ingenuo que recorre la cadena. Las monedas por compromiso con el índice son las mismas
 //! que barriendo el UTXO.
+//!
+//! Lo mismo para la cartera vigilada (columna `wallet`): sus eventos son los de `addrindex` de
+//! los compromisos vigilados, byte a byte iguales a aplicar de cero la cadena activa.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 mod comun;
@@ -115,15 +118,22 @@ fn modelo(
     (txs, ev)
 }
 
-fn check(cs: &ChainState, store: &MemoryStore, chain: &[Block], sums: &[ConnectSummary]) {
+fn check(
+    cs: &ChainState,
+    store: &MemoryStore,
+    chain: &[Block],
+    sums: &[ConnectSummary],
+    watch: &HashSet<Hash48>,
+) {
     // Lo mismo que aplicar la cadena activa de cero.
     let fresh_store = Arc::new(MemoryStore::default());
     let mut fresh = ChainState::new(fresh_store.clone());
     fresh.set_indices(AMBOS);
+    fresh.add_watch(watch.iter().copied());
     for (i, (b, s)) in chain.iter().zip(sums).enumerate() {
         fresh.apply_block(b, i as u64 + 1, s).unwrap();
     }
-    for col in [Column::TxIndex, Column::AddrIndex] {
+    for col in [Column::TxIndex, Column::AddrIndex, Column::Wallet] {
         assert_eq!(
             dump(store, col),
             dump(&fresh_store, col),
@@ -139,7 +149,21 @@ fn check(cs: &ChainState, store: &MemoryStore, chain: &[Block], sums: &[ConnectS
     }
     for (c, want) in &ev {
         assert_eq!(&cs.addr_events(c).unwrap(), want, "eventos de {c:?}");
+        // La cartera: los mismos eventos si se vigila, ninguno si no.
+        let w = cs.wallet_events(c).unwrap();
+        if watch.contains(c) {
+            assert_eq!(&w, want, "cartera, eventos de {c:?}");
+        } else {
+            assert!(w.is_empty());
+        }
     }
+    let vigilados = dump(store, Column::Wallet).len();
+    let esperados: usize = ev
+        .iter()
+        .filter(|(c, _)| watch.contains(c))
+        .map(|(_, v)| v.len())
+        .sum();
+    assert_eq!(vigilados, esperados);
     // Monedas por compromiso: índice = barrido del UTXO.
     let utxo = from_scratch(chain);
     let cs_set: HashSet<Hash48> = ev.keys().copied().collect();
@@ -152,11 +176,22 @@ fn check(cs: &ChainState, store: &MemoryStore, chain: &[Block], sums: &[ConnectS
     assert_eq!(got, want);
 }
 
+/// Dos pasadas con la misma semilla (dan los mismos bloques): la primera junta todos los
+/// compromisos que aparecen (también en ramas abandonadas) y la segunda vigila la mitad desde
+/// el principio.
 fn run(seed: u64, steps: usize) {
+    let todos = run_con(seed, steps, &HashSet::new());
+    let mitad: HashSet<Hash48> = todos.into_iter().filter(|c| c.0[0] % 2 == 0).collect();
+    run_con(seed, steps, &mitad);
+}
+
+fn run_con(seed: u64, steps: usize, watch: &HashSet<Hash48>) -> HashSet<Hash48> {
+    let mut vistos = HashSet::new();
     let mut rng = Rng(seed | 1);
     let store = Arc::new(MemoryStore::default());
     let mut cs = ChainState::new(store.clone());
     cs.set_indices(AMBOS);
+    cs.add_watch(watch.iter().copied());
     let mut chain: Vec<Block> = Vec::new();
     let mut sums: Vec<ConnectSummary> = Vec::new();
     for _ in 0..steps {
@@ -177,12 +212,18 @@ fn run(seed: u64, steps: usize) {
                 .map_or(Hash48::ZERO, |p| ids::block_id(&p.header));
             let h = chain.len() as u64 + 1;
             let (b, s) = random_block(&mut rng, &utxo, prev, h);
+            vistos.extend(
+                b.txs
+                    .iter()
+                    .flat_map(|t| t.outputs.iter().map(|o| o.commitment)),
+            );
             cs.apply_block(&b, h, &s).unwrap();
             chain.push(b);
             sums.push(s);
         }
-        check(&cs, &store, &chain, &sums);
+        check(&cs, &store, &chain, &sums, watch);
     }
+    vistos
 }
 
 #[test]
@@ -218,6 +259,7 @@ fn apagados_no_escriben_nada() {
     }
     assert!(dump(&store, Column::TxIndex).is_empty());
     assert!(dump(&store, Column::AddrIndex).is_empty());
+    assert!(dump(&store, Column::Wallet).is_empty());
     let txid = ids::txid(&chain[0].txs[0]);
     assert_eq!(cs.tx_location(&txid).unwrap(), None);
     let c = chain[0].txs[0].outputs[0].commitment;

@@ -260,6 +260,9 @@ TXID=$(echo si | cli n3 frase-prueba enviar "$DEST" 1.5 2>"$OUT/enviar.txt" | ta
 [[ "$TXID" =~ ^[0-9a-f]{96}$ ]] || die "enviar no devolvió un txid: $TXID $(cat "$OUT/enviar.txt")"
 wait_until 30 "la tx llega a la mempool de n4" in_mempool n4 "$TXID"
 ok "enviados 1.5 QTIC de n3 a una cartera nueva de n4 ($TXID)"
+# Cartera vigilada de n4 (sin llaves): DEST importada; con minconf 0 ve el depósito en la mempool.
+rpc n4 importaddresses "[\"$DEST\"]" '"deposito"' >/dev/null
+[ "$(rpc n4 getbalance 0)" = 150000000 ] || die "getbalance 0 de la cartera vigilada: $(rpc n4 getbalance 0)"
 $C restart n4 >/dev/null
 wait_until 60 "RPC de n4 después de reiniciar" rpc_up n4
 # /tmp es tmpfs: el reinicio borró la frase. Se comprueba y se vuelve a escribir.
@@ -292,6 +295,13 @@ bal=$(rpc n4 getaddressbalance "[\"$DEST\"]")
 [ "$(json_field "$bal" balance)" = 150000000 ] || die "getaddressbalance de n4: $bal"
 rpc n4 getrawtransaction "\"$TXID\"" true | grep -q '"blockhash"' ||
   die "getrawtransaction sin id de bloque falló en n4 (txindex)"
+# La cartera vigilada (columna wallet en RocksDB) sobrevivió a dos reinicios y siguió los bloques.
+w=$(rpc n4 getwalletinfo)
+[ "$(json_field "$w" addresses)" = 1 ] || die "getwalletinfo después de reiniciar: $w"
+[ "$(rpc n4 getbalance)" = 150000000 ] || die "getbalance después de reiniciar: $(rpc n4 getbalance)"
+rpc n4 listsinceblock | grep -q "\"txid\": \"$TXID\"" ||
+  die "listsinceblock sin el depósito: $(rpc n4 listsinceblock)"
+ok "cartera vigilada de n4: importada, persistente en RocksDB y al día después de dos reinicios"
 # n3 no tiene índices: el error lo dice.
 if rpc n3 getrawtransaction "\"$TXID\"" >/dev/null 2>&1; then die "n3 encontró la tx sin txindex"; fi
 cli n4 frase-nueva historial --json >"$OUT/historial.json"

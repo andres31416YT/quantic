@@ -34,11 +34,14 @@ pub enum Column {
     TxIndex,
     /// compromiso ‖ altura ‖ posición ‖ … → salidas y gastos (`addrindex`, opcional).
     AddrIndex,
+    /// Cartera vigilada del nodo (solo compromisos y etiquetas, nunca llaves): direcciones y
+    /// sus salidas y gastos, con deshacer en reorganizaciones.
+    Wallet,
 }
 
 impl Column {
     /// Todas las columnas.
-    pub const ALL: [Column; 10] = [
+    pub const ALL: [Column; 11] = [
         Column::Headers,
         Column::Blocks,
         Column::Undo,
@@ -49,6 +52,7 @@ impl Column {
         Column::AuxPow,
         Column::TxIndex,
         Column::AddrIndex,
+        Column::Wallet,
     ];
     /// Nombre en disco.
     pub fn name(self) -> &'static str {
@@ -63,6 +67,7 @@ impl Column {
             Column::AuxPow => "auxpow",
             Column::TxIndex => "txindex",
             Column::AddrIndex => "addrindex",
+            Column::Wallet => "wallet",
         }
     }
 }

@@ -178,6 +178,10 @@ quantic-cli --network regtest firmar <archivo.qpsbt> [--salida <ruta>] [--buscar
   quanta va a la tarifa. Cada entrada se firma con la hoja A: Schnorr BIP-340 **y** ML-DSA-87.
   Una dirección de otra red (`qt`, `tqt`, `rqt`) se rechaza diciendo de qué red es. Antes de
   enviar muestra destino, monto, tarifa, cambio y entradas, y solo sigue si se escribe «si».
+- **Exportar direcciones (`address --listar N --exportar archivo`):** escribe en un archivo
+  nuevo (0600 en Unix) un JSON sin secretos con la red, la cuenta, la rama y, por dirección, el
+  índice y el texto; hasta 100 000, sin consultar al nodo. `--rama-cambio` exporta la rama de
+  cambio. Se importa en un nodo de solo vigilancia con `importaddresses` (`docs/rpc.md`).
 - **Firma fuera de línea (`firmar`):** para un nodo de solo vigilancia, que arma la tx con
   `createqpsbt` sin tener llaves (ver `docs/rpc.md`, «Transacciones sin firmar»). `firmar` no
   se conecta a nada. Antes de mostrar nada comprueba el QPSBT: red, la tx anterior de cada

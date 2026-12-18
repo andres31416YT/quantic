@@ -158,6 +158,60 @@ pub(crate) fn decode_addr(k: &[u8], v: &[u8]) -> Option<AddrEvent> {
     }
 }
 
+/// Registros de `addrindex` del bloque `b` en `height`: (compromiso, clave, valor), en el orden
+/// de la cadena. Con `filter`, solo los de esos compromisos (la cartera vigilada).
+pub(crate) fn addr_entries(
+    b: &Block,
+    height: u64,
+    spent: &HashMap<OutPoint, TxOut>,
+    filter: Option<&std::collections::HashSet<Hash48>>,
+) -> Vec<(Hash48, Vec<u8>, Vec<u8>)> {
+    let keep = |c: &Hash48| filter.is_none_or(|f| f.contains(c));
+    let mut out = Vec::new();
+    for (ti, tx) in b.txs.iter().enumerate() {
+        let position = u32::try_from(ti).unwrap_or(u32::MAX);
+        let txid = ids::txid(tx);
+        if ti > 0 {
+            for (n, i) in tx.inputs.iter().enumerate() {
+                let Some(o) = spent.get(&i.prevout) else {
+                    continue;
+                };
+                if !keep(&o.commitment) {
+                    continue;
+                }
+                let n = u32::try_from(n).unwrap_or(u32::MAX);
+                let mut v = Vec::with_capacity(108);
+                v.extend_from_slice(&txid.0);
+                v.extend_from_slice(&i.prevout.txid.0);
+                v.extend_from_slice(&i.prevout.vout.to_le_bytes());
+                v.extend_from_slice(&o.value.0.to_le_bytes());
+                out.push((
+                    o.commitment,
+                    addr_key(&o.commitment, height, position, KIND_SPEND, n),
+                    v,
+                ));
+            }
+        }
+        for (n, o) in tx.outputs.iter().enumerate() {
+            // Los commits de commit-reveal (valor 0) no son pagos.
+            if o.is_commit() || o.value.0 == 0 || !keep(&o.commitment) {
+                continue;
+            }
+            let n = u32::try_from(n).unwrap_or(u32::MAX);
+            let mut v = Vec::with_capacity(57);
+            v.extend_from_slice(&txid.0);
+            v.extend_from_slice(&o.value.0.to_le_bytes());
+            v.push(u8::from(ti == 0));
+            out.push((
+                o.commitment,
+                addr_key(&o.commitment, height, position, KIND_OUT, n),
+                v,
+            ));
+        }
+    }
+    out
+}
+
 /// Escrituras (o borrados, si `undo`) de los índices `idx` para el bloque `b` en `height`.
 /// `spent` da la salida que gastó cada entrada (también las creadas en el mismo bloque).
 pub(crate) fn block_ops(
@@ -187,42 +241,10 @@ pub(crate) fn block_ops(
             };
             put(Column::TxIndex, txid.0.to_vec(), loc.to_bytes());
         }
-        if !idx.addr {
-            continue;
-        }
-        if ti > 0 {
-            for (n, i) in tx.inputs.iter().enumerate() {
-                let Some(o) = spent.get(&i.prevout) else {
-                    continue;
-                };
-                let n = u32::try_from(n).unwrap_or(u32::MAX);
-                let mut v = Vec::with_capacity(108);
-                v.extend_from_slice(&txid.0);
-                v.extend_from_slice(&i.prevout.txid.0);
-                v.extend_from_slice(&i.prevout.vout.to_le_bytes());
-                v.extend_from_slice(&o.value.0.to_le_bytes());
-                put(
-                    Column::AddrIndex,
-                    addr_key(&o.commitment, height, position, KIND_SPEND, n),
-                    v,
-                );
-            }
-        }
-        for (n, o) in tx.outputs.iter().enumerate() {
-            // Los commits de commit-reveal (valor 0) no son pagos.
-            if o.is_commit() || o.value.0 == 0 {
-                continue;
-            }
-            let n = u32::try_from(n).unwrap_or(u32::MAX);
-            let mut v = Vec::with_capacity(57);
-            v.extend_from_slice(&txid.0);
-            v.extend_from_slice(&o.value.0.to_le_bytes());
-            v.push(u8::from(ti == 0));
-            put(
-                Column::AddrIndex,
-                addr_key(&o.commitment, height, position, KIND_OUT, n),
-                v,
-            );
+    }
+    if idx.addr {
+        for (_, k, v) in addr_entries(b, height, spent, None) {
+            put(Column::AddrIndex, k, v);
         }
     }
     ops

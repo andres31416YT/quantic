@@ -44,15 +44,22 @@ impl Drop for Nodo {
     }
 }
 
+/// Puerto libre para un nodo. Se eligen por debajo del rango efímero de Linux (32768 y más),
+/// con un contador por proceso: el sistema nunca los da a otra conexión entre la elección y el
+/// arranque del nodo (con el puerto 0, otra prueba en paralelo podía quedárselo y el nodo no
+/// arrancaba).
 fn puerto_libre() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SIGUIENTE: AtomicU32 = AtomicU32::new(0);
+    let base = 20_000 + (std::process::id() % 200) * 40;
     loop {
-        let p = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let n = SIGUIENTE.fetch_add(1, Ordering::SeqCst);
+        let p = u16::try_from(base + n % 4_000).unwrap();
         // Ni los puertos de otra red (que el nodo rechaza).
-        if ![9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
+        if [9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
+            continue;
+        }
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
             return p;
         }
     }
@@ -888,4 +895,247 @@ async fn crear_firmar_fuera_y_enviar() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("ya se gastó"), "{e}");
+}
+
+/// Cartera vigilada del nodo, sin llaves: importar direcciones, depósito y confirmaciones,
+/// coinbase inmadura que no cuenta, reorganización que saca el depósito (aparece en `removed`
+/// y vuelve a la mempool), `getnewaddress` hasta agotarse y `txnotify` (Unix).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cartera_vigilada_deposito_reorg_y_coinbase() {
+    let d = std::env::temp_dir().join(format!("quantic-vigilada-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    #[cfg(unix)]
+    let txs = d.join("txs");
+    // txnotify con un script de shell: solo en Unix (cfg, no cfg!: PermissionsExt no existe en
+    // Windows).
+    #[cfg(unix)]
+    let extra = {
+        use std::os::unix::fs::PermissionsExt;
+        let script = d.join("tx.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", txs.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        format!("txnotify = ['{}', '%s']", script.display())
+    };
+    #[cfg(not(unix))]
+    let extra = String::new();
+    let a = arrancar_con("vig-a", &extra);
+    let ra = rpc(&a).await;
+    let b = arrancar_con("vig-b", &format!("connect = ['127.0.0.1:{}']", a.p2p_port));
+    let rb = rpc(&b).await;
+    let p = ChainParams::regtest();
+    let mut pagador = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let dir_pagador = pagador.texto(&pagador.direcciones()[0]).unwrap();
+    // Direcciones del exchange (FRASE_2): recepción 0..4, como las exporta la CLI.
+    let ex = Cartera::new(p.clone(), FRASE_2, "", 0).unwrap();
+    let recep: Vec<String> = ex
+        .direcciones()
+        .iter()
+        .filter(|d| !d.change)
+        .take(4)
+        .map(|d| ex.texto(d).unwrap())
+        .collect();
+    let doc = json!({
+        "quantic_direcciones": 1,
+        "network": "regtest",
+        "account": 0,
+        "change": 0,
+        "addresses": recep.iter().enumerate()
+            .map(|(i, a)| json!({ "index": i, "change": 0, "address": a }))
+            .collect::<Vec<_>>(),
+    });
+    let archivo = d.join("direcciones.json");
+    std::fs::write(&archivo, doc.to_string()).unwrap();
+    let v = ra
+        .call(
+            "importaddresses",
+            vec![json!(archivo.display().to_string()), json!("depositos")],
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["imported"], json!(4));
+    // Otra vez: ninguna nueva. De otra red: error.
+    let v = ra
+        .call("importaddresses", vec![json!([recep[0]])])
+        .await
+        .unwrap();
+    assert_eq!(
+        (v["imported"].clone(), v["already_watched"].clone()),
+        (json!(0), json!(1))
+    );
+    let mut otra = doc.clone();
+    otra["network"] = json!("testnet");
+    let e = ra
+        .call("importaddresses", vec![otra])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("otra red"), "{e}");
+
+    minar(&ra, 101, &dir_pagador).await;
+    esperar("B sincroniza", async || {
+        rb.call("getblockchaininfo", vec![]).await.unwrap()["blocks"] == json!(101)
+    })
+    .await;
+    // Partición: A y B dejan de hablarse.
+    for r in [&ra, &rb] {
+        r.call("setban", vec![json!("127.0.0.1"), json!("add")])
+            .await
+            .unwrap();
+    }
+    esperar("sin pares", async || {
+        ra.call("getconnectioncount", vec![]).await.unwrap() == json!(0)
+            && rb.call("getconnectioncount", vec![]).await.unwrap() == json!(0)
+    })
+    .await;
+
+    // Depósito de 3 QTIC a la dirección 0 del exchange.
+    let e = pagador
+        .preparar_envio(&ra, &recep[0], 3 * QTIC, None)
+        .await
+        .unwrap();
+    let txid = cartera::enviar(&ra, &e).await.unwrap();
+    let v = ra.call("getbalance", vec![json!(0)]).await.unwrap();
+    assert_eq!(v, json!(3 * QTIC), "minconf 0 cuenta la mempool");
+    assert_eq!(ra.call("getbalance", vec![]).await.unwrap(), json!(0));
+    let t = ra.call("gettransaction", vec![json!(txid)]).await.unwrap();
+    assert_eq!(t["confirmations"], json!(0));
+    assert_eq!(t["amount"], json!(3 * QTIC));
+    let antes = ra.call("getbestblockhash", vec![]).await.unwrap();
+    minar(&ra, 1, &dir_pagador).await;
+    let s = ra
+        .call("listsinceblock", vec![antes.clone()])
+        .await
+        .unwrap();
+    let filas = s["transactions"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{s}");
+    assert_eq!(filas[0]["category"], json!("receive"));
+    assert_eq!(filas[0]["address"], json!(recep[0]));
+    assert_eq!(filas[0]["label"], json!("depositos"));
+    assert_eq!(filas[0]["confirmations"], json!(1));
+    assert_eq!(s["safemode"], json!(false));
+    assert!(s["removed"].as_array().unwrap().is_empty());
+    minar(&ra, 1, &dir_pagador).await;
+    let t = ra.call("gettransaction", vec![json!(txid)]).await.unwrap();
+    assert_eq!(t["confirmations"], json!(2), "las confirmaciones suben");
+    assert_eq!(
+        ra.call("getbalance", vec![]).await.unwrap(),
+        json!(3 * QTIC)
+    );
+    assert_eq!(
+        ra.call("getreceivedbyaddress", vec![json!(recep[0]), json!(2)])
+            .await
+            .unwrap(),
+        json!(3 * QTIC)
+    );
+    let u = ra.call("listunspent", vec![]).await.unwrap();
+    assert_eq!(u.as_array().unwrap().len(), 1);
+    assert_eq!(
+        u[0]["path"],
+        json!({ "account": 0, "change": 0, "index": 0 })
+    );
+    let visto = ra.call("getbestblockhash", vec![]).await.unwrap();
+
+    // B, sin el depósito, mina una rama más larga desde la 101.
+    minar(&rb, 5, &dir_pagador).await;
+    for r in [&ra, &rb] {
+        r.call("clearbanned", vec![]).await.unwrap();
+    }
+    rb.call(
+        "addnode",
+        vec![json!(format!("127.0.0.1:{}", a.p2p_port)), json!("onetry")],
+    )
+    .await
+    .unwrap();
+    let punta_b = rb.call("getbestblockhash", vec![]).await.unwrap();
+    esperar("A se reorganiza a la rama de B", async || {
+        ra.call("getbestblockhash", vec![]).await.unwrap() == punta_b
+    })
+    .await;
+    // El depósito salió del bloque: en `removed`, con el bloque viejo; vuelve a la mempool.
+    let s = ra
+        .call("listsinceblock", vec![visto.clone()])
+        .await
+        .unwrap();
+    let removed = s["removed"].as_array().unwrap();
+    assert!(
+        removed
+            .iter()
+            .any(|f| f["txid"] == json!(txid) && f["category"] == json!("receive")),
+        "{s}"
+    );
+    let t = ra.call("gettransaction", vec![json!(txid)]).await.unwrap();
+    assert_eq!(t["confirmations"], json!(0));
+    assert_eq!(t["in_mempool"], json!(true));
+    assert_eq!(ra.call("getbalance", vec![]).await.unwrap(), json!(0));
+
+    // Coinbase a la dirección 1: inmadura, no cuenta en el saldo.
+    minar(&ra, 1, &recep[1]).await;
+    let u = ra.call("listunspent", vec![]).await.unwrap();
+    let cb = u
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["address"] == json!(recep[1]))
+        .unwrap();
+    assert_eq!(
+        (cb["coinbase"].clone(), cb["spendable"].clone()),
+        (json!(true), json!(false))
+    );
+    let bal = ra
+        .call("getbalance", vec![])
+        .await
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        bal,
+        3 * QTIC,
+        "el depósito volvió a confirmarse; la coinbase no cuenta"
+    );
+    let l = ra.call("listtransactions", vec![]).await.unwrap();
+    assert!(
+        l.as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["category"] == json!("immature") && f["address"] == json!(recep[1])),
+        "{l}"
+    );
+
+    // getnewaddress: las libres (2 y 3), después error.
+    let n1 = ra
+        .call("getnewaddress", vec![json!("cliente-1")])
+        .await
+        .unwrap();
+    assert_eq!(n1, json!(recep[2]));
+    let w = ra.call("getwalletinfo", vec![]).await.unwrap();
+    assert_eq!(w["receive_free"], json!(1));
+    assert_eq!(w["private_keys"], json!(false));
+    let n2 = ra.call("getnewaddress", vec![]).await.unwrap();
+    assert_eq!(n2, json!(recep[3]));
+    let w = ra.call("getwalletinfo", vec![]).await.unwrap();
+    assert!(w["warning"].as_str().unwrap().contains("--exportar"), "{w}");
+    let e = ra
+        .call("getnewaddress", vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no quedan direcciones"), "{e}");
+
+    // txnotify: el depósito al entrar en la mempool y otra vez en cada bloque que lo confirmó.
+    #[cfg(unix)]
+    esperar("txnotify", async || {
+        std::fs::read_to_string(&txs)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == txid)
+            .count()
+            >= 3
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(&d);
 }

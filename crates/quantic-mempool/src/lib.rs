@@ -256,7 +256,13 @@ pub struct Mempool {
     max_bytes: usize,
     rolling_min: f64,
     estimator: FeeEstimator,
+    /// txid aceptados desde el último [`Mempool::take_accepted`], solo si se pidió con
+    /// [`Mempool::log_accepted`] (para `txnotify`).
+    accepted: Option<std::collections::VecDeque<Hash48>>,
 }
+
+/// Tope del registro de aceptadas: si nadie lo retira, se descartan las más viejas.
+pub const MAX_ACCEPTED_LOG: usize = 100_000;
 
 impl Default for Mempool {
     fn default() -> Self {
@@ -276,7 +282,21 @@ impl Mempool {
             max_bytes,
             rolling_min: 0.0,
             estimator: FeeEstimator::default(),
+            accepted: None,
         }
+    }
+
+    /// Enciende o apaga el registro de tx aceptadas (apagado por defecto: sin costo).
+    pub fn log_accepted(&mut self, on: bool) {
+        self.accepted = on.then(Default::default);
+    }
+
+    /// Retira los txid aceptados desde la última vez (vacío si el registro está apagado).
+    pub fn take_accepted(&mut self) -> Vec<Hash48> {
+        self.accepted
+            .as_mut()
+            .map(|l| l.drain(..).collect())
+            .unwrap_or_default()
     }
 
     /// Número de transacciones.
@@ -774,6 +794,12 @@ impl Mempool {
 
     fn insert(&mut self, c: Checked, height: u64) {
         let id = c.id;
+        if let Some(l) = self.accepted.as_mut() {
+            l.push_back(id);
+            if l.len() > MAX_ACCEPTED_LOG {
+                l.pop_front();
+            }
+        }
         let wtxid = ids::wtxid(&c.tx);
         // Hijos que ya estaban (tx que vuelve de un bloque deshecho).
         let children: HashSet<Hash48> = (0..c.tx.outputs.len())

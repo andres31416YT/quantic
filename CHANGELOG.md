@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Cartera vigilada del nodo (solo vigilancia, sin llaves).** RPC `importaddresses`,
+  `getnewaddress`, `getwalletinfo`, `getbalance`, `listunspent`, `getreceivedbyaddress`,
+  `listreceivedbyaddress`, `gettransaction`, `listtransactions` y `listsinceblock` (con
+  `removed` en reorganizaciones y `safemode`). Columna `wallet` propia, escrita y deshecha en el
+  mismo lote atómico que cada bloque. `txnotify` con las mismas reglas que `blocknotify`.
+  `quantic-cli address --listar N --exportar archivo` (JSON sin secretos, hasta 100 000).
 - **Transacciones sin firmar y QPSBT.** RPC `validateaddress`, `decoderawtransaction`,
   `createrawtransaction`, `createqpsbt` y `decodeqpsbt`; formato `QTC-PSBT-v1` con la tx
   anterior completa de cada entrada; `quantic-cli firmar archivo.qpsbt`, sin red: rechaza

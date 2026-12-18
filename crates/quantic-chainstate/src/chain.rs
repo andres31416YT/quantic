@@ -223,7 +223,8 @@ impl Chain {
             found[..n].copy_from_slice(&m[..n]);
             return Err(ChainError::WrongNetwork(found));
         }
-        let state = ChainState::new(store.clone());
+        let mut state = ChainState::new(store.clone());
+        state.load_watch()?;
         let mut c = Self {
             params,
             store: store.clone(),
@@ -546,6 +547,115 @@ impl Chain {
         }
         self.store.write(batch)?;
         Ok(())
+    }
+
+    /// Agrega `items` (compromiso, datos del nodo) a la cartera vigilada. Los que ya se vigilaban
+    /// conservan sus datos. Con `rescan_from`, recorre los bloques activos desde esa altura para
+    /// encontrar los movimientos de los nuevos; si falta alguno de esos bloques (poda), falla
+    /// sin agregar nada. Sin reescaneo, se vigilan desde el próximo bloque. Devuelve cuántos
+    /// son nuevos.
+    pub fn watch_import(
+        &mut self,
+        items: Vec<(Hash48, Vec<u8>)>,
+        rescan_from: Option<u64>,
+    ) -> Result<usize, ChainError> {
+        const LOTE: usize = 20_000;
+        let mut nuevos: Vec<(Hash48, Vec<u8>)> = Vec::new();
+        let mut set = HashSet::new();
+        for (c, v) in items {
+            if !self.state.watched().contains(&c) && set.insert(c) {
+                nuevos.push((c, v));
+            }
+        }
+        if nuevos.is_empty() {
+            return Ok(0);
+        }
+        let tip = self.height();
+        let desde = rescan_from.map(|h| h.max(1));
+        // Con `addrindex` y desde el principio, los eventos son los del índice: se copian.
+        let copiar = desde == Some(1) && self.state.indices().addr;
+        let mut ids = Vec::new();
+        if let Some(desde) = desde.filter(|_| !copiar) {
+            for h in desde..=tip {
+                let id = self.hash_at(h).ok_or_else(|| {
+                    ChainError::Index(format!("sin bloque activo en la altura {h}"))
+                })?;
+                if !self
+                    .entry(&id)
+                    .is_some_and(|e| e.has(status::HAVE_DATA) && !e.has(status::PRUNED))
+                {
+                    return Err(ChainError::Index(format!(
+                        "no se puede reescanear: falta el bloque {h} (¿poda?); importe sin \
+                         reescanear o reescanee desde una altura posterior"
+                    )));
+                }
+                ids.push((h, id));
+            }
+        }
+        // Restos de una importación cortada de estos mismos compromisos.
+        let mut viejos = Vec::new();
+        for c in &set {
+            quantic_storage::for_each_prefix(
+                self.store.as_ref(),
+                Column::Wallet,
+                &crate::vigilada::event_prefix(c),
+                &mut |k, _| {
+                    viejos.push(Op::Delete(Column::Wallet, k.to_vec()));
+                    true
+                },
+            )?;
+        }
+        for chunk in viejos.chunks(LOTE) {
+            self.store.write(chunk.to_vec())?;
+        }
+        let mut batch = Vec::new();
+        if copiar {
+            for c in &set {
+                quantic_storage::for_each_prefix(
+                    self.store.as_ref(),
+                    Column::AddrIndex,
+                    &c.0,
+                    &mut |k, v| {
+                        batch.push(Op::Put(
+                            Column::Wallet,
+                            [&[crate::vigilada::EVENT][..], k].concat(),
+                            v.to_vec(),
+                        ));
+                        true
+                    },
+                )?;
+                if batch.len() >= LOTE {
+                    self.store.write(std::mem::take(&mut batch))?;
+                }
+            }
+        }
+        for (h, id) in ids {
+            let b = self
+                .block(&id)?
+                .ok_or_else(|| ChainError::Index(format!("faltan los datos del bloque {h}")))?;
+            let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+            let coins: Vec<(OutPoint, TxOut)> = crate::decode_undo(&undo)?
+                .into_iter()
+                .map(|(op, c)| (op, c.out))
+                .collect();
+            let spent = indices::spent_from_undo(&b, &coins);
+            batch.extend(crate::vigilada::block_ops(
+                crate::vigilada::entries(&b, h, &spent, &set),
+                false,
+            ));
+            if batch.len() >= LOTE {
+                self.store.write(std::mem::take(&mut batch))?;
+            }
+        }
+        // Los datos van al final: si se corta antes, la dirección no quedó vigilada y la próxima
+        // importación borra los restos y vuelve a escanear.
+        let n = nuevos.len();
+        for (c, v) in nuevos {
+            batch.push(Op::Put(Column::Wallet, crate::vigilada::meta_key(&c), v));
+        }
+        self.store.write(batch)?;
+        self.state.add_watch(set);
+        Ok(n)
     }
 
     /// Altura más alta podada (0 = nunca se podó: nodo archivo).
@@ -1850,6 +1960,98 @@ mod tests {
             assert!(e.contains("podada"), "{e}");
         }
         assert_eq!(c.state().indices(), Indices::default());
+    }
+
+    /// Cartera vigilada: importar con reescaneo encuentra lo ya confirmado (lo mismo que
+    /// `addrindex`), sin reescaneo solo lo que llega después; una reorganización la deshace; los
+    /// datos sobreviven a reabrir; con poda, reescanear lo podado falla sin agregar nada.
+    #[test]
+    fn cartera_vigilada_importar_reorg_y_poda() {
+        let now = T0 + 400_000;
+        let (mut c, store) = open();
+        c.set_indices(AMBOS).unwrap();
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 3, 1, now);
+        let a = extend(&mut c, fork, 3, 1, now);
+        assert_eq!(
+            c.watch_import(vec![(to(1), b"uno".to_vec())], Some(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.state().wallet_events(&to(1)).unwrap(),
+            c.state().addr_events(&to(1)).unwrap()
+        );
+        assert_eq!(c.state().wallet_events(&to(1)).unwrap().len(), 6);
+        // Sin addrindex se recorren los bloques: da lo mismo que copiar del índice.
+        let (mut sin, s2) = open();
+        let g2 = sin.tip().unwrap().id;
+        let f2 = extend(&mut sin, g2, 3, 1, now);
+        extend(&mut sin, f2, 3, 1, now);
+        sin.watch_import(vec![(to(1), b"uno".to_vec())], Some(0))
+            .unwrap();
+        assert_eq!(
+            dump(s2.as_ref(), Column::Wallet),
+            dump(store.as_ref(), Column::Wallet)
+        );
+        // Sin reescaneo: nada de lo anterior; sí lo que llega después.
+        c.watch_import(vec![(to(2), b"dos".to_vec())], None)
+            .unwrap();
+        assert!(c.state().wallet_events(&to(2)).unwrap().is_empty());
+        // Ya vigilado: no cuenta como nuevo ni cambia sus datos.
+        assert_eq!(
+            c.watch_import(vec![(to(1), b"otro".to_vec())], Some(0))
+                .unwrap(),
+            0
+        );
+        let _ = c.state().take_wallet_txs();
+        // Reorganización de 3: lo de la rama vieja sale de la cartera y entra lo de la nueva.
+        let mut cur = fork;
+        for _ in 0..4 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now + 10).unwrap();
+        }
+        c.activate_best_chain(now + 10).unwrap();
+        assert_ne!(c.tip().unwrap().id, a);
+        let ev = c.state().wallet_events(&to(1)).unwrap();
+        assert_eq!(
+            ev.iter().map(|e| e.height).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(ev, c.state().addr_events(&to(1)).unwrap());
+        let ev2 = c.state().wallet_events(&to(2)).unwrap();
+        assert_eq!(
+            ev2.iter().map(|e| e.height).collect::<Vec<_>>(),
+            vec![4, 5, 6, 7]
+        );
+        // Las 4 coinbase nuevas quedan para txnotify, con su bloque.
+        let p = c.state().take_wallet_txs();
+        assert_eq!(p.len(), 4);
+        assert_eq!(p[3].block, cur);
+        assert!(c.state().take_wallet_txs().is_empty());
+        // Reabrir: se recuerdan las vigiladas y sus datos.
+        drop(c);
+        let mut c = Chain::open(store.clone(), ChainParams::regtest()).unwrap();
+        assert_eq!(c.state().watched().len(), 2);
+        let meta = c.state().wallet_meta().unwrap();
+        assert!(meta.contains(&(to(1), b"uno".to_vec())));
+        assert!(c.state().set_wallet_meta(&to(2), b"2".to_vec()).unwrap());
+        assert!(!c.state().set_wallet_meta(&to(9), b"9".to_vec()).unwrap());
+        // Poda: reescanear lo podado falla sin agregar nada; desde después, funciona.
+        c.set_indices(Indices::default()).unwrap();
+        let t = c.tip().unwrap().id;
+        extend(&mut c, t, MIN_BLOCKS_TO_KEEP + 5, 3, now + 20);
+        assert!(c.prune_up_to(3).unwrap() > 0);
+        let e = c
+            .watch_import(vec![(to(3), Vec::new())], Some(0))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("¿poda?"), "{e}");
+        assert!(!c.state().watched().contains(&to(3)));
+        c.watch_import(vec![(to(3), Vec::new())], Some(10)).unwrap();
+        let ev3 = c.state().wallet_events(&to(3)).unwrap();
+        assert_eq!(ev3.first().map(|e| e.height), Some(10));
     }
 
     #[test]

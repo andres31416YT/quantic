@@ -12,3 +12,4 @@ pub mod pool;
 pub mod presync;
 pub mod relay;
 pub mod sync;
+pub mod vigilada;

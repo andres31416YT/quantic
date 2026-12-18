@@ -7,9 +7,11 @@
 pub mod chain;
 pub mod index;
 pub mod indices;
+pub mod vigilada;
 
 pub use chain::{Chain, ChainError, ChainEvent};
 pub use indices::{AddrEvent, AddrOutput, Indices, TxLocation};
+pub use vigilada::WalletTx;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -129,6 +131,10 @@ pub(crate) fn decode_undo(undo: &[u8]) -> Result<Vec<(OutPoint, Coin)>, DecodeEr
 pub struct ChainState {
     store: Arc<dyn KvStore>,
     indices: Indices,
+    /// Compromisos de la cartera vigilada (`vigilada`).
+    watch: HashSet<Hash48>,
+    /// Tx de la cartera confirmadas y todavía no retiradas (`take_wallet_txs`).
+    wallet_txs: std::sync::Mutex<std::collections::VecDeque<WalletTx>>,
 }
 
 impl ChainState {
@@ -137,7 +143,109 @@ impl ChainState {
         Self {
             store,
             indices: Indices::default(),
+            watch: HashSet::new(),
+            wallet_txs: Default::default(),
         }
+    }
+
+    /// Carga los compromisos de la cartera vigilada guardados.
+    pub(crate) fn load_watch(&mut self) -> Result<(), ChainStateError> {
+        let mut watch = HashSet::new();
+        let mut bad = false;
+        for_each_prefix(
+            self.store.as_ref(),
+            Column::Wallet,
+            &[vigilada::META],
+            &mut |k, _| match k.get(1..).and_then(Hash48::from_slice) {
+                Some(c) => {
+                    watch.insert(c);
+                    true
+                }
+                None => {
+                    bad = true;
+                    false
+                }
+            },
+        )?;
+        if bad {
+            return Err(DecodeError::Invalid("cartera vigilada").into());
+        }
+        self.watch = watch;
+        Ok(())
+    }
+
+    /// Compromisos de la cartera vigilada.
+    pub fn watched(&self) -> &HashSet<Hash48> {
+        &self.watch
+    }
+
+    /// Empieza a vigilar `cs` desde el próximo bloque, **sin reescanear ni guardarlos**: el nodo
+    /// usa [`Chain::watch_import`]. Esto es para pruebas.
+    pub fn add_watch(&mut self, cs: impl IntoIterator<Item = Hash48>) {
+        self.watch.extend(cs);
+    }
+
+    /// Datos guardados de cada dirección vigilada, en orden de compromiso.
+    pub fn wallet_meta(&self) -> Result<Vec<(Hash48, Vec<u8>)>, ChainStateError> {
+        let mut out = Vec::new();
+        for_each_prefix(
+            self.store.as_ref(),
+            Column::Wallet,
+            &[vigilada::META],
+            &mut |k, v| {
+                if let Some(c) = k.get(1..).and_then(Hash48::from_slice) {
+                    out.push((c, v.to_vec()));
+                }
+                true
+            },
+        )?;
+        Ok(out)
+    }
+
+    /// Cambia los datos de una dirección **ya vigilada** (etiqueta, entregada…). No es estado de
+    /// la cadena: se escribe directamente.
+    pub fn set_wallet_meta(&self, c: &Hash48, v: Vec<u8>) -> Result<bool, ChainStateError> {
+        if !self.watch.contains(c) {
+            return Ok(false);
+        }
+        self.store
+            .write(vec![Op::Put(Column::Wallet, vigilada::meta_key(c), v)])?;
+        Ok(true)
+    }
+
+    /// Movimientos confirmados del compromiso vigilado `c`, en orden de la cadena.
+    pub fn wallet_events(&self, c: &Hash48) -> Result<Vec<AddrEvent>, ChainStateError> {
+        let mut out = Vec::new();
+        let mut bad = false;
+        for_each_prefix(
+            self.store.as_ref(),
+            Column::Wallet,
+            &vigilada::event_prefix(c),
+            &mut |k, v| match vigilada::decode_event(k, v) {
+                Some(e) => {
+                    out.push(e);
+                    true
+                }
+                None => {
+                    bad = true;
+                    false
+                }
+            },
+        )?;
+        if bad {
+            return Err(DecodeError::Invalid("cartera vigilada").into());
+        }
+        Ok(out)
+    }
+
+    /// Retira las tx de la cartera confirmadas desde la última vez (hasta
+    /// [`vigilada::MAX_PENDIENTES`]).
+    pub fn take_wallet_txs(&self) -> Vec<WalletTx> {
+        self.wallet_txs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect()
     }
 
     /// Índices que se mantienen al aplicar y deshacer bloques.
@@ -335,17 +443,36 @@ impl ChainState {
             }
         }
         let id = ids::block_id(&b.header);
-        if self.indices.any() {
+        let mut nuevas_de_la_cartera = Vec::new();
+        if self.indices.any() || !self.watch.is_empty() {
             let spent: HashMap<OutPoint, TxOut> =
                 s.spent.iter().map(|(op, c)| (*op, c.out.clone())).collect();
-            batch.extend(indices::block_ops(
-                b,
-                &id,
-                height,
-                &spent,
-                self.indices,
-                false,
-            ));
+            if self.indices.any() {
+                batch.extend(indices::block_ops(
+                    b,
+                    &id,
+                    height,
+                    &spent,
+                    self.indices,
+                    false,
+                ));
+            }
+            if !self.watch.is_empty() {
+                let e = vigilada::entries(b, height, &spent, &self.watch);
+                let mut vistas = HashSet::new();
+                for (_, _, v) in &e {
+                    if let Some(t) = v.get(..48).and_then(Hash48::from_slice)
+                        && vistas.insert(t)
+                    {
+                        nuevas_de_la_cartera.push(WalletTx {
+                            txid: t,
+                            block: id,
+                            height,
+                        });
+                    }
+                }
+                batch.extend(vigilada::block_ops(e, false));
+            }
         }
         Self::write_commit_lists(lists, &mut batch);
         if !consumed.is_empty() {
@@ -358,6 +485,16 @@ impl ChainState {
             [id.0.as_slice(), &height.to_le_bytes()].concat(),
         ));
         self.store.write(batch)?;
+        if !nuevas_de_la_cartera.is_empty() {
+            let mut p = self
+                .wallet_txs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            p.extend(nuevas_de_la_cartera);
+            while p.len() > vigilada::MAX_PENDIENTES {
+                p.pop_front();
+            }
+        }
         Ok(())
     }
 
@@ -412,19 +549,27 @@ impl ChainState {
         }
         let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
         let created: HashSet<Hash48> = b.txs.iter().map(ids::txid).collect();
-        if self.indices.any() {
+        if self.indices.any() || !self.watch.is_empty() {
             let coins = decode_undo(&undo)?;
             let list: Vec<(OutPoint, TxOut)> =
                 coins.into_iter().map(|(op, c)| (op, c.out)).collect();
             let spent = indices::spent_from_undo(b, &list);
-            batch.extend(indices::block_ops(
-                b,
-                &id,
-                prev_tip.1 + 1,
-                &spent,
-                self.indices,
-                true,
-            ));
+            if self.indices.any() {
+                batch.extend(indices::block_ops(
+                    b,
+                    &id,
+                    prev_tip.1 + 1,
+                    &spent,
+                    self.indices,
+                    true,
+                ));
+            }
+            if !self.watch.is_empty() {
+                batch.extend(vigilada::block_ops(
+                    vigilada::entries(b, prev_tip.1 + 1, &spent, &self.watch),
+                    true,
+                ));
+            }
         }
         let mut r = Reader::new(&undo);
         while !r.is_empty() {

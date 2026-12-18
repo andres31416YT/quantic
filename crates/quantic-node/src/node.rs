@@ -392,8 +392,11 @@ impl RpcBackend for Node {
                         "firmas insuficientes o inválidas para esta red",
                     ));
                 }
-                quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
-                self.avisos.tip_changed(&c);
+                {
+                    let mut mp = self.mempool.lock();
+                    quantic_node::pool::update_mempool(&mut c, &mut mp);
+                    self.avisos.despues(&c, &mut mp);
+                }
                 self.connman.set_tip(c.height());
                 Ok(json!(true))
             }
@@ -406,6 +409,35 @@ impl RpcBackend for Node {
                 let tx = quantic_node::crudas::build_raw(&self.chain.lock(), params)
                     .map_err(RpcError::invalid)?;
                 Ok(json!(hex::encode(tx.to_bytes())))
+            }
+            "importaddresses" => {
+                quantic_node::vigilada::import_addresses(&mut self.chain.lock(), params)
+                    .map_err(RpcError::invalid)
+            }
+            "getnewaddress" => quantic_node::vigilada::get_new_address(&self.chain.lock(), params)
+                .map_err(RpcError::invalid),
+            "getwalletinfo" => quantic_node::vigilada::get_wallet_info(&self.chain.lock())
+                .map_err(RpcError::invalid),
+            "getbalance"
+            | "listunspent"
+            | "getreceivedbyaddress"
+            | "listreceivedbyaddress"
+            | "gettransaction"
+            | "listtransactions"
+            | "listsinceblock" => {
+                use quantic_node::vigilada as v;
+                let c = self.chain.lock();
+                let mp = self.mempool.lock();
+                match method {
+                    "getbalance" => v::get_balance(&c, &mp, params),
+                    "listunspent" => v::list_unspent(&c, &mp, params),
+                    "getreceivedbyaddress" => v::get_received_by_address(&c, &mp, params),
+                    "listreceivedbyaddress" => v::list_received_by_address(&c, &mp, params),
+                    "gettransaction" => v::get_transaction(&c, &mp, params),
+                    "listtransactions" => v::list_transactions(&c, &mp, params),
+                    _ => v::list_since_block(&c, &mp, params),
+                }
+                .map_err(RpcError::invalid)
             }
             "createqpsbt" => {
                 let c = self.chain.lock();
@@ -425,11 +457,12 @@ impl RpcBackend for Node {
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
                 let wtxid = quantic_crypto::ids::wtxid(&tx);
                 let chain = self.chain.lock();
-                let id = self
-                    .mempool
-                    .lock()
+                let mut mp = self.mempool.lock();
+                let id = mp
                     .accept(tx, chain.state(), &quantic_node::pool::accept_ctx(&chain))
                     .map_err(|e| RpcError::invalid(e.to_string()))?;
+                self.avisos.despues(&chain, &mut mp);
+                drop(mp);
                 // Cola llena: la tx queda en la mempool y se anunciará cuando un par la pida o
                 // en el próximo bloque; no se bloquea el RPC.
                 let _ = self.announce.try_send(wtxid);
@@ -525,8 +558,11 @@ impl Node {
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
             c.process_block(&b, now)
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
-            quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
-            self.avisos.tip_changed(&c);
+            {
+                let mut mp = self.mempool.lock();
+                quantic_node::pool::update_mempool(&mut c, &mut mp);
+                self.avisos.despues(&c, &mut mp);
+            }
             out.push(json!(quantic_crypto::ids::block_id(&b.header).to_string()));
         }
         self.connman.set_tip(c.height());
@@ -568,8 +604,11 @@ impl Node {
             .lock()
             .submit(&mut c, &id, aux, unix_now())
             .map_err(RpcError::invalid)?;
-        quantic_node::pool::update_mempool(&mut c, &mut self.mempool.lock());
-        self.avisos.tip_changed(&c);
+        {
+            let mut mp = self.mempool.lock();
+            quantic_node::pool::update_mempool(&mut c, &mut mp);
+            self.avisos.despues(&c, &mut mp);
+        }
         self.connman.set_tip(c.height());
         Ok(json!(true))
     }
