@@ -13,8 +13,8 @@ Opciones del nodo: `dnsseed = true|false` y `fixedseeds = true|false`.
 
 **Una respuesta DNS se acepta solo si todos sus registros validan con DNSSEC** hasta la raíz.
 Si no, se descarta entera y se registra un aviso. Cada semilla aporta como máximo 256 direcciones.
-Un binario de mainnet compilado con `--features production` no arranca con menos de 3 semillas DNS
-y menos de 6 direcciones fijas. Hoy las listas de mainnet y testnet están vacías (SUPUESTO: se
+Un binario compilado con `--features production` no arranca mainnet con menos de 3 semillas DNS
+o menos de 6 direcciones fijas, ni testnet con menos de 1 y 3 ([ADR 0008](adr/0008-minimos-semillas-testnet.md)). Hoy las listas de mainnet y testnet están vacías (SUPUESTO: se
 llenan cuando existan los servidores).
 
 ## Qué hace el sembrador

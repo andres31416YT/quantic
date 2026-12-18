@@ -18,9 +18,11 @@ solo se pegan datos y se corren los scripts: no se toca lógica.
 distintas y con su largo (ML-DSA-87 2 592 B, SLH-DSA-SHA2-256s 64 B), y escribe
 `CUSTODIOS_SHA3_384`, el SHA3-384 del archivo que se lee en voz alta en §3.3.
 
-`semillas.toml` explica sus reglas en el propio archivo: ≥ 3 semillas DNS con DNSSEC de
-operadores y registradores distintos, y ≥ 6 direcciones fijas, como mucho 2 por /16 y en ≥ 4
-ASN.
+`semillas.toml` explica sus reglas en el propio archivo: semillas DNS con DNSSEC de
+operadores y registradores distintos, y direcciones fijas, como mucho 2 por /16 y en varios ASN.
+Los mínimos dependen de la red ([ADR 0008](../../docs/adr/0008-minimos-semillas-testnet.md)):
+mainnet ≥ 3 DNS, ≥ 6 fijas y ≥ 4 ASN; testnet ≥ 1 DNS, ≥ 3 fijas y ≥ 2 ASN. El script no
+acepta otra red.
 
 Los scripts necesitan Python ≥ 3.11 y `rustfmt`. Sus pruebas
 (`python3 -m unittest discover -s scripts/pruebas`) usan solo datos ficticios marcados

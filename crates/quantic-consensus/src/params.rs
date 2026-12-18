@@ -181,7 +181,8 @@ impl ChainParams {
             coinbase_maturity: 100,
             allow_same_netgroup: false,
             // Datos generados en `lanzamiento/mainnet/` (PENDIENTE(usuario) hasta el plan de
-            // infraestructura). Un binario de producción no arranca sin 3 semillas DNS y 6 fijas.
+            // infraestructura). Un binario de producción no arranca sin 3 semillas DNS y 6 fijas
+            // (`lanzamiento::minimos_semillas`).
             dns_seeds: lanzamiento::mainnet::DNS_SEEDS,
             fixed_seeds: lanzamiento::mainnet::FIXED_SEEDS,
             auxpow_tag: b"QNTCBLK:",

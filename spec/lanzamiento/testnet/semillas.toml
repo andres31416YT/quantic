@@ -4,10 +4,11 @@
 # que valida las reglas y escribe crates/quantic-consensus/src/lanzamiento/testnet/semillas.rs.
 #
 # Reglas (las comprueba el script):
-#   - ≥ 3 [[dns]], con dnssec = true, de operadores distintos y registradores distintos;
-#   - ≥ 6 [[fija]], públicas, puerto 19733, sin repetir;
+#   - ≥ 1 [[dns]], con dnssec = true, de operadores distintos y registradores distintos;
+#   - ≥ 3 [[fija]], públicas, puerto 19733, sin repetir;
 #   - máx. 2 [[fija]] por /16 (IPv4) o /32 (IPv6);
-#   - [[fija]] en ≥ 4 ASN distintos.
+#   - [[fija]] en ≥ 2 ASN distintos.
+#   (Mínimos de testnet, más bajos que los de mainnet: docs/adr/0008-minimos-semillas-testnet.md.)
 #
 # Formato de cada entrada (sin valores reales hasta que el responsable los dé):
 #   [[dns]]

@@ -147,12 +147,15 @@ class Semillas(unittest.TestCase):
             f.write(texto)
         return correr(SEMILLAS, red, "--toml", self.toml, "--out", self.out)
 
-    def base(self, fijas=FIJAS_OK, dnss=None):
+    def base(self, fijas=FIJAS_OK, dnss=None, puerto=19733):
         d = dnss if dnss is not None else [dns(1), dns(2), dns(3)]
-        return "".join(d) + "".join(fija(ip, a) for ip, a in fijas)
+        return "".join(d) + "".join(fija(ip, a, puerto) for ip, a in fijas)
 
-    def falla(self, texto, mensaje):
-        r = self.correr(texto)
+    def mainnet(self, fijas=FIJAS_OK, dnss=None):
+        return self.base(fijas, dnss, puerto=9733)
+
+    def falla(self, texto, mensaje, red="testnet"):
+        r = self.correr(texto, red)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn(mensaje, r.stderr)
         self.assertFalse(os.path.exists(self.out))
@@ -168,9 +171,52 @@ class Semillas(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_minimos_y(self):
-        self.falla(self.base(dnss=[dns(1), dns(2)]), "≥ 3")
-        self.falla(self.base(fijas=FIJAS_OK[:5]), "≥ 6")
+    def pasa(self, texto, red):
+        r = self.correr(texto, red)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.exists(self.out))
+        os.remove(self.out)
+
+    def test_minimos_mainnet(self):
+        # Mainnet no cambia (ADR 0008): 3 DNS, 6 fijas y 4 ASN, ni uno menos.
+        self.pasa(self.mainnet(), "mainnet")
+        self.falla(self.mainnet(dnss=[dns(1), dns(2)]), "se exigen ≥ 3 en mainnet", "mainnet")
+        self.falla(self.mainnet(fijas=FIJAS_OK[:5]), "se exigen ≥ 6 en mainnet", "mainnet")
+        tres_asn = [(ip, 64500 + i % 3) for i, (ip, _) in enumerate(FIJAS_OK)]
+        self.falla(self.mainnet(fijas=tres_asn), "3 ASN; se exigen ≥ 4 en mainnet", "mainnet")
+
+    def test_minimos_testnet(self):
+        # Testnet: 1 DNS, 3 fijas y 2 ASN.
+        minimo = [("8.8.4.1", 64500), ("9.9.9.1", 64501), ("1.0.0.1", 64500)]
+        self.pasa(self.base(fijas=minimo, dnss=[dns(1)]), "testnet")
+        self.falla(self.base(fijas=minimo[:2], dnss=[dns(1)]), "se exigen ≥ 3 en testnet")
+        self.falla(self.base(fijas=minimo, dnss=[]), "se exigen ≥ 1 en testnet")
+        un_asn = [(ip, 64500) for ip, _ in minimo]
+        self.falla(self.base(fijas=un_asn, dnss=[dns(1)]), "1 ASN; se exigen ≥ 2 en testnet")
+        # Lo que basta en testnet no basta en mainnet.
+        mismo = "".join([dns(1)]) + "".join(fija(ip, a, 9733) for ip, a in minimo)
+        self.falla(mismo, "se exigen ≥ 3 en mainnet", "mainnet")
+
+    def test_red_desconocida(self):
+        # Ni regtest, ni mayúsculas, ni otra red: nunca hay mínimos por defecto.
+        with open(self.toml, "w") as f:
+            f.write(self.base())
+        for red in ("regtest", "Mainnet", "signet", ""):
+            r = correr(SEMILLAS, red, "--toml", self.toml, "--out", self.out)
+            self.assertNotEqual(r.returncode, 0, red)
+            self.assertIn("invalid choice", r.stderr)
+            self.assertFalse(os.path.exists(self.out))
+        # Y la validación por dentro tampoco acepta una red sin entrada en MINIMOS.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("semillas_a_rust", SEMILLAS)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        self.assertEqual(m.MINIMOS["mainnet"], {"dns": 3, "fijas": 6, "asn": 4})
+        self.assertEqual(m.MINIMOS["testnet"], {"dns": 1, "fijas": 3, "asn": 2})
+        self.assertEqual(set(m.MINIMOS), {"mainnet", "testnet"})
+        for red in ("regtest", "signet", None):
+            with self.assertRaisesRegex(m.Error, "red desconocida"):
+                m.validar(red, {"dns": [], "fija": []})
 
     def test_dns_distintos_y_con_dnssec(self):
         self.falla(self.base(dnss=[dns(1), dns(2), dns(3, operador="operador 1")]), "operadores repetidos")
@@ -184,9 +230,9 @@ class Semillas(unittest.TestCase):
         f = FIJAS_OK + [("8.8.8.8", 64501), ("::ffff:8.8.9.9", 64502)]
         self.falla(self.base(fijas=f), "más de 2")
 
-    def test_cuatro_asn(self):
-        f = [(ip, 64500 + i % 3) for i, (ip, _) in enumerate(FIJAS_OK)]
-        self.falla(self.base(fijas=f), "3 ASN")
+    def test_dos_asn_en_testnet(self):
+        f = [(ip, 64500) for ip, _ in FIJAS_OK]
+        self.falla(self.base(fijas=f), "1 ASN")
 
     def test_direcciones(self):
         self.falla(self.base(fijas=FIJAS_OK[:5] + [("10.0.0.1", 64503)]), "no es una dirección pública")
