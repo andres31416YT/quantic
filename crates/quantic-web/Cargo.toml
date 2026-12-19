@@ -1,0 +1,22 @@
+[package]
+name = "quantic-web"
+description = "Piezas comunes de los servicios web de testnet (faucet): red, RPC por loopback, límite de peticiones y cabeceras"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

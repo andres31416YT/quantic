@@ -57,6 +57,8 @@ jobs:
       # Exportador de monitoreo contra un nodo regtest efímero (127.0.0.1).
       - run: cargo build -p quantic-node
       - run: python3 -m unittest discover -s monitoreo/pruebas -v
+      # Prueba de trabajo del faucet que corre en el navegador.
+      - run: node --test faucet/pruebas/pow.test.mjs
       # Vectores ACVP/Wycheproof y prueba diferencial con las dos implementaciones de ML-DSA.
       - run: cargo test --release -p quantic-crypto --features dual-verify
   integration:

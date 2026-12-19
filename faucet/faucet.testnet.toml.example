@@ -1,0 +1,29 @@
+# Faucet de testnet (docs/faucet.md). Sus monedas no tienen valor.
+# testnet NO está lanzada: hasta entonces solo se puede probar con red = "regtest".
+
+frase_archivo = "/etc/quantic-faucet/frase"   # 0600; o la variable QUANTIC_FAUCET_FRASE
+estado        = "/var/lib/quantic-faucet"     # topes; si la borra, los topes empiezan de cero
+
+# Topes, en QTIC de prueba.
+monto              = "1"       # cada envío
+tope_diario        = "100"     # total en 24 h
+reserva_minima     = "10"      # lo que siempre queda
+horas_entre_envios = 24        # por dirección y por IP; mínimo 24
+
+captcha            = true      # false solo en regtest
+captcha_bits       = 20        # prueba de trabajo del navegador: unos segundos
+
+[servidor]
+red = "testnet"                      # testnet o regtest; mainnet no arranca
+
+# El faucet habla HTTP sin cifrar: déjelo en loopback detrás de un proxy con TLS.
+escuchar       = "127.0.0.1:8080"
+# true SOLO detrás de un proxy en esta máquina que agregue la IP real a X-Forwarded-For. Sin
+# esto, todos los visitantes del proxy cuentan como una sola IP.
+ip_de_cabecera = false
+peticiones_por_minuto = 10           # por IP
+
+# Nodo: en esta máquina o por un túnel SSH. Usuario de rpcauth con solo los métodos de la guía.
+rpc                    = "http://127.0.0.1:19734"
+rpc_usuario            = "faucet"
+rpc_contrasena_archivo = "/etc/quantic-faucet/rpc"     # 0600
