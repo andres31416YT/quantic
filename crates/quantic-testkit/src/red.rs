@@ -67,7 +67,14 @@ impl Drop for Nodo {
 }
 
 impl Nodo {
-    async fn arrancar(bin: &Path, dir: &Path, p2p_port: u16, connect: u16, extra: &str) -> Self {
+    /// Un nodo suelto que solo se conecta a `127.0.0.1:connect`.
+    pub async fn arrancar(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        connect: u16,
+        extra: &str,
+    ) -> Self {
         std::fs::create_dir_all(dir).unwrap();
         let rpc_port = puerto_libre();
         let cfg = dir.join("q.toml");
