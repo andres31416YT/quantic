@@ -70,3 +70,46 @@ fn no_escribe_ni_sin_permisos() {
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o700)).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// En testnet el nodo avisa por stderr que sus monedas no valen nada; en mainnet y regtest, no.
+/// No arranca ninguna red: `--verificar-lanzamiento` solo imprime, y el arranque se corta por una
+/// `mining_address` inválida, antes de crear la carpeta o abrir un puerto.
+#[test]
+fn aviso_de_testnet_sin_valor() {
+    let dir = tmp("aviso");
+    let datadir = dir.join("no-existe");
+    let cfg = dir.join("q.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "datadir = '{}'\nmining_address = 'mala'\n",
+            datadir.display()
+        ),
+    )
+    .unwrap();
+    for (red, esperado) in [("testnet", 1), ("mainnet", 0), ("regtest", 0)] {
+        for extra in [&["--verificar-lanzamiento"][..], &[]] {
+            let o = Command::new(env!("CARGO_BIN_EXE_quanticd"))
+                .arg("--config")
+                .arg(&cfg)
+                .args(["--network", red])
+                .args(extra)
+                .env_remove("RUST_LOG")
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert_eq!(
+                err.matches(quantic_wallet::AVISO_TESTNET).count(),
+                esperado,
+                "{red} {extra:?}: {err}"
+            );
+            assert!(!out.contains("NO TIENEN VALOR"), "{red}: {out}");
+            if extra.is_empty() {
+                assert_eq!(o.status.code(), Some(1), "{red}: {err}");
+            }
+        }
+    }
+    assert!(!datadir.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

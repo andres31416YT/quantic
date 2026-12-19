@@ -166,6 +166,14 @@ fn check_launch(params: &ChainParams, production: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// En testnet, avisa por stderr que sus monedas no valen nada (siempre visible: no depende de
+/// `RUST_LOG`). Solo texto.
+fn avisar_red(params: &ChainParams) {
+    if params.network == quantic_consensus::Network::Testnet {
+        eprintln!("{}", quantic_wallet::AVISO_TESTNET);
+    }
+}
+
 /// Espera Ctrl-C o SIGTERM (`docker stop`).
 async fn shutdown_signal() {
     #[cfg(unix)]
@@ -262,6 +270,7 @@ async fn main() -> anyhow::Result<()> {
         // Antes de tocar nada: solo lee parámetros compilados y los imprime.
         let params = ChainParams::from_name(&cfg.network)
             .ok_or_else(|| anyhow::anyhow!("red desconocida: {}", cfg.network))?;
+        avisar_red(&params);
         let hora = (!args.ya_arrancada).then(unix_now);
         let ok = print_launch_checks(&params, hora, &mut std::io::stdout().lock())?;
         std::process::exit(if ok { 0 } else { 1 });
@@ -274,6 +283,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.network
         )
     })?;
+    avisar_red(&params);
     // Desde aquí `cfg.datadir` es la carpeta de la red (`<datadir>/testnet`, …).
     let endpoints = cfg.for_network(&params)?;
     if params.network == quantic_consensus::Network::Mainnet && !cfg!(feature = "production") {

@@ -380,7 +380,8 @@ struct CarteraArgs {
 }
 
 /// Red pedida: `--network`, o la del `--hrp` (para que `address --hrp rqt` siga sirviendo sola),
-/// o mainnet. Si las dos están y no coinciden, falla.
+/// o mainnet. Si las dos están y no coinciden, falla. En testnet avisa por stderr que sus monedas
+/// no valen nada; stdout no cambia.
 fn pick_network(network: Option<&str>, hrp: Option<&str>) -> anyhow::Result<ChainParams> {
     let by_name = match network {
         Some(n) => Some(ChainParams::from_name(n).ok_or_else(|| {
@@ -398,16 +399,20 @@ fn pick_network(network: Option<&str>, hrp: Option<&str>) -> anyhow::Result<Chai
         ),
         None => None,
     };
-    match (by_name, by_hrp) {
+    let params = match (by_name, by_hrp) {
         (Some(a), Some(b)) if a.network != b.network => anyhow::bail!(
             "--hrp {} es de {}, pero --network es {}",
             b.hrp,
             b.network.name(),
             a.network.name()
         ),
-        (Some(p), _) | (None, Some(p)) => Ok(p),
-        (None, None) => Ok(ChainParams::mainnet()),
+        (Some(p), _) | (None, Some(p)) => p,
+        (None, None) => ChainParams::mainnet(),
+    };
+    if params.network == Network::Testnet {
+        eprintln!("{}", quantic_wallet::AVISO_TESTNET);
     }
+    Ok(params)
 }
 
 /// Parámetros de `rpc`: cada uno se lee como JSON (números, `true`, listas…) y, si no es JSON

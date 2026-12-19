@@ -6,6 +6,9 @@ con Bitcoin, modelo UTXO y firmas híbridas Schnorr + ML-DSA-87.
 
 > Estado: **pre-alfa**. No usar con fondos reales. Ver `SECURITY.md`.
 
+> **Testnet sin valor.** Las monedas de testnet no tienen valor y la red puede reiniciarse sin
+> conservarlas. Si alguien se las quiere vender, es una estafa. Ver [`docs/testnet.md`](docs/testnet.md).
+
 ## Estado de las redes
 
 | Red | Estado | Qué falta |

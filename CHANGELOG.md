@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Aviso de testnet sin valor.** `quanticd` y `quantic-cli` muestran por stderr, cuando la red es
+  testnet, que sus monedas no tienen valor y que la red puede reiniciarse. Es solo texto: stdout y
+  el comportamiento no cambian, y en mainnet y regtest no aparece. También en el README y en
+  [`docs/testnet.md`](docs/testnet.md), que ahora explica qué es testnet, cómo correr un nodo,
+  cómo monitorearlo y que sus 7 llaves de custodio nunca se reutilizan en mainnet. Génesis,
+  custodios y semillas siguen `PENDIENTE(usuario)`.
 - **Monitoreo externo con Prometheus y Grafana** ([`docs/monitoreo.md`](docs/monitoreo.md),
   carpeta `monitoreo/`). `exportador.py` corre fuera del nodo (solo biblioteca estándar de
   Python) y lee su RPC con un usuario de `rpcauth` limitado a seis métodos de lectura. Solo se
