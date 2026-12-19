@@ -318,3 +318,55 @@ fn address_dice_si_consulto_al_nodo() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// En testnet la cartera avisa por stderr que las monedas no valen nada; en mainnet y regtest, no.
+/// stdout no cambia. Sin cookie no hay nodo al que conectarse.
+#[test]
+fn aviso_de_testnet_sin_valor() {
+    let d = carpeta("aviso");
+    for (red, esperado) in [("testnet", 1), ("mainnet", 0), ("regtest", 0)] {
+        for orden in [
+            &["rpc", "getblockchaininfo"][..],
+            &["saldo", "--frase-del-entorno-para-pruebas"],
+        ] {
+            let o = cli()
+                .args(["--network", red, "--datadir"])
+                .arg(&d)
+                .args(orden)
+                .output()
+                .unwrap();
+            let (out, err) = texto(&o);
+            assert!(!o.status.success(), "{red} {orden:?}");
+            assert_eq!(
+                err.matches(quantic_wallet::AVISO_TESTNET).count(),
+                esperado,
+                "{red} {orden:?}: {err}"
+            );
+            assert!(out.is_empty(), "{red} {orden:?}: {out}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// También cuando la red sale de `--hrp`; la dirección sigue sola en stdout.
+#[cfg(unix)]
+#[test]
+fn aviso_de_testnet_al_dar_una_direccion() {
+    for (hrp, esperado) in [("tqt", 1), ("qt", 0), ("rqt", 0)] {
+        let o = cli()
+            .env("QUANTIC_MNEMONIC", FRASE)
+            .args(["address", "--hrp", hrp, "--sin-nodo"])
+            .arg("--frase-del-entorno-para-pruebas")
+            .output()
+            .unwrap();
+        let (out, err) = texto(&o);
+        assert!(o.status.success(), "{err}");
+        assert_eq!(
+            err.matches(quantic_wallet::AVISO_TESTNET).count(),
+            esperado,
+            "{hrp}: {err}"
+        );
+        assert!(out.starts_with(&format!("{hrp}1")), "{out}");
+        assert_eq!(out.lines().count(), 1, "{out}");
+    }
+}

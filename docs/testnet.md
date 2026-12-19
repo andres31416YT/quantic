@@ -1,5 +1,10 @@
 # Testnet pública (borrador)
 
+> **Testnet sin valor.** Las monedas de testnet (`tqt1…`) **no tienen valor** y nunca lo van a
+> tener. No se compran, no se venden y no se cambian por QTIC de mainnet. La red puede reiniciarse
+> desde cero, y entonces se pierden ([§4](#4-política-de-reinicio)). Si alguien se las quiere
+> vender, es una estafa.
+
 **Estado: borrador.** Describe la fase 1 de la hoja de ruta (`especificacion-repositorio.md`).
 No crea el génesis de testnet ni cambia `params.rs`. Hoy `genesis()` devuelve `None` para
 testnet y el nodo corre sin cadena. El génesis se crea en su propia ceremonia
@@ -7,6 +12,64 @@ testnet y el nodo corre sin cadena. El génesis se crea en su propia ceremonia
 
 **Puerta de entrada:** la de la fase 0, es decir auditoría externa de `crypto`, `script`,
 `consensus` y `chainstate` sin hallazgos críticos abiertos ([`audit-scope.md`](audit-scope.md)).
+
+## Qué es
+
+Testnet es la red pública de ensayo: las mismas reglas que mainnet, para encontrar fallas antes de
+que haya algo que perder. Sirve para probar nodos, carteras, minería fusionada y capas 2, y para
+ensayar la ceremonia y los checkpoints. Al principio la mina un minero propio del proyecto, así que
+es **fácil de atacar**, y eso se acepta porque no protege nada ([ADR 0009](adr/0009-mineria-testnet.md)).
+
+`quanticd` y `quantic-cli` muestran un aviso por stderr cada vez que la red es testnet.
+
+**Todavía no está lanzada.** Falta, y lo decide el responsable del proyecto:
+
+| Dato | Estado |
+|---|---|
+| Génesis (hora, mensaje e id) | `PENDIENTE(usuario)` |
+| 7 custodios de prueba | `PENDIENTE(usuario)` |
+| Semillas DNS y direcciones fijas | `PENDIENTE(usuario)` |
+
+## Correr un nodo
+
+**Hoy no arranca**: un binario de producción se niega mientras falte algo de la tabla, y dice qué.
+Cuando testnet esté lanzada:
+
+```sh
+cargo build --release -p quantic-node -p quantic-cli --features quantic-node/production
+cp config/testnet.toml.example testnet.toml            # los predeterminados son seguros
+target/release/quanticd --network testnet --verificar-lanzamiento --ya-arrancada   # tiene que salir con 0
+target/release/quanticd --config testnet.toml
+target/release/quantic-cli --network testnet rpc getblockchaininfo
+```
+
+- P2P en el puerto 19733; ábralo en el cortafuegos si quiere aceptar conexiones entrantes.
+- RPC en `127.0.0.1:19734`. **No lo abra**: no va cifrado. Desde otra máquina, por túnel SSH.
+- Datos en `~/.quantic/testnet/`, separados de los de mainnet.
+- Use una frase nueva, **solo para testnet**. Nunca la de una cartera con fondos reales.
+
+Para probar hoy mismo, use regtest ([`regtest.md`](regtest.md)). Servidores, systemd y Docker:
+[`despliegue.md`](despliegue.md).
+
+## Conectarse al monitoreo
+
+Cada operador monitorea su propio nodo con el exportador de Prometheus, el panel de Grafana y las
+alertas de ejemplo de [`monitoreo.md`](monitoreo.md). Para testnet, el RPC es `127.0.0.1:19734`:
+
+```sh
+monitoreo/exportador.py --rpc 127.0.0.1:19734 --usuario monitoreo \
+  --contrasena-archivo /etc/quantic/rpc-monitoreo
+```
+
+Si el nodo está en otra máquina, se llega por túnel SSH; nunca abriendo el RPC. Todavía no hay un
+panel público de testnet. Qué señales se vigilan en toda la red: [§3](#3-qué-se-monitorea).
+
+## Las llaves de custodio son de prueba
+
+Las 7 llaves que firman los checkpoints de testnet **son de prueba y nunca se reutilizan en
+mainnet**: ni las llaves, ni las frases, ni el equipo donde se generaron. Las de mainnet salen de
+otra ceremonia, sin conexión y con llaves nuevas ([`ceremonia-genesis.md`](ceremonia-genesis.md),
+[ADR 0009](adr/0009-mineria-testnet.md)).
 
 ## 1. Parámetros
 
@@ -25,8 +88,8 @@ en testnet tiene que valer para mainnet.
 
 Lo que hay que llenar antes de lanzar (en un PR aparte, con autorización):
 
-- **Génesis:** hora y mensaje, con la ceremonia de testnet.
-- **Custodios de prueba:** 7 llaves con `quantic-ckp`. Sin ellas, el umbral 5 hace imposible
+- **Génesis:** hora y mensaje, con la ceremonia de testnet. `PENDIENTE(usuario)`.
+- **Custodios de prueba:** 7 llaves con `quantic-ckp`. `PENDIENTE(usuario)`. Sin ellas, el umbral 5 hace imposible
   cualquier checkpoint y esa defensa no se prueba. Los criterios de S4 se relajan (pueden ser
   miembros del proyecto), pero se sigue el procedimiento completo para ensayarlo.
 - **Semillas:** al menos 1 semilla DNS con DNSSEC **y** 3 direcciones fijas en 2 ASN (mainnet
