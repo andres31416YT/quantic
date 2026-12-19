@@ -24,6 +24,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Pruebas de carga y spam** en la red regtest de 4 nodos, con informe
+  ([`docs/pruebas-red.md`](docs/pruebas-red.md)): bloques llenos de 4 MB, spam con tarifa mínima y
+  con muchas firmas, un par que manda transacciones inválidas y la mempool llena. El generador,
+  `quantic_testkit::carga`, parte de una semilla y corre la misma carga contra `bitcoind`.
 - **Pruebas de particiones y reorganizaciones** en una red regtest de 4 nodos sin Docker
   ([`docs/regtest.md`](docs/regtest.md)): converge a la cadena de más trabajo, 20 bloques se
   deshacen y 21 activan el modo seguro con su alerta, y un doble gasto de la cadena perdida no queda

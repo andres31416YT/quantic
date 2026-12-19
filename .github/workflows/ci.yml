@@ -106,6 +106,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p quantic-node --test reorg_red -- --ignored
+      # Versión corta de la carga y el spam; la larga se corre a mano (docs/pruebas-red.md).
+      - run: cargo test -p quantic-node --test carga_red -- --ignored --nocapture
   simulacion:
     runs-on: ubuntu-24.04
     steps:
