@@ -24,6 +24,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Cartera web de testnet** ([`docs/cartera-web.md`](docs/cartera-web.md), carpeta `cartera-web/`).
+  Crear, restaurar, recibir con QR y enviar. La cartera de `quantic-cli` corre en el navegador
+  compilada a WebAssembly: la frase y las llaves no salen de ahí, y se guardan cifradas (Argon2id y
+  XChaCha20-Poly1305). El servidor solo reenvía al nodo seis métodos con parámetros comprobados.
+  Mainnet bloqueada. Dependencias nuevas, con versión exacta: `argon2` y `qrcodegen`.
+- `quantic_cli::cartera::Nodo`: la cartera ya no depende del cliente RPC, solo de quién contesta.
 - **Faucet web de testnet** ([`docs/faucet.md`](docs/faucet.md), carpeta `faucet/`). Servicio aparte
   del nodo, que le habla por loopback con un usuario RPC limitado a seis métodos. No arranca en
   mainnet y solo acepta direcciones de su red. Monto fijo, un envío por dirección y por IP cada 24 h,

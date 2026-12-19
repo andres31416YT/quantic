@@ -59,6 +59,14 @@ jobs:
       - run: python3 -m unittest discover -s monitoreo/pruebas -v
       # Prueba de trabajo del faucet que corre en el navegador.
       - run: node --test faucet/pruebas/pow.test.mjs
+      # Cartera web: se compila a WebAssembly y se usa en Firefox sin interfaz (viene en la imagen,
+      # con geckodriver) contra un nodo regtest efímero (127.0.0.1).
+      - name: cartera web (WebAssembly y Firefox)
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash cartera-web/compilar.sh
+          cargo build -p quantic-cli -p quantic-cartera-web
+          python3 -m unittest discover -s cartera-web/pruebas -v
       # Vectores ACVP/Wycheproof y prueba diferencial con las dos implementaciones de ML-DSA.
       - run: cargo test --release -p quantic-crypto --features dual-verify
   integration:

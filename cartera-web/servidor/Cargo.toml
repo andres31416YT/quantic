@@ -1,0 +1,31 @@
+[package]
+name = "quantic-cartera-web"
+description = "Servidor de la cartera web de testnet: entrega la página y reenvía consultas y tx firmadas al nodo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+quantic-wallet.workspace = true
+quantic-web.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+quantic-cartera-nucleo = { path = "../nucleo", version = "0.1.0" }
+hex.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

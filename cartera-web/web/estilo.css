@@ -1,0 +1,28 @@
+:root { color-scheme: light dark; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 38rem; margin: 0 auto; padding: 2rem 1rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; margin-top: 2rem; }
+[hidden] { display: none !important; }
+.aviso { border: 2px solid #b45309; border-radius: .5rem; padding: .75rem 1rem; }
+label { display: block; margin: .75rem 0 .25rem; }
+input, textarea { box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; }
+button { margin: .75rem .5rem 0 0; padding: .6rem 1.1rem; font: inherit; border: 1px solid #1d4ed8;
+  border-radius: .4rem; background: #1d4ed8; color: #fff; cursor: pointer; }
+button.segundo { background: transparent; color: inherit; border-color: currentColor; }
+button.peligro { background: transparent; color: light-dark(#b91c1c, #f87171);
+  border-color: currentColor; }
+button:disabled { opacity: .5; cursor: default; }
+.mono { font-family: ui-monospace, monospace; font-size: .9rem; overflow-wrap: anywhere; }
+.saldo { font-size: 1.8rem; margin: 0; }
+.nota { font-size: .875rem; opacity: .8; }
+#mensaje { min-height: 1.5rem; overflow-wrap: anywhere; }
+#mensaje.error { color: light-dark(#b91c1c, #f87171); }
+#palabras { columns: 2; font-family: ui-monospace, monospace; }
+#qr { width: 14rem; height: 14rem; image-rendering: pixelated; }
+#movimientos { list-style: none; padding: 0; }
+#movimientos li { padding: .5rem 0; border-top: 1px solid #8886; overflow-wrap: anywhere; }
+dialog { max-width: 32rem; border: 1px solid #8888; border-radius: .6rem; padding: 1rem 1.5rem; }
+dialog::backdrop { background: #0009; }
+dt { font-size: .875rem; opacity: .8; }
+dd { margin: 0 0 .6rem; }

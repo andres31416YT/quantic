@@ -194,6 +194,12 @@ impl Rpc {
     }
 }
 
+impl crate::cartera::Nodo for Rpc {
+    async fn call(&self, method: &str, params: Vec<Value>) -> anyhow::Result<Value> {
+        Rpc::call(self, method, params).await
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

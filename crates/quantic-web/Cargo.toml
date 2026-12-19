@@ -1,6 +1,6 @@
 [package]
 name = "quantic-web"
-description = "Piezas comunes de los servicios web de testnet (faucet): red, RPC por loopback, límite de peticiones y cabeceras"
+description = "Piezas comunes de los servicios web de testnet (faucet y cartera): red, RPC por loopback, límite de peticiones y cabeceras"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

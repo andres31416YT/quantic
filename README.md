@@ -36,6 +36,7 @@ que la lista salga completa, un binario de producción no arranca testnet ni mai
 | `docker/` | Imagen reproducible del nodo, red regtest de 4 nodos y archivos de testnet y mainnet |
 | `monitoreo/` | Exportador Prometheus externo al nodo, alertas de ejemplo y panel de Grafana ([`docs/monitoreo.md`](docs/monitoreo.md)) |
 | `faucet/` | Faucet web de testnet y regtest, fuera del nodo ([`docs/faucet.md`](docs/faucet.md)) |
+| `cartera-web/` | Cartera web de testnet y regtest: las llaves no salen del navegador ([`docs/cartera-web.md`](docs/cartera-web.md)) |
 | `scripts/` | Utilidades de desarrollo, verificación y publicación |
 
 ## Requisitos

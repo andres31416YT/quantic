@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartera de testnet · Quantic</title>
+<link rel="stylesheet" href="estilo.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <h1>Cartera de Quantic <span id="red"></span></h1>
+  <p class="aviso" role="note"><strong>Solo monedas de prueba, sin valor.</strong> Esta cartera no
+  funciona en mainnet. Nunca escriba aquí la frase de una cartera con fondos reales.</p>
+  <p id="mensaje" role="status"></p>
+
+  <section id="inicio" hidden>
+    <button id="ir-crear">Crear cartera</button>
+    <button id="ir-restaurar" class="segundo">Restaurar con mi frase</button>
+  </section>
+
+  <section id="anotar" hidden>
+    <h2>Anote su frase</h2>
+    <p>Son 24 palabras, en orden. Escríbalas <strong>en papel</strong>: quien las tenga controla la
+    cartera y, si las pierde, nadie puede recuperarla. No les saque fotos ni las copie.</p>
+    <ol id="palabras"></ol>
+    <button id="ir-comprobar">Ya las anoté</button>
+    <button class="segundo volver">Cancelar</button>
+  </section>
+
+  <form id="comprobar" hidden>
+    <h2>Compruebe su papel</h2>
+    <div id="pedidas"></div>
+    <button>Comprobar</button>
+    <button type="button" class="segundo volver">Cancelar</button>
+  </form>
+
+  <form id="restaurar" hidden>
+    <h2>Restaurar</h2>
+    <label for="frase">Sus 24 palabras</label>
+    <textarea id="frase" rows="4" required autocomplete="off" autocapitalize="none"
+      spellcheck="false"></textarea>
+    <details>
+      <summary>Mi cartera tiene además una contraseña BIP-39</summary>
+      <label for="bip39">Contraseña BIP-39</label>
+      <input id="bip39" type="password" autocomplete="off">
+    </details>
+    <button>Continuar</button>
+    <button type="button" class="segundo volver">Cancelar</button>
+  </form>
+
+  <form id="proteger" hidden>
+    <h2>Elija una contraseña</h2>
+    <p>Cifra su frase en este navegador. Si la olvida, puede restaurar con las 24 palabras.</p>
+    <label for="nueva">Contraseña (12 caracteres o más)</label>
+    <input id="nueva" type="password" required minlength="12" autocomplete="new-password">
+    <label for="repetida">Repítala</label>
+    <input id="repetida" type="password" required autocomplete="new-password">
+    <button>Guardar y abrir</button>
+    <button type="button" class="segundo volver">Cancelar</button>
+  </form>
+
+  <form id="abrir" hidden>
+    <h2>Abrir la cartera</h2>
+    <label for="contrasena">Contraseña</label>
+    <input id="contrasena" type="password" required autocomplete="current-password">
+    <button>Abrir</button>
+    <button type="button" class="peligro borrar">Borrar de este navegador</button>
+  </form>
+
+  <section id="cartera" hidden>
+    <h2>Saldo</h2>
+    <p class="saldo"><span id="confirmado">—</span> QTIC</p>
+    <p class="nota">Sin confirmar: <span id="sin-confirmar">—</span> · Minado sin madurar:
+      <span id="inmaduro">—</span></p>
+    <button id="actualizar" class="segundo">Actualizar</button>
+    <button id="bloquear" class="segundo">Bloquear</button>
+
+    <h2>Recibir</h2>
+    <canvas id="qr" role="img" aria-label="Código QR de su dirección"></canvas>
+    <p id="direccion" class="mono"></p>
+    <p class="nota">Después de cada cobro se muestra una dirección nueva.</p>
+
+    <h2>Enviar</h2>
+    <form id="enviar">
+      <label for="destino">Dirección de destino</label>
+      <input id="destino" class="mono" required maxlength="120" autocomplete="off"
+        autocapitalize="none" spellcheck="false">
+      <label for="monto">Monto en QTIC</label>
+      <input id="monto" required inputmode="decimal" autocomplete="off" placeholder="1.5">
+      <button>Revisar envío</button>
+    </form>
+
+    <h2>Movimientos</h2>
+    <ul id="movimientos"></ul>
+
+    <button class="peligro borrar">Borrar de este navegador</button>
+  </section>
+
+  <dialog id="revisar" aria-labelledby="titulo-revisar">
+    <h2 id="titulo-revisar">Revise antes de enviar</h2>
+    <dl>
+      <dt>Red</dt><dd id="r-red"></dd>
+      <dt>Destino</dt><dd id="r-destino" class="mono"></dd>
+      <dt>Monto</dt><dd><span id="r-monto"></span> QTIC</dd>
+      <dt>Comisión</dt><dd><span id="r-tarifa"></span> QTIC (<span id="r-tasa"></span> quanta/vB)</dd>
+      <dt>Total que sale</dt><dd><strong><span id="r-total"></span> QTIC</strong></dd>
+    </dl>
+    <p>Un envío no se puede deshacer.</p>
+    <button id="confirmar">Confirmar y enviar</button>
+    <button id="cancelar" class="segundo">Cancelar</button>
+  </dialog>
+
+  <dialog id="seguro" aria-labelledby="titulo-seguro">
+    <h2 id="titulo-seguro">Borrar la cartera</h2>
+    <p>Se borra de este navegador. <strong>Sin sus 24 palabras no podrá recuperarla.</strong></p>
+    <form id="borrar">
+      <label for="escriba">Escriba BORRAR para confirmar</label>
+      <input id="escriba" autocomplete="off">
+      <button class="peligro">Borrar</button>
+      <button type="button" id="no-borrar" class="segundo">Cancelar</button>
+    </form>
+  </dialog>
+</main>
+</body>
+</html>

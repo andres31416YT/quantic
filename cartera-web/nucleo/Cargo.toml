@@ -1,0 +1,33 @@
+[package]
+name = "quantic-cartera-nucleo"
+description = "Núcleo de la cartera web: la cartera de quantic-cli en WebAssembly, con la frase cifrada en el navegador"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+quantic-crypto.workspace = true
+quantic-wallet.workspace = true
+anyhow.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+hex.workspace = true
+qrcodegen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+# Entropía de `crypto.getRandomValues`: el mismo `quantic_crypto::rng`, sin tocarlo.
+getrandom = { workspace = true, features = ["wasm_js"] }
+
+[lints]
+workspace = true
