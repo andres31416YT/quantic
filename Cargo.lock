@@ -3122,6 +3122,7 @@ dependencies = [
  "quantic-primitives",
  "quantic-rpc",
  "quantic-storage",
+ "quantic-testkit",
  "quantic-wallet",
  "ruint",
  "serde",

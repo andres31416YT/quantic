@@ -24,6 +24,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Encabezado de lote L2** ([`docs/l2/diseno-encabezado-lote.md`](docs/l2/diseno-encabezado-lote.md),
+  enlazado desde QIP-0003): qué resumen los 32 B de la extensión `0x0002`. 188 B de largo fijo
+  (versión, federación, número, raíz del estado, raíz de las transacciones, lote anterior) y
+  SHA3-256 con la etiqueta nueva `QTC-L2-BATCH-v1`. El tipo vive en
+  `quantic_testkit::lote_l2`; el consenso y el nodo no lo usan. Vectores en
+  `spec/vectors/lote_l2.json` con generador independiente, y demo en regtest
+  `demo_lote_l2_publicado_y_verificado`.
 - **ADR 0009: minería de testnet** ([`docs/adr/0009-mineria-testnet.md`](docs/adr/0009-mineria-testnet.md)).
   La mina desde el lanzamiento un minero propio (el pool de prueba de
   `scripts/regtest-4-nodos.sh`, adaptado a plantillas reales de testnet4); los pools reales de

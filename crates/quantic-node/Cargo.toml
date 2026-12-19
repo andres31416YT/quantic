@@ -36,6 +36,7 @@ ruint.workspace = true
 [dev-dependencies]
 quantic-storage.workspace = true
 quantic-cli.workspace = true
+quantic-testkit.workspace = true
 base64.workspace = true
 
 [features]

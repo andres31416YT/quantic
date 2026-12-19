@@ -129,6 +129,35 @@ fn vectores_de_extensiones() {
     }
 }
 
+/// Encabezado de lote L2 y su raíz (QIP-0003; no es consenso).
+#[test]
+fn vectores_de_lote_l2() {
+    use quantic_primitives::Hash48;
+    use quantic_testkit::lote_l2::{EncabezadoLote, lote_de_prueba};
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../spec/vectors/lote_l2.json")).unwrap();
+    let casos = v["casos"].as_array().unwrap();
+    assert!(casos.len() >= 8);
+    for (i, c) in casos.iter().enumerate() {
+        let nombre = c["nombre"].as_str().unwrap();
+        let campo = |k: &str| hex::decode(c[k].as_str().unwrap()).unwrap();
+        let h48 = |k: &str| Hash48(campo(k).try_into().unwrap());
+        let e = EncabezadoLote {
+            version: c["version"].as_u64().unwrap().try_into().unwrap(),
+            federacion: h48("federacion"),
+            numero: c["numero"].as_str().unwrap().parse().unwrap(),
+            raiz_estado: h48("raiz_estado"),
+            raiz_txs: h48("raiz_txs"),
+            anterior: campo("anterior").try_into().unwrap(),
+        };
+        assert_eq!(e.to_bytes().as_slice(), campo("hex"), "{nombre}");
+        assert_eq!(e.raiz().as_slice(), campo("raiz"), "{nombre}");
+        if i == 0 {
+            assert_eq!(e, lote_de_prueba());
+        }
+    }
+}
+
 /// C24 (L2-5): sighash de versión 1 (`QTC-SIGHASH-v1`) y ≥ 2 (`QTC-SH-EXT-v1`, con las
 /// extensiones), y firmas reales que no valen en el otro dominio.
 #[test]
