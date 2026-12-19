@@ -67,7 +67,14 @@ impl Drop for Nodo {
 }
 
 impl Nodo {
-    async fn arrancar(bin: &Path, dir: &Path, p2p_port: u16, connect: u16, extra: &str) -> Self {
+    /// Un nodo suelto que solo se conecta a `127.0.0.1:connect`.
+    pub async fn arrancar(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        connect: u16,
+        extra: &str,
+    ) -> Self {
         std::fs::create_dir_all(dir).unwrap();
         let rpc_port = puerto_libre();
         let cfg = dir.join("q.toml");
@@ -81,18 +88,60 @@ impl Nodo {
             ),
         )
         .unwrap();
-        let mut child = Command::new(bin)
-            .arg("--config")
-            .arg(&cfg)
+        let mut orden = Command::new(bin);
+        orden.arg("--config").arg(&cfg);
+        let cookie = dir.join("datos").join("regtest").join(".cookie");
+        Self::lanzar(orden, &cookie, p2p_port, rpc_port, Rpc::new).await
+    }
+
+    /// Lo mismo con un `bitcoind` regtest, para comparar la misma carga en las dos cadenas.
+    /// `extra`: opciones de su línea de órdenes.
+    pub async fn arrancar_bitcoind(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        connect: u16,
+        extra: &[&str],
+    ) -> Self {
+        std::fs::create_dir_all(dir).unwrap();
+        let rpc_port = puerto_libre();
+        let mut orden = Command::new(bin);
+        orden
+            .arg("-regtest")
+            .arg(format!("-datadir={}", dir.display()))
+            .args(["-listen=1", "-dnsseed=0", "-fixedseeds=0", "-discover=0"])
+            .args(["-listenonion=0", "-natpmp=0", "-printtoconsole=0"])
+            .arg(format!("-bind=127.0.0.1:{p2p_port}"))
+            .arg(format!("-connect=127.0.0.1:{connect}"))
+            .args(["-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1"])
+            .arg(format!("-rpcport={rpc_port}"))
+            .args(extra);
+        let cookie = dir.join("regtest").join(".cookie");
+        let cliente = |url: String, t: String| {
+            let (u, c) = t.split_once(':').unwrap();
+            Rpc::con_usuario(url, u.into(), c.to_string().into()).unwrap()
+        };
+        Self::lanzar(orden, &cookie, p2p_port, rpc_port, cliente).await
+    }
+
+    /// Lanza el proceso y espera a que el RPC responda con la credencial de su cookie.
+    async fn lanzar(
+        mut orden: Command,
+        cookie: &Path,
+        p2p_port: u16,
+        rpc_port: u16,
+        cliente: impl Fn(String, String) -> Rpc,
+    ) -> Self {
+        let mut child = orden
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let cookie = dir.join("datos").join("regtest").join(".cookie");
         let inicio = Instant::now();
         let rpc = loop {
-            if let Ok(t) = std::fs::read_to_string(&cookie) {
-                let r = Rpc::new(format!("http://127.0.0.1:{rpc_port}"), t.trim().into());
+            let t = std::fs::read_to_string(cookie).unwrap_or_default();
+            if !t.trim().is_empty() {
+                let r = cliente(format!("http://127.0.0.1:{rpc_port}"), t.trim().into());
                 if r.call("getblockchaininfo", vec![]).await.is_ok() {
                     break r;
                 }
@@ -187,6 +236,16 @@ impl Red {
     /// Arranca los 4 nodos con `quanticd` en `bin` y espera a que el anillo esté conectado.
     /// `extra`: líneas que se agregan a la configuración de todos.
     pub async fn arrancar(bin: &str, nombre: &str, extra: &str) -> Self {
+        let bin = Path::new(bin);
+        Self::arrancar_con(nombre, async |dir: &Path, p2p, connect| {
+            Nodo::arrancar(bin, dir, p2p, connect, extra).await
+        })
+        .await
+    }
+
+    /// La misma red, con los nodos que arranque `nodo(carpeta, puerto P2P, puerto al que se
+    /// conecta)`.
+    pub async fn arrancar_con(nombre: &str, nodo: impl AsyncFn(&Path, u16, u16) -> Nodo) -> Self {
         let dir = Carpeta(
             std::env::temp_dir().join(format!("quantic-red-{nombre}-{}", std::process::id())),
         );
@@ -210,7 +269,7 @@ impl Red {
                 estado.clone(),
             ));
             let d = dir.0.join(format!("n{i}"));
-            nodos.push(Nodo::arrancar(Path::new(bin), &d, p2p[i], entrada, extra).await);
+            nodos.push(nodo(&d, p2p[i], entrada).await);
         }
         // Los puentes de adentro viven lo que la red.
         tokio::spawn(async move { siempre.closed().await });
