@@ -18,6 +18,8 @@ members = [
     "crates/quantic-ckp",
     "crates/quantic-web",
     "faucet",
+    "cartera-web/nucleo",
+    "cartera-web/servidor",
 ]
 
 [workspace.package]
@@ -95,6 +97,14 @@ rustls-pki-types = "1"
 # Exigido por el trait `RequestHandler` de hickory-server.
 async-trait = "0.1"
 hickory-proto    = { version = "0.26.4", default-features = false, features = ["dnssec-ring"] }
+
+# --- cartera web (docs/cartera-web.md) ---
+# Contraseña → llave del archivo local. El workspace no tenía un KDF de contraseñas.
+argon2    = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+qrcodegen = "=1.8.0"     # código QR de la dirección; sin dependencias
+# La versión tiene que ser la misma que la de la herramienta `wasm-bindgen` (cartera-web/compilar.sh).
+wasm-bindgen         = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
 
 # --- pruebas ---
 proptest  = "1.12"

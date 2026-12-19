@@ -1,4 +1,4 @@
-//! Lo que comparten los servicios web que corren fuera del nodo (hoy, el faucet): la sección
+//! Lo que comparten los servicios web que corren fuera del nodo (faucet y cartera web): la sección
 //! `[servidor]` de su configuración, el acceso al nodo, el límite de peticiones por visitante y
 //! las cabeceras de seguridad.
 //!

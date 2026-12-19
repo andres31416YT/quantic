@@ -26,7 +26,14 @@ use quantic_wallet::{
 };
 use serde_json::{Value, json};
 
-use crate::rpc::Rpc;
+/// De dónde saca la cartera lo que dice el nodo: el RPC en `quantic-cli` (`rpc::Rpc`) o el
+/// servidor de la cartera web en el navegador. Aquí solo pasan compromisos (direcciones) y tx ya
+/// firmadas, nunca la frase ni las llaves.
+pub trait Nodo {
+    /// `result` del método, o el error del nodo.
+    fn call(&self, method: &str, params: Vec<Value>)
+    -> impl Future<Output = anyhow::Result<Value>>;
+}
 
 /// Direcciones seguidas sin usar que se revisan después de la última usada.
 pub const GAP: u32 = 20;
@@ -207,7 +214,10 @@ pub const MAX_POR_CONSULTA: usize = 1_000;
 
 /// Cuáles de estos compromisos ya recibieron fondos, en un bloque o en la mempool
 /// (`scanhistory`).
-pub async fn recibieron(rpc: &Rpc, compromisos: &[Hash48]) -> anyhow::Result<HashSet<Hash48>> {
+pub async fn recibieron(
+    rpc: &impl Nodo,
+    compromisos: &[Hash48],
+) -> anyhow::Result<HashSet<Hash48>> {
     let lista: Vec<Value> = compromisos.iter().map(|c| json!(c.to_string())).collect();
     let r = rpc.call("scanhistory", vec![Value::Array(lista)]).await?;
     r["used"]
@@ -527,7 +537,7 @@ impl Cartera {
     /// usar después de la última usada.
     pub async fn historial(
         &mut self,
-        rpc: &Rpc,
+        rpc: &impl Nodo,
     ) -> anyhow::Result<(Vec<Movimiento>, HashSet<Hash48>)> {
         loop {
             let r = rpc
@@ -577,7 +587,7 @@ impl Cartera {
 
     /// Monedas de la cartera (confirmadas y en la mempool). Llamar antes a [`Self::historial`]
     /// para que las ramas cubran todas las direcciones usadas.
-    pub async fn monedas(&self, rpc: &Rpc) -> anyhow::Result<Vec<Moneda>> {
+    pub async fn monedas(&self, rpc: &impl Nodo) -> anyhow::Result<Vec<Moneda>> {
         let r = rpc
             .call("scanutxos", vec![json!(self.compromisos())])
             .await?;
@@ -618,7 +628,7 @@ impl Cartera {
     }
 
     /// Tasa mínima que acepta la mempool ahora: tarifa base del próximo bloque + propina mínima.
-    pub async fn tasa_minima(rpc: &Rpc) -> anyhow::Result<u64> {
+    pub async fn tasa_minima(rpc: &impl Nodo) -> anyhow::Result<u64> {
         let info = rpc.call("getblockchaininfo", vec![]).await?;
         let base = num(&info["base_fee"])?;
         let mp = rpc.call("getmempoolinfo", vec![]).await?;
@@ -631,7 +641,7 @@ impl Cartera {
 
     /// Tasa de un envío (quanta/vB): la pedida, que no puede ser menor que la mínima de ahora;
     /// sin pedir, la de `estimatefee 6` o, sin datos, la mínima.
-    pub async fn tasa(rpc: &Rpc, pedida: Option<u64>) -> anyhow::Result<u64> {
+    pub async fn tasa(rpc: &impl Nodo, pedida: Option<u64>) -> anyhow::Result<u64> {
         let minima = Self::tasa_minima(rpc).await?;
         Ok(match pedida {
             Some(t) if t < minima => anyhow::bail!(
@@ -651,7 +661,7 @@ impl Cartera {
     /// que la mínima. No envía nada.
     pub async fn preparar_envio(
         &mut self,
-        rpc: &Rpc,
+        rpc: &impl Nodo,
         destino: &str,
         monto: u64,
         tasa: Option<u64>,
@@ -664,7 +674,7 @@ impl Cartera {
     /// [`MAX_DESTINOS`]), en el orden dado; el cambio va al final.
     pub async fn preparar_envio_varios(
         &mut self,
-        rpc: &Rpc,
+        rpc: &impl Nodo,
         destinos: &[(String, u64)],
         tasa: Option<u64>,
     ) -> anyhow::Result<Envio> {
@@ -677,7 +687,7 @@ impl Cartera {
     /// La extensión va firmada y paga su tarifa completa (36 vB más).
     pub async fn preparar_envio_con_compromiso_l2(
         &mut self,
-        rpc: &Rpc,
+        rpc: &impl Nodo,
         destinos: &[(String, u64)],
         raiz: [u8; 32],
         tasa: Option<u64>,
@@ -687,7 +697,7 @@ impl Cartera {
 
     async fn preparar(
         &mut self,
-        rpc: &Rpc,
+        rpc: &impl Nodo,
         destinos: &[(String, u64)],
         tasa: Option<u64>,
         compromiso_l2: Option<[u8; 32]>,
@@ -889,7 +899,7 @@ impl FirmaQpsbt {
 }
 
 /// Envía una tx firmada. Devuelve el txid.
-pub async fn enviar(rpc: &Rpc, envio: &Envio) -> anyhow::Result<String> {
+pub async fn enviar(rpc: &impl Nodo, envio: &Envio) -> anyhow::Result<String> {
     let hex = hex::encode(envio.tx.to_bytes());
     let r = rpc.call("sendrawtransaction", vec![json!(hex)]).await?;
     let txid = ids::txid(&envio.tx).to_string();
