@@ -346,3 +346,67 @@ async fn enviar_de_punta_a_punta_y_rechazos() {
         assert_eq!(r.unwrap().status().as_u16(), 404, "{ruta}");
     }
 }
+
+/// Nodo falso que contesta siempre que es de mainnet. No hay ninguna red detrás.
+struct NodoDeMainnet;
+
+impl Nodo for NodoDeMainnet {
+    async fn call(&self, _: &str, _: Vec<Value>) -> anyhow::Result<Value> {
+        Ok(json!({ "network": "Mainnet", "safe_mode": false }))
+    }
+}
+
+/// El servidor y el núcleo solo aceptan testnet y regtest. En mainnet se niegan con un error
+/// explícito, también si la configuración dice otra red pero el nodo es de mainnet.
+#[tokio::test]
+async fn se_niega_en_mainnet() {
+    use std::io::{Read, Write};
+    let d = carpeta("mainnet");
+    let servidor = |red: &str, rpc: u16, web: u16| {
+        let o = Command::new(env!("CARGO_BIN_EXE_quantic-cartera-web"))
+            .arg("--config")
+            .arg(config(&d.0, red, rpc, web))
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{red}");
+        let e = String::from_utf8(o.stderr).unwrap();
+        assert!(!e.contains("Cartera web de"), "no llega a atender: {e}");
+        e
+    };
+    let e = servidor("mainnet", puerto(), puerto());
+    assert!(e.contains("la cartera web no funciona en mainnet"), "{e}");
+
+    let falso = TcpListener::bind(("127.0.0.1", puerto())).unwrap();
+    let rpc = falso.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in falso.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            let b = r#"{"result":{"network":"Mainnet","safe_mode":false},"error":null}"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{b}",
+                b.len()
+            );
+        }
+    });
+    for red in ["testnet", "regtest"] {
+        let e = servidor(red, rpc, puerto());
+        assert!(e.contains("el nodo es de Mainnet"), "{red}: {e}");
+    }
+
+    for red in ["mainnet", "Mainnet", "main", ""] {
+        assert!(sesion(red, FRASE_1, "").is_err(), "{red}");
+    }
+    let e = sesion("mainnet", FRASE_1, "").err().unwrap().to_string();
+    assert!(e.contains("la cartera web no funciona en mainnet"), "{e}");
+    for red in ["testnet", "regtest"] {
+        let mut s = sesion(red, FRASE_1, "").unwrap();
+        let e = s.estado(&NodoDeMainnet).await.err().unwrap().to_string();
+        assert!(e.contains(&format!("no es de {red}")), "{e}");
+        let a = recepcion(&s, 1).remove(0);
+        let e = s.preparar(&NodoDeMainnet, &a, "1").await.err().unwrap();
+        assert!(e.to_string().contains(&format!("no es de {red}")), "{e}");
+    }
+}
