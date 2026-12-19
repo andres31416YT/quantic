@@ -1748,3 +1748,56 @@ async fn compromiso_l2_publicar_y_leer() {
         .unwrap();
     assert!(crudo.as_str().unwrap().contains(&hex::encode(raiz)));
 }
+
+/// Demo de QIP-0003 (`docs/l2/diseno-encabezado-lote.md`): dos lotes encadenados. Arma cada
+/// encabezado, calcula su raíz, la publica, la mina, la lee por RPC desde el bloque y la compara
+/// byte a byte con la recalculada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demo_lote_l2_publicado_y_verificado() {
+    use quantic_testkit::lote_l2::{EncabezadoLote, lote_de_prueba};
+    let nodo = arrancar("lote-l2");
+    let r = rpc(&nodo).await;
+    let p = ChainParams::regtest();
+    let mut operador = Cartera::new(p.clone(), FRASE_1, "", 0).unwrap();
+    let dir = operador.texto(&operador.direcciones()[0]).unwrap();
+    minar(&r, 101, &dir).await;
+
+    let lote0 = EncabezadoLote {
+        numero: 0,
+        anterior: [0; 32],
+        ..lote_de_prueba()
+    };
+    let lote1 = EncabezadoLote {
+        numero: 1,
+        anterior: lote0.raiz(),
+        ..lote_de_prueba()
+    };
+    let mut leidas: Vec<[u8; 32]> = Vec::new();
+    for lote in [&lote0, &lote1] {
+        let e = operador
+            .preparar_envio_con_compromiso_l2(&r, &[(dir.clone(), QTIC)], lote.raiz(), None)
+            .await
+            .unwrap();
+        let txid = cartera::enviar(&r, &e).await.unwrap();
+        minar(&r, 1, &dir).await;
+        let bloque = r.call("getbestblockhash", vec![]).await.unwrap();
+        let v = r
+            .call("getrawtransaction", vec![json!(txid), json!(true), bloque])
+            .await
+            .unwrap();
+        assert_eq!(v["version"], 2);
+        assert_eq!(v["confirmations"], 1);
+        let exts = v["extensions"].as_array().unwrap();
+        assert_eq!(exts.len(), 1);
+        assert_eq!(exts[0]["kind"], 2);
+        let datos = hex::decode(exts[0]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(datos.as_slice(), lote.raiz().as_slice());
+        leidas.push(datos.try_into().unwrap());
+    }
+    // Lo leído de la cadena alcanza para comprobar el encadenado, y un encabezado alterado no
+    // corresponde a la raíz publicada.
+    assert_eq!(lote1.anterior, leidas[0]);
+    let mut falso = lote1.clone();
+    falso.raiz_estado.0[0] ^= 1;
+    assert_ne!(falso.raiz(), leidas[1]);
+}

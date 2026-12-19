@@ -116,6 +116,9 @@ pub mod tags {
     /// Formato QPSBT: transacción sin firmar para firmar fuera de línea
     /// (`crates/quantic-wallet/src/qpsbt.rs`; no es consenso ni se usa como etiqueta de hash).
     pub const QPSBT: &str = "QTC-PSBT-v1";
+    /// Raíz de un lote L2: hash de su encabezado (`docs/l2/diseno-encabezado-lote.md`). Solo la
+    /// usan la L2 y las pruebas; no es consenso.
+    pub const L2_BATCH: &str = "QTC-L2-BATCH-v1";
 
     /// Todas las etiquetas, para las pruebas de formato y unicidad.
     pub const ALL: &[&str] = &[
@@ -147,6 +150,7 @@ pub mod tags {
         PRESYNC,
         WALLET,
         QPSBT,
+        L2_BATCH,
     ];
 
     /// ¿`t` tiene el formato `QTC-<NOMBRE>-v1`?

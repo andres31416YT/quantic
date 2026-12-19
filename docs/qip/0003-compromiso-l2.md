@@ -20,7 +20,9 @@ completa y no entra en el conjunto de UTXO. Pero ninguna clase se retransmite. E
 
 - Clase `kind = 0x0002`, nombre **«compromiso L2»**.
 - Datos: **exactamente 32 bytes**, el hash del encabezado de un lote de la L2. Cómo se calcula
-  ese hash lo define la L2; la cadena base no lo interpreta ni lo valida.
+  ese hash lo define la L2; la cadena base no lo interpreta ni lo valida. El diseño de
+  referencia es [`docs/l2/diseno-encabezado-lote.md`](../l2/diseno-encabezado-lote.md), con
+  vectores en `spec/vectors/lote_l2.json`.
 - **Forma estándar** (`quantic_mempool::forma_estandar`). La mempool acepta, retransmite y
   pone en plantillas una tx de versión 2 solo si trae **una única** extensión, de clase
   `0x0002` y de exactamente 32 B. Todo lo demás sigue siendo `NonStandard`, como antes:

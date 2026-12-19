@@ -131,6 +131,7 @@ Los marcados con generador Python son implementaciones independientes de la de R
 | `sig_cost.json` | C23 | 12 conteos de firmas, 8 costos | escrito a mano en Python |
 | `tx_extensions.json` | C24 | 16 casos de forma y txid | `generadores/tx_extensions.py` |
 | `sighash_ext.json` | C24 | 5 sighash, 7 firmas reales (v1 ≠ v2 en ambos sentidos) | `generadores/sighash_ext.py` + generador Rust (`QTC_GENERAR=1`) |
+| `lote_l2.json` | ninguna (diseño de L2, [doc](l2/diseno-encabezado-lote.md)) | 8 encabezados de lote y su raíz de 32 B | `generadores/lote_l2.py` |
 | `kat/` | ML-DSA-87, ML-KEM-1024, SLH-DSA | ACVP (NIST) y Wycheproof (C2SP), ver `kat/README.md` | externos, sin cambios |
 
 ### 3.2 Fuzzers (`fuzz/fuzz_targets/`)

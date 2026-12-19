@@ -11,6 +11,7 @@ use quantic_primitives::{
 };
 use quantic_wallet::{AccountKeys, Wallet, WalletPath};
 
+pub mod lote_l2;
 pub mod peor_bloque;
 
 /// Frase fija de prueba (NO usar con fondos reales).
