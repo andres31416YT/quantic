@@ -40,9 +40,24 @@ impl Drop for Proceso {
     }
 }
 
+/// Puerto libre, elegido como en `crates/quantic-node/tests/cartera_regtest.rs`: por debajo del
+/// rango efímero, con un contador por proceso. Con el puerto 0, el sistema podía dárselo a otra
+/// conexión antes de que arrancara el nodo.
 fn puerto() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SIGUIENTE: AtomicU32 = AtomicU32::new(0);
+    let base = 20_000 + (std::process::id() % 200) * 40;
+    loop {
+        let n = SIGUIENTE.fetch_add(1, Ordering::SeqCst);
+        let p = u16::try_from(base + n % 4_000).unwrap();
+        // Ni los puertos de otra red (que el nodo rechaza).
+        if [9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
+            continue;
+        }
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
 }
 
 fn secreto(p: &Path, texto: &str) {
