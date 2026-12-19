@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faucet de testnet · Quantic</title>
+<link rel="stylesheet" href="estilo.css">
+<script src="faucet.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Faucet de Quantic <span id="red"></span></h1>
+  <p class="aviso" role="note"><strong>Testnet sin valor.</strong> Estas monedas son de prueba: no
+  valen nada, no se venden ni se cambian, y la red puede reiniciarse sin conservarlas.</p>
+  <p id="resumen">Cargando…</p>
+  <form id="pedido">
+    <label for="direccion">Su dirección <span id="prefijo"></span></label>
+    <input id="direccion" name="direccion" required maxlength="120" autocomplete="off"
+      autocapitalize="none" spellcheck="false">
+    <button id="pedir" disabled>Pedir monedas</button>
+  </form>
+  <p id="resultado" role="status"></p>
+  <p class="nota">Nunca escriba aquí su frase de 24 palabras: el faucet solo necesita una dirección.
+  Para limitar los pedidos se guarda un código derivado de su IP, que se borra al vencer la espera.</p>
+</main>
+</body>
+</html>

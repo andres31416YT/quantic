@@ -24,6 +24,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Faucet web de testnet** ([`docs/faucet.md`](docs/faucet.md), carpeta `faucet/`). Servicio aparte
+  del nodo, que le habla por loopback con un usuario RPC limitado a seis métodos. No arranca en
+  mainnet y solo acepta direcciones de su red. Monto fijo, un envío por dirección y por IP cada 24 h,
+  tope diario y reserva mínima, que se conservan al reiniciar. Captcha por prueba de trabajo, sin
+  terceros. De la IP solo guarda un HMAC con sal, que se borra al vencer. Sin dependencias nuevas.
+- `quantic_cli::rpc::Rpc::con_usuario`: cliente RPC con un usuario de `rpcauth` en vez de la cookie,
+  solo hacia loopback.
 - **Aviso de testnet sin valor.** `quanticd` y `quantic-cli` muestran por stderr, cuando la red es
   testnet, que sus monedas no tienen valor y que la red puede reiniciarse. Es solo texto: stdout y
   el comportamiento no cambian, y en mainnet y regtest no aparece. También en el README y en

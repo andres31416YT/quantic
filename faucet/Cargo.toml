@@ -1,0 +1,32 @@
+[package]
+name = "quantic-faucet"
+description = "Faucet web de testnet y regtest, fuera del nodo: reparte monedas de prueba, sin valor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+quantic-crypto.workspace = true
+quantic-primitives.workspace = true
+quantic-wallet.workspace = true
+quantic-web.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+hex.workspace = true
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+toml.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+
+[lints]
+workspace = true

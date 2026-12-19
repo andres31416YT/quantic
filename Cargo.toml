@@ -16,6 +16,8 @@ members = [
     "crates/quantic-testkit",
     "crates/quantic-seeder",
     "crates/quantic-ckp",
+    "crates/quantic-web",
+    "faucet",
 ]
 
 [workspace.package]
@@ -42,6 +44,7 @@ quantic-rpc        = { path = "crates/quantic-rpc", version = "0.1.0" }
 quantic-wallet     = { path = "crates/quantic-wallet", version = "0.1.0" }
 quantic-testkit    = { path = "crates/quantic-testkit", version = "0.1.0" }
 quantic-ckp        = { path = "crates/quantic-ckp", version = "0.1.0" }
+quantic-web        = { path = "crates/quantic-web", version = "0.1.0" }
 
 # --- criptografía (versiones fijadas; cambios solo con revisión de seguridad) ---
 ml-dsa           = { version = "=0.1.2", features = ["zeroize"] }     # FIPS 204, RustCrypto; zeroize: borra la llave al soltarla

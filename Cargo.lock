@@ -3093,6 +3093,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantic-faucet"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hex",
+ "hmac",
+ "quantic-cli",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
+ "quantic-wallet",
+ "quantic-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "zeroize",
+]
+
+[[package]]
 name = "quantic-mempool"
 version = "0.1.0"
 dependencies = [
@@ -3255,6 +3279,20 @@ dependencies = [
  "quantic-primitives",
  "quantic-script",
  "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "quantic-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "quantic-cli",
+ "quantic-consensus",
+ "serde",
+ "serde_json",
+ "toml",
  "zeroize",
 ]
 

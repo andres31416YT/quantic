@@ -64,6 +64,11 @@ monitoreo/exportador.py --rpc 127.0.0.1:19734 --usuario monitoreo \
 Si el nodo está en otra máquina, se llega por túnel SSH; nunca abriendo el RPC. Todavía no hay un
 panel público de testnet. Qué señales se vigilan en toda la red: [§3](#3-qué-se-monitorea).
 
+## Conseguir monedas de prueba
+
+El [faucet](faucet.md) entrega un monto fijo por dirección y por conexión cada 24 h. Todavía no hay
+uno público: su dirección web es `PENDIENTE(usuario)`.
+
 ## Las llaves de custodio son de prueba
 
 Las 7 llaves que firman los checkpoints de testnet **son de prueba y nunca se reutilizan en
