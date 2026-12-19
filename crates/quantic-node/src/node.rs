@@ -546,11 +546,14 @@ impl Node {
         let to = quantic_wallet::address::decode(self.params.hrp, addr)
             .ok_or_else(|| RpcError::invalid("dirección inválida para esta red"))?;
         let mut out = Vec::new();
+        let mut rechazado = None;
         let mut c = self.chain.lock();
         for _ in 0..n {
             let now = unix_now();
             let txs = {
-                let limit = c.next_block_size_limits().map_or(0, |l| l.0);
+                // Solo la zona sin penalización, como `getauxblock`: la coinbase cobra el
+                // subsidio entero, y por encima de esa zona el bloque sería inválido (C8).
+                let limit = c.next_block_size_limits().map_or(0, |l| l.1);
                 // Margen para el encabezado y la coinbase.
                 let room = usize::try_from(limit.saturating_sub(64 * 1024)).unwrap_or(0);
                 self.mempool.lock().select(room, Self::base_fee(&c))
@@ -560,15 +563,29 @@ impl Node {
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
             c.process_block(&b, now)
                 .map_err(|e| RpcError::invalid(e.to_string()))?;
+            // Un bloque que no conecta no es un error de `process_block`: hay que mirar la punta.
+            let id = quantic_crypto::ids::block_id(&b.header);
+            if c.tip().map(|t| t.id) != Some(id) {
+                rechazado = Some(id);
+                break;
+            }
             {
                 let mut mp = self.mempool.lock();
                 quantic_node::pool::update_mempool(&mut c, &mut mp);
                 self.avisos.despues(&c, &mut mp);
             }
-            out.push(json!(quantic_crypto::ids::block_id(&b.header).to_string()));
+            out.push(json!(id.to_string()));
         }
         self.connman.set_tip(c.height());
-        Ok(Value::Array(out))
+        match rechazado {
+            None => Ok(Value::Array(out)),
+            Some(id) => Err(RpcError::invalid(format!(
+                "el nodo no aceptó como punta el bloque que minó ({id}); la causa está en su \
+                 registro. Bloques minados antes en esta llamada: {}; altura: {}",
+                out.len(),
+                c.height()
+            ))),
+        }
     }
 }
 
@@ -934,6 +951,54 @@ mod tests {
 
     fn err(r: Result<Value, RpcError>) -> String {
         format!("{:?}", r.unwrap_err())
+    }
+
+    /// Una moneda que solo existe para quien llena la mempool en la prueba.
+    struct MonedaInventada(OutPoint, quantic_consensus::validation::Coin);
+
+    impl quantic_consensus::UtxoView for MonedaInventada {
+        fn coin(&self, op: &OutPoint) -> Option<quantic_consensus::validation::Coin> {
+            (*op == self.0).then(|| self.1.clone())
+        }
+    }
+
+    /// #103: si el nodo rechaza el bloque que minó, `generatetoaddress` da un error, nunca
+    /// éxito con el id de un bloque que no está en la cadena.
+    #[tokio::test]
+    async fn generatetoaddress_da_error_si_el_nodo_rechaza_su_bloque() {
+        let (n, cbs) = node(110, false);
+        let a = quantic_wallet::address::encode("rqt", &commitment(&keys())).unwrap();
+        // Una tx que gasta una moneda que no está en el UTXO: el bloque que la lleve es inválido.
+        let mut falsa = cbs[0].clone();
+        falsa.lock_time = 9_999;
+        let tx = spend(&n, &falsa);
+        let vista = MonedaInventada(
+            tx.inputs[0].prevout,
+            quantic_consensus::validation::Coin {
+                out: falsa.outputs[0].clone(),
+                height: 1,
+                coinbase: false,
+            },
+        );
+        {
+            let c = n.chain.lock();
+            let ctx = quantic_node::pool::accept_ctx(&c);
+            n.mempool.lock().accept(tx, &vista, &ctx).unwrap();
+        }
+        let antes = call(&n, "getbestblockhash", json!([])).unwrap();
+        let e = err(call(&n, "generatetoaddress", json!([3, a])));
+        assert!(e.contains("no aceptó como punta el bloque que minó"), "{e}");
+        assert!(e.contains("en esta llamada: 0; altura: 110"), "{e}");
+        assert_eq!(call(&n, "getbestblockhash", json!([])).unwrap(), antes);
+
+        // Sin ella, mina y los id que devuelve están en la cadena.
+        n.mempool.lock().clear();
+        let ids = call(&n, "generatetoaddress", json!([2, a])).unwrap();
+        for (i, id) in ids.as_array().unwrap().iter().enumerate() {
+            let h = json!([111 + i]);
+            assert_eq!(call(&n, "getblockhash", h).unwrap(), *id);
+        }
+        assert_eq!(n.chain.lock().height(), 112);
     }
 
     /// `headers` es la altura del mejor encabezado, no cuántos hay (antes daba altura + 1).
