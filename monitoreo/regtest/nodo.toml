@@ -1,0 +1,9 @@
+# Nodo regtest del monitoreo de prueba. La contraseña (PRUEBA-NO-USAR) es pública: nunca copie
+# este rpcauth a un nodo de verdad.
+network       = "regtest"
+datadir       = "/home/quantic/.quantic"
+rpc_listen    = "127.0.0.1:29734"          # el predeterminado; el exportador comparte su red
+dnsseed       = false
+fixedseeds    = false
+rpcauth       = ["monitoreo:PRUEBA-NO-USAR$f270620ec48fbb7fd427e6dc91e4416c34140f88cdc9ea20b3d61109c7579c7d"]
+rpcwhitelist  = ["monitoreo:getblockchaininfo,getmempoolinfo,getconnectioncount,getblockheader,getblock,getblockhash"]

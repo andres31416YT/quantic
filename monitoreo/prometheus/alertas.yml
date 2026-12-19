@@ -1,0 +1,35 @@
+# Alertas de ejemplo (docs/monitoreo.md). Pruebas: promtool test rules alertas_test.yml
+groups:
+  - name: quantic
+    rules:
+      # quantic_up 0: el exportador vive y el RPC no responde. up 0: no responde el exportador.
+      - alert: QuanticNodoCaido
+        expr: quantic_up == 0 or up{job="quantic"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }}: el nodo o su exportador no responden"
+      # Con bloques cada 120 s, 20 min sin ninguno pasa por azar ~1 vez al mes (e^-10).
+      - alert: QuanticSinBloques
+        expr: quantic_seconds_since_last_block > 20 * 60
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $value | humanizeDuration }} sin bloques"
+      - alert: QuanticPocosPares
+        expr: quantic_peers < 2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $value }} pares"
+      # El contador suma solo las de más de 6 bloques.
+      - alert: QuanticReorganizacionProfunda
+        expr: increase(quantic_deep_reorganizations_total[1h]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }}: reorganización de más de 6 bloques en la última hora"
+      # Una rama que pide deshacer más de 20 bloques no se sigue: no es una reorganización.
+      - alert: QuanticModoSeguro
+        expr: quantic_safe_mode == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }}: modo seguro, hay una rama rival de más de 20 bloques"

@@ -68,8 +68,10 @@ público.
 | Checkpoints | `getcheckpointstatus`: último checkpoint, firmantes, si está en la cadena activa | Más de 2 h sin checkpoint nuevo. Uno que no esté en la cadena activa |
 | Minería fusionada | Proporción de bloques con AuxPoW, y por pool (identificado en la coinbase del bloque padre de Bitcoin) | Un pool con más del 40 % en 24 h |
 
-Hoy no hay una herramienta de monitoreo en el repositorio: estas consultas usan la RPC
-existente (`rpc.md`). Escribirla es una tarea de la fase 1.
+[`monitoreo.md`](monitoreo.md) cubre lo básico con Prometheus y Grafana: altura, punta,
+dificultad, pares, mempool, tamaño de bloque y reorganizaciones de **un** nodo, con alertas de
+ejemplo. Comparar puntas entre nodos, los checkpoints y el reparto por pool todavía no están:
+son una tarea de la fase 1 y usan la RPC existente (`rpc.md`).
 
 ## 4. Política de reinicio
 
