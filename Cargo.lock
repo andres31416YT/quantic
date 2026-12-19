@@ -3345,6 +3345,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "quantic-chainstate",
  "quantic-ckp",
+ "quantic-cli",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-mempool",

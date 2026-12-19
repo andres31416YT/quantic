@@ -34,6 +34,26 @@ las dos ramas serían bloques idénticos y no habría bifurcación.
 Las dos particiones duran menos de 2 min, así que ninguna rama cuenta como "oculta" (esa
 regla, que pide el doble de trabajo, se prueba en `quantic-chainstate`).
 
+## Sin Docker: particiones y reorganizaciones
+
+```bash
+cargo test -p quantic-node --test reorg_red -- --ignored    # unos 15 s
+```
+
+`quantic_testkit::red` levanta el mismo anillo con 4 `quanticd` en 127.0.0.1 y una carpeta
+temporal. Como todos comparten la IP, no puede cortar con `setban`: cada enlace pasa por un puente
+TCP de la prueba, y partir la red es cerrar los dos puentes que cruzan. Comprueba:
+
+- **Distinto trabajo.** Los 4 convergen a la cadena de más trabajo. Las transacciones de la perdida
+  vuelven a la mempool y se confirman en el bloque siguiente.
+- **20 bloques** (`max_reorg_depth`): se deshacen.
+- **21 bloques:** no se deshace ninguno y el nodo entra en modo seguro. `monitoreo/exportador.py`
+  publica `quantic_safe_mode 1`, el valor de la alerta `QuanticModoSeguro`.
+- **Doble gasto.** La misma moneda se gasta en las dos cadenas. Solo queda el gasto de la ganadora:
+  el otro, y lo que dependía de él, no está en el UTXO ni en la mempool de ningún nodo.
+
+En CI las corre el trabajo `pruebas-red`.
+
 ## A mano
 
 ```bash

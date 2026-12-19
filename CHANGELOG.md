@@ -24,6 +24,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Pruebas de particiones y reorganizaciones** en una red regtest de 4 nodos sin Docker
+  ([`docs/regtest.md`](docs/regtest.md)): converge a la cadena de más trabajo, 20 bloques se
+  deshacen y 21 activan el modo seguro con su alerta, y un doble gasto de la cadena perdida no queda
+  en el UTXO. El arnés, `quantic_testkit::red`, parte la red en dos y la vuelve a unir.
 - **Cartera web de testnet** ([`docs/cartera-web.md`](docs/cartera-web.md), carpeta `cartera-web/`).
   Crear, restaurar, recibir con QR y enviar. La cartera de `quantic-cli` corre en el navegador
   compilada a WebAssembly: la frase y las llaves no salen de ahí, y se guardan cifradas (Argon2id y

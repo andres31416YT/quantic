@@ -4,6 +4,8 @@ set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+# Particiones y reorganizaciones en una red regtest de 4 nodos (127.0.0.1), marcadas lentas.
+cargo test -p quantic-node --test reorg_red -- --ignored
 # El exportador de monitoreo, contra el quanticd que dejó compilado el paso anterior.
 python3 -m unittest discover -s monitoreo/pruebas
 # La prueba de trabajo del faucet que corre en el navegador.
