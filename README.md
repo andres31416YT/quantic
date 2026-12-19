@@ -31,6 +31,7 @@ que la lista salga completa, un binario de producción no arranca testnet ni mai
 | `config/` | Configuración de ejemplo por red (nodo y sembrador DNS) |
 | `contrib/systemd/` | Unidades de systemd endurecidas, una instancia por red |
 | `docker/` | Imagen reproducible del nodo, red regtest de 4 nodos y archivos de testnet y mainnet |
+| `monitoreo/` | Exportador Prometheus externo al nodo, alertas de ejemplo y panel de Grafana ([`docs/monitoreo.md`](docs/monitoreo.md)) |
 | `scripts/` | Utilidades de desarrollo, verificación y publicación |
 
 ## Requisitos

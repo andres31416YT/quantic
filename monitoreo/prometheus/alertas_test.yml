@@ -1,0 +1,60 @@
+# promtool test rules alertas_test.yml
+rule_files: [alertas.yml]
+evaluation_interval: 15s
+tests:
+  - name: nodo sano, una reorganización corta, ninguna alerta
+    interval: 15s
+    input_series:
+      - { series: 'up{job="quantic",instance="n"}', values: "1x480" }
+      - { series: 'quantic_up{instance="n"}', values: "1x480" }
+      - { series: 'quantic_seconds_since_last_block{instance="n"}', values: "1200x480" }
+      - { series: 'quantic_peers{instance="n"}', values: "2x480" }
+      - { series: 'quantic_safe_mode{instance="n"}', values: "0x480" }
+      - { series: 'quantic_reorganizations_total{instance="n"}', values: "0x40 1x440" }
+      - { series: 'quantic_deep_reorganizations_total{instance="n"}', values: "0x480" }
+    alert_rule_test:
+      - { eval_time: 1h, alertname: QuanticNodoCaido, exp_alerts: [] }
+      - { eval_time: 1h, alertname: QuanticSinBloques, exp_alerts: [] }
+      - { eval_time: 1h, alertname: QuanticPocosPares, exp_alerts: [] }
+      - { eval_time: 1h, alertname: QuanticReorganizacionProfunda, exp_alerts: [] }
+      - { eval_time: 1h, alertname: QuanticModoSeguro, exp_alerts: [] }
+  - name: todo mal
+    interval: 15s
+    input_series:
+      - { series: 'quantic_up{instance="n"}', values: "1x40 0x200" }
+      - { series: 'up{job="quantic",instance="m"}', values: "1x40 0x200" }
+      - { series: 'quantic_seconds_since_last_block{instance="n"}', values: "1201x240" }
+      - { series: 'quantic_peers{instance="n"}', values: "1x240" }
+      - { series: 'quantic_safe_mode{instance="n"}', values: "1x240" }
+      - { series: 'quantic_deep_reorganizations_total{instance="n"}', values: "0x40 1x200" }
+    alert_rule_test:
+      - { eval_time: 10m, alertname: QuanticNodoCaido, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: QuanticNodoCaido
+        exp_alerts:
+          - exp_labels: { severity: critical, instance: n }
+            exp_annotations: { summary: "n: el nodo o su exportador no responden" }
+          - exp_labels: { severity: critical, instance: m, job: quantic }
+            exp_annotations: { summary: "m: el nodo o su exportador no responden" }
+      - eval_time: 15m
+        alertname: QuanticSinBloques
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: n }
+            exp_annotations: { summary: "n: 20m 1s sin bloques" }
+      - { eval_time: 4m, alertname: QuanticPocosPares, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: QuanticPocosPares
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: n }
+            exp_annotations: { summary: "n: 1 pares" }
+      - { eval_time: 9m, alertname: QuanticReorganizacionProfunda, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: QuanticReorganizacionProfunda
+        exp_alerts:
+          - exp_labels: { severity: critical, instance: n }
+            exp_annotations: { summary: "n: reorganización de más de 6 bloques en la última hora" }
+      - eval_time: 15m
+        alertname: QuanticModoSeguro
+        exp_alerts:
+          - exp_labels: { severity: critical, instance: n }
+            exp_annotations: { summary: "n: modo seguro, hay una rama rival de más de 20 bloques" }

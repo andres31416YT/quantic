@@ -1,0 +1,60 @@
+# Monitoreo de prueba, SOLO regtest: un nodo, el exportador, Prometheus y Grafana.
+#   GRAFANA_PASSWORD=… docker compose -f monitoreo/docker-compose.regtest.yml up -d
+# Prueba completa (levanta, comprueba y baja): monitoreo/probar-regtest.sh. Ver docs/monitoreo.md.
+#
+# El RPC sigue en 127.0.0.1: el exportador comparte la red del nodo en vez de abrirlo. /metrics
+# solo se ve en la red interna de compose. Prometheus y Grafana se publican solo en 127.0.0.1.
+name: quantic-monitoreo
+x-seguro: &seguro
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  nodo:
+    <<: *seguro
+    build: { context: .., dockerfile: docker/Dockerfile }
+    image: quantic:regtest
+    tmpfs: ["/tmp"]
+    command: ["--config", "/etc/quantic.toml", "--network", "regtest"]
+    environment: { RUST_LOG: "info" }
+    volumes: ["./regtest/nodo.toml:/etc/quantic.toml:ro", "nodo:/home/quantic/.quantic"]
+  exportador:
+    <<: *seguro
+    image: python:3.14.11-alpine3.25@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+    user: "10001:10001"
+    network_mode: "service:nodo"
+    command:
+      - python3
+      - -I
+      - /exportador.py
+      - --rpc=127.0.0.1:29734
+      - --usuario=monitoreo
+      - --contrasena-archivo=/contrasena
+      - --escuchar=0.0.0.0:9736
+      - --escuchar-fuera-de-localhost
+    volumes:
+      - ./exportador.py:/exportador.py:ro
+      - ./regtest/contrasena-PRUEBA-NO-USAR:/contrasena:ro
+  prometheus:
+    <<: *seguro
+    image: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./prometheus:/etc/prometheus:ro", "prometheus:/prometheus"]
+  grafana:
+    <<: *seguro
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    tmpfs: ["/tmp"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:?defina GRAFANA_PASSWORD}"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/paneles:/var/lib/grafana/paneles:ro
+      - grafana:/var/lib/grafana
+volumes: { nodo: {}, prometheus: {}, grafana: {} }

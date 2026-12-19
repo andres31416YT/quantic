@@ -24,6 +24,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Monitoreo externo con Prometheus y Grafana** ([`docs/monitoreo.md`](docs/monitoreo.md),
+  carpeta `monitoreo/`). `exportador.py` corre fuera del nodo (solo biblioteca estándar de
+  Python) y lee su RPC con un usuario de `rpcauth` limitado a seis métodos de lectura. Solo se
+  conecta a loopback (o a un túnel SSH) y rechaza la cookie. Publica altura, punta, dificultad,
+  tiempo desde el último bloque, pares, mempool, tamaño del último bloque, modo seguro y
+  reorganizaciones; si el RPC no responde, publica `quantic_up 0` y sigue en pie. Trae alertas
+  de ejemplo con pruebas de `promtool`, un panel y un compose de prueba solo para regtest, con
+  Prometheus y Grafana en 127.0.0.1. El nodo y sus valores por defecto no cambian.
 - **Encabezado de lote L2** ([`docs/l2/diseno-encabezado-lote.md`](docs/l2/diseno-encabezado-lote.md),
   enlazado desde QIP-0003): qué resumen los 32 B de la extensión `0x0002`. 188 B de largo fijo
   (versión, federación, número, raíz del estado, raíz de las transacciones, lote anterior) y

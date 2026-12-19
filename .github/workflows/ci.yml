@@ -54,6 +54,9 @@ jobs:
           git diff --exit-code -- docs/parametros-lanzamiento.md
       # Scripts de la ceremonia (custodios y semillas a Rust), con datos PRUEBA-NO-USAR.
       - run: python3 -m unittest discover -s scripts/pruebas -v
+      # Exportador de monitoreo contra un nodo regtest efímero (127.0.0.1).
+      - run: cargo build -p quantic-node
+      - run: python3 -m unittest discover -s monitoreo/pruebas -v
       # Vectores ACVP/Wycheproof y prueba diferencial con las dos implementaciones de ML-DSA.
       - run: cargo test --release -p quantic-crypto --features dual-verify
   integration:
@@ -72,6 +75,17 @@ jobs:
             docker compose -f "$f" config -q
             echo "ok: $f"
           done
+      - name: reglas de alerta (promtool)
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoreo/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoreo/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9 \
+            test rules /etc/prometheus/alertas_test.yml
+      # Nodo regtest efímero, exportador, Prometheus y Grafana: levanta, comprueba y baja. Usa la
+      # imagen quantic:regtest que construyó el primer paso.
+      - run: bash monitoreo/probar-regtest.sh
   simulacion:
     runs-on: ubuntu-24.04
     steps:
