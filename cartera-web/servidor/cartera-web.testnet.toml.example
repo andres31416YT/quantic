@@ -1,0 +1,19 @@
+# Cartera web de testnet (docs/cartera-web.md). Sus monedas no tienen valor.
+# testnet NO está lanzada: hasta entonces solo se puede probar con red = "regtest".
+
+archivos = "cartera-web/dist"        # lo que deja cartera-web/compilar.sh
+
+[servidor]
+red = "testnet"                      # testnet o regtest; mainnet no arranca
+
+# Habla HTTP sin cifrar: déjelo en loopback detrás de un proxy con TLS. Sin TLS, quien esté en
+# medio podría cambiar la página y robar frases.
+escuchar       = "127.0.0.1:8090"
+# true SOLO detrás de un proxy en esta máquina que agregue la IP real a X-Forwarded-For.
+ip_de_cabecera = false
+peticiones_por_minuto = 60           # por IP; un envío hace unas 10
+
+# Nodo: en esta máquina o por un túnel SSH. Usuario de rpcauth con solo los métodos de la guía.
+rpc                    = "http://127.0.0.1:19734"
+rpc_usuario            = "cartera-web"
+rpc_contrasena_archivo = "/etc/quantic-cartera-web/rpc"     # 0600

@@ -23,11 +23,14 @@ hex.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
-clap.workspace = true
 serde_json.workspace = true
+anyhow.workspace = true
+
+# Lo que usa el binario y el RPC; en WebAssembly la biblioteca no lo necesita.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+clap.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
-anyhow.workspace = true
 rpassword.workspace = true
 
 [target.'cfg(unix)'.dependencies]
