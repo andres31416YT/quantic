@@ -96,6 +96,16 @@ jobs:
       # Nodo regtest efímero, exportador, Prometheus y Grafana: levanta, comprueba y baja. Usa la
       # imagen quantic:regtest que construyó el primer paso.
       - run: bash monitoreo/probar-regtest.sh
+  pruebas-red:
+    # 4 quanticd regtest efímeros en 127.0.0.1: particiones, reorganizaciones y doble gasto. Son
+    # las pruebas marcadas `#[ignore]` por lentas; `cargo test --workspace` no las corre.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p quantic-node --test reorg_red -- --ignored
   simulacion:
     runs-on: ubuntu-24.04
     steps:

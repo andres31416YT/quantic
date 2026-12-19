@@ -13,6 +13,7 @@ use quantic_wallet::{AccountKeys, Wallet, WalletPath};
 
 pub mod lote_l2;
 pub mod peor_bloque;
+pub mod red;
 
 /// Frase fija de prueba (NO usar con fondos reales).
 pub const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
