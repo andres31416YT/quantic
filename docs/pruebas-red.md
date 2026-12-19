@@ -107,7 +107,8 @@ en la red):
 3. **Memoria.** Alternando sí alcanza el dinero, pero son 8 GB por nodo y 32 GB entre los cuatro. Sin
    RocksDB la cadena vive en memoria, y esta máquina tiene 23 GB.
 
-Además, `generatetoaddress` tiene un fallo por encima de 4 MB
+Además, `generatetoaddress` llena los bloques solo hasta la zona sin penalización, así que no sirve
+para subir el límite
 ([#103](https://github.com/andres31416YT/quantic/issues/103), solo regtest).
 
 ### Lo que sí se sabe de 8 MB

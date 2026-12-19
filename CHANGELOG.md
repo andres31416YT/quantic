@@ -491,6 +491,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **`generatetoaddress` (solo regtest) ya no da éxito con un bloque rechazado** (#103). Con el límite
+  por encima de 4 MB podía armar un bloque que cobraba el subsidio sin restar la penalización por
+  tamaño. Ahora llena solo hasta la zona sin penalización, como `getauxblock`, y devuelve un error si
+  el nodo no acepta como punta el bloque que minó.
 - **Un bloque con hora futura ya no hace que se banee a quien lo manda.** Es un error propio
   (`TimeTooNew`): no castiga al par, no marca el bloque y se vuelve a pedir a los 30 s. Antes,
   un nodo con el reloj atrasado más de 10 min baneaba a sus pares y quedaba aislado. La hora no

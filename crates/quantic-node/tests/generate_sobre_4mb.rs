@@ -1,12 +1,13 @@
-//! Reproduce un fallo de `generatetoaddress` (solo regtest): con el límite de bloque por encima
-//! de 4 MB arma un bloque que paga el subsidio entero sin restar la penalización por tamaño (C8).
-//! El propio nodo lo rechaza, pero el RPC responde con éxito y el id de ese bloque.
+//! Regresión de #103 (`generatetoaddress`, solo regtest): con el límite de bloque por encima de
+//! 4 MB armaba un bloque que pagaba el subsidio entero sin restar la penalización por tamaño (C8).
+//! El propio nodo lo rechazaba, pero el RPC respondía con éxito y el id de ese bloque.
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use std::{
     net::SocketAddr,
     path::Path,
     sync::{Arc, atomic::AtomicU64},
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -25,38 +26,41 @@ use quantic_primitives::{
 use quantic_storage::MemoryStore;
 use quantic_testkit::{
     coinbase,
-    red::{Nodo, esperar, puerto_libre},
+    red::{Nodo, puerto_libre},
     test_keys,
 };
 use quantic_wallet::builder::{commitment, sign_input};
 use serde_json::json;
 
-/// Bloques de la cadena: las coinbase de los primeros 53 ya maduraron.
-const BLOQUES: u64 = 152;
+/// Bloques de la cadena: ya maduró la coinbase del 1, que paga [`MONEDAS`] salidas.
+const BLOQUES: u64 = 101;
+const MONEDAS: usize = 45;
 /// Bytes de relleno de una coinbase grande.
 const RELLENO: usize = 3_950_000;
 
-/// Cadena válida con algo más de la mitad de los bloques de casi 4 MB (coinbase con salidas de
-/// valor mínimo: no pagan tarifa), alternados con vacíos para que la tarifa base no suba.
-fn cadena(to: Hash48) -> (Chain, Vec<Transaction>) {
+/// Cadena válida con la mitad de los bloques de casi 4 MB (coinbase con salidas de valor mínimo:
+/// no pagan tarifa), alternados con vacíos para que la tarifa base no suba. Devuelve también la
+/// coinbase del bloque 1.
+fn cadena(to: Hash48) -> (Chain, Transaction) {
     let p = ChainParams::regtest();
     let mut c = Chain::open(Arc::new(MemoryStore::default()), p.clone()).unwrap();
     let now = unix_now();
-    let mut cbs = Vec::new();
+    let mut primera = None;
     for h in 1..=BLOQUES {
         let mut cb = coinbase(h, subsidy(h), to);
-        if h % 2 == 1 || h > BLOQUES - 4 {
+        if h % 2 == 1 {
             let nada = TxOut::pay(Amount(1), Hash48([7; 48]));
             let n = RELLENO / nada.to_bytes().len();
-            cb.outputs[0].value.0 -= n as u64;
-            cb.outputs.resize(1 + n, nada);
+            let parte = (subsidy(h) - n as u64) / MONEDAS as u64;
+            cb.outputs = vec![TxOut::pay(Amount(parte), to); MONEDAS];
+            cb.outputs.resize(MONEDAS + n, nada);
         }
         let prev = c.tip().unwrap().id;
         let b: Block = quantic_testkit::mine(&p, prev, now - BLOQUES + h, vec![cb]);
         c.process_block(&b, now).unwrap();
-        cbs.push(b.txs[0].clone());
+        primera.get_or_insert_with(|| b.txs[0].clone());
     }
-    (c, cbs)
+    (c, primera.unwrap())
 }
 
 /// Sirve `c` por P2P en 127.0.0.1.
@@ -97,11 +101,10 @@ async fn servir(c: Chain) -> (Arc<ConnMan>, SocketAddr) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "issue #103: generatetoaddress no resta la penalización por tamaño"]
 async fn generatetoaddress_mina_con_el_limite_sobre_4_mb() {
     let llaves = test_keys(0);
     let to = commitment(&llaves);
-    let (c, cbs) = cadena(to);
+    let (c, cb) = cadena(to);
     let (duro, libre) = c.next_block_size_limits().unwrap();
     let base = c.next_block_base_fee().unwrap();
     assert!(libre == 4_000_000 && duro > 4_800_000, "{duro} {libre}");
@@ -112,18 +115,23 @@ async fn generatetoaddress_mina_con_el_limite_sobre_4_mb() {
     let _ = std::fs::remove_dir_all(&dir);
     let bin = Path::new(env!("CARGO_BIN_EXE_quanticd"));
     let n = Nodo::arrancar(bin, &dir, puerto_libre(), addr.port(), "").await;
-    esperar("el nodo sincroniza", async || n.punta().await == punta).await;
+    // Son 200 MB de bloques: en una máquina lenta pasa del minuto que da `red::esperar`.
+    let inicio = Instant::now();
+    while n.punta().await != punta {
+        assert!(inicio.elapsed() < Duration::from_secs(300), "no sincronizó");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 
     // 45 tx de ~100 KB (una firma y muchas salidas): 4,5 MB con la propina mínima, 1 quanta/vB.
     let mut bytes = 0;
-    for cb in &cbs[..45] {
-        let gastada = cb.outputs[0].clone();
+    for vout in 0..MONEDAS {
+        let gastada = cb.outputs[vout].clone();
         let mut tx = Transaction {
             version: 1,
             inputs: vec![TxIn {
                 prevout: OutPoint {
-                    txid: ids::txid(cb),
-                    vout: 0,
+                    txid: ids::txid(&cb),
+                    vout: vout as u32,
                 },
                 sequence: u32::MAX,
                 witness: Witness::default(),
@@ -146,7 +154,6 @@ async fn generatetoaddress_mina_con_el_limite_sobre_4_mb() {
     assert!(bytes as u64 > libre, "{bytes}");
 
     let dir_regtest = quantic_wallet::address::encode("rqt", &to).unwrap();
-    // Hoy responde con éxito y un id, pero el bloque es inválido y la cadena no avanza.
     let ids = n
         .rpc("generatetoaddress", vec![json!(1), json!(dir_regtest)])
         .await;

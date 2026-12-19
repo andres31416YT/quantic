@@ -18,7 +18,7 @@ con su lista de métodos, en [Acceso](#acceso). Admite lotes (un arreglo de peti
 | `getblockhash` | altura | id en la cadena activa |
 | `getblockheader` | id | encabezado, altura, confirmaciones (−1 fuera de la cadena activa), trabajo acumulado, estado |
 | `getchaintips` | – | puntas de todas las ramas: `active`, `valid-fork`, `headers-only`, `invalid` |
-| `generatetoaddress` | n (≤ 1.000), dirección | ids de los bloques minados. **Solo regtest** |
+| `generatetoaddress` | n (≤ 1.000), dirección | ids de los bloques minados, llenos como mucho hasta la zona sin penalización por tamaño. Error si el nodo no acepta como punta un bloque que minó (los anteriores de esa llamada quedan). **Solo regtest** |
 | `getblock` | id, [verbosidad 0/1/2, por defecto 1] | 0: el bloque en hex. 1: encabezado (como `getblockheader`) más `size`, `vsize`, `ntx`, `tx` (txids) y `nextblockhash`. 2: igual, con cada tx entera (como `getrawtransaction` detallado). Error claro si el bloque está podado o solo tenemos su encabezado |
 | `getrawtransaction` | txid, [detallado: `true`/`false` o 1/0], [id de bloque] | tx en hex; detallado: `txid`, `wtxid`, `size`, `vsize`, `vin` (con testigos en hex), `vout` (valor en quanta, `commitment`, `reveal` si es un commit), `extensions` (solo si hay: `kind` y `data` en hex; [QIP-0003](qip/0003-compromiso-l2.md)), `hex`, y `blockhash`/`confirmations` o `in_mempool`. Una tx confirmada se encuentra sin el id del bloque solo con `txindex = true`; sin él, hay que darlo |
 | `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
