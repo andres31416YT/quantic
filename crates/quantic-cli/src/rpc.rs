@@ -12,10 +12,18 @@ use quantic_consensus::{ChainParams, Network};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+/// Cómo se identifica el cliente ante el nodo.
+enum Credencial {
+    /// Token de la cookie: puede todo.
+    Token(Zeroizing<String>),
+    /// Usuario de `rpcauth`: puede lo que diga su `rpcwhitelist`.
+    Usuario(String, Zeroizing<String>),
+}
+
 /// Cliente RPC.
 pub struct Rpc {
     url: String,
-    token: Zeroizing<String>,
+    credencial: Credencial,
     http: reqwest::Client,
 }
 
@@ -89,9 +97,24 @@ impl Rpc {
     pub fn new(url: String, token: String) -> Self {
         Self {
             url,
-            token: Zeroizing::new(token),
+            credencial: Credencial::Token(Zeroizing::new(token)),
             http: reqwest::Client::new(),
         }
+    }
+
+    /// Cliente con un usuario de `rpcauth`, para servicios que no deben tener la cookie. Solo
+    /// una URL de esta máquina ([`comprobar_url`]), y sin pasar por el proxy del entorno.
+    pub fn con_usuario(
+        url: String,
+        usuario: String,
+        contrasena: Zeroizing<String>,
+    ) -> anyhow::Result<Self> {
+        comprobar_url(&url, false)?;
+        Ok(Self {
+            url,
+            credencial: Credencial::Usuario(usuario, contrasena),
+            http: reqwest::Client::builder().no_proxy().build()?,
+        })
     }
 
     /// Cliente de la red `net`: `url` o `http://127.0.0.1:<puerto RPC de la red>`, y `token` o
@@ -125,7 +148,7 @@ impl Rpc {
         };
         Ok(Self {
             url,
-            token,
+            credencial: Credencial::Token(token),
             http: reqwest::Client::new(),
         })
     }
@@ -133,18 +156,22 @@ impl Rpc {
     /// Respuesta completa (`result` o `error`).
     pub async fn call_raw(&self, method: &str, params: Vec<Value>) -> anyhow::Result<Value> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let http = self
-            .http
-            .post(&self.url)
-            .bearer_auth(self.token.as_str())
-            .json(&body)
-            .send()
-            .await?;
+        let peticion = self.http.post(&self.url);
+        let peticion = match &self.credencial {
+            Credencial::Token(t) => peticion.bearer_auth(t.as_str()),
+            Credencial::Usuario(u, c) => peticion.basic_auth(u, Some(c.as_str())),
+        };
+        let http = peticion.json(&body).send().await?;
         if http.status() == reqwest::StatusCode::UNAUTHORIZED {
-            anyhow::bail!(
-                "token RPC rechazado: use la cookie del nodo (--datadir), --token-archivo o \
-                 --pedir-token"
-            );
+            match &self.credencial {
+                Credencial::Token(_) => anyhow::bail!(
+                    "token RPC rechazado: use la cookie del nodo (--datadir), --token-archivo o \
+                     --pedir-token"
+                ),
+                Credencial::Usuario(u, _) => {
+                    anyhow::bail!("el nodo rechazó la contraseña RPC del usuario {u}")
+                }
+            }
         }
         Ok(http.error_for_status()?.json().await?)
     }

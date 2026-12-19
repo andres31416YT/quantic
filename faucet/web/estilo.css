@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 38rem; margin: 0 auto; padding: 2rem 1rem; }
+h1 { font-size: 1.5rem; }
+.aviso { border: 2px solid #b45309; border-radius: .5rem; padding: .75rem 1rem; }
+label { display: block; margin-bottom: .25rem; }
+input { box-sizing: border-box; width: 100%; padding: .6rem; font: .9rem ui-monospace, monospace; }
+button { margin-top: .75rem; padding: .6rem 1.2rem; font: inherit; }
+#resultado { min-height: 1.5rem; overflow-wrap: anywhere; }
+.nota { font-size: .875rem; opacity: .8; }
