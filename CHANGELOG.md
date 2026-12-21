@@ -501,6 +501,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Prueba de carga:** espera hasta 5 s a que el nodo quite de su cuenta al atacante que ya cortó, en
+  vez de mirar una sola vez (#109). Exige lo mismo: que quede solo con sus 2 pares.
 - **`generatetoaddress` (solo regtest) ya no da éxito con un bloque rechazado** (#103). Con el límite
   por encima de 4 MB podía armar un bloque que cobraba el subsidio sin restar la penalización por
   tamaño. Ahora llena solo hasta la zona sin penalización, como `getauxblock`, y devuelve un error si
