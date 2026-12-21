@@ -48,6 +48,8 @@ jobs:
       - run: cargo test -p quantic-testkit --test vectores
       # Los generadores Python independientes reproducen cada vector byte a byte.
       - run: bash scripts/verificar-generadores.sh
+      # El alcance de la auditoría coincide con el código (archivos, vectores, fuzzers, etiquetas).
+      - run: python3 scripts/verificar-alcance-auditoria.py
       # La tabla de parámetros de lanzamiento se genera del código: tiene que coincidir.
       - run: |
           cargo run -q -p quantic-testkit --example tabla-parametros > docs/parametros-lanzamiento.md

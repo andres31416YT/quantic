@@ -24,6 +24,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Alcance de la auditoría al día** ([`docs/audit-scope.md`](docs/audit-scope.md)): entran los
+  índices del nodo, la dificultad y la hora de arranque, el génesis, QIP-0003 y el encabezado de lote
+  L2; la cartera web, el faucet, el monitoreo, los custodios y el swap con BTC quedan para una segunda
+  ronda. `scripts/verificar-alcance-auditoria.py` falla en el CI si el documento y el código dejan de
+  coincidir.
 - **Pruebas de carga y spam** en la red regtest de 4 nodos, con informe
   ([`docs/pruebas-red.md`](docs/pruebas-red.md)): bloques llenos de 4 MB, spam con tarifa mínima y
   con muchas firmas, un par que manda transacciones inválidas y la mempool llena. El generador,
