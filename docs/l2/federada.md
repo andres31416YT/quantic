@@ -33,6 +33,9 @@ firmas Schnorr y ML-DSA-87).
 Modelo de **cuentas**. Una cuenta se identifica por `id = key_hash` de una llave híbrida, el mismo
 hash que usa la hoja 0x03 (`QTC-POLICY-KEY-v1`). Guarda `saldo` (quanta, u64) y `nonce` (u64).
 
+Guarda también los **depósitos ya acreditados** (su outpoint de la cadena base), para que ninguno
+se acredite dos veces.
+
 El estado tiene además una **hoja de configuración**: la versión de la L2, el id de la federación,
 sus `n` hashes de llave, `k`, y los parámetros de § 6 y § 7. Así la rotación de § 8 queda en la
 raíz del estado sin tocar el encabezado.
@@ -41,7 +44,9 @@ raíz del estado sin tocar el encabezado.
 
 - Hoja de cuenta: `H("QTC-L2-ACCOUNT-v1", id ‖ saldo ‖ nonce)`, enteros en little-endian.
 - Hoja de configuración: `H("QTC-L2-CONFIG-v1", codificación de la configuración)`.
-- Las hojas se ordenan por `id`, con la de configuración primero. Árbol binario con
+- Hoja de depósito acreditado: `H("QTC-L2-DEPOSIT-v1", txid ‖ vout)`.
+- Primero la de configuración, después las cuentas ordenadas por `id` y al final los depósitos
+  ordenados por outpoint. Árbol binario con
   `H("QTC-L2-NODE-v1", izq ‖ der)` y, como C3, el último nodo impar sube sin duplicarse.
 - `H` es el `tagged` de SHA3-384 de siempre. Las cuentas con saldo 0 y nonce 0 no están.
 
@@ -54,7 +59,7 @@ Estas etiquetas son nuevas y **no** se registran en `quantic_crypto::hash::tags`
 |---|---|---|
 | Transferencia | `de, a, monto, tarifa, nonce` | la cuenta `de` |
 | Retiro | `de, destino_L1, monto, tarifa, nonce` | la cuenta `de` |
-| Depósito | `a, outpoint_L1, monto` | nadie: lo prueba la transacción de lote (§ 5) |
+| Depósito | `a, outpoint_L1, monto` | nadie: lo prueba la transacción de lote (§ 5). Un outpoint ya acreditado invalida el lote |
 | Configuración | la configuración nueva | `k` miembros (§ 8) |
 
 - **Firma:** `hybrid::sign` sobre `H("QTC-L2-TX-v1", id_federación ‖ codificación)`. El id de la
