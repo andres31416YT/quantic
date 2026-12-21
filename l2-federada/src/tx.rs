@@ -37,8 +37,9 @@ pub enum Tx {
         /// Tiene que ser el de la cuenta `de`.
         nonce: u64,
     },
-    /// Depósito acreditado por la federación. En el diseño lo prueba la transacción de lote
-    /// que barre `origen`; este prototipo no tiene puente y no lo comprueba.
+    /// Depósito acreditado por la federación. Vale solo si `origen` ya fue barrido por una
+    /// transacción de lote con las confirmaciones de la configuración, que nunca son menos de
+    /// [`crate::CONFIRMACIONES_MIN`] (`docs/l2/federada.md` § 5.3).
     Deposito {
         /// Cuenta que recibe.
         a: Hash48,
@@ -197,4 +198,13 @@ pub enum TxError {
     /// Ese depósito ya se acreditó.
     #[error("depósito ya acreditado")]
     DepositoRepetido,
+    /// El barrido del depósito no existe o todavía se podría deshacer con una reorganización, y
+    /// entonces el usuario podría cobrar además el reembolso.
+    #[error("barrido del depósito con {tiene:?} confirmaciones; hacen falta {necesita}")]
+    DepositoSinFirmeza {
+        /// Confirmaciones del barrido; `None` si el outpoint no está barrido.
+        tiene: Option<u32>,
+        /// Las que pide la configuración.
+        necesita: u32,
+    },
 }

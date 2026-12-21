@@ -3,12 +3,45 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use quantic_crypto::hash::tagged;
 use quantic_primitives::{Amount, Hash48, OutPoint};
+use thiserror::Error;
 
 use crate::{
     etiquetas::{CONFIG, CUENTA, DEPOSITO},
     merkle,
     tx::{Firmada, Tx, TxError},
 };
+
+/// Reorganización más profunda que acepta un nodo (`max_reorg_depth` de los parámetros de
+/// consenso, igual en las tres redes). Una prueba comprueba que no se desfasa.
+pub const MAX_REORG: u32 = 20;
+
+/// Confirmaciones mínimas del barrido de un depósito antes de acreditarlo: una más que la
+/// reorganización máxima, así deshacer el barrido exigiría una reorganización que ningún nodo
+/// acepta (`docs/l2/federada.md` § 5.3).
+pub const CONFIRMACIONES_MIN: u32 = MAX_REORG + 1;
+
+/// Lo que la L2 necesita saber de la cadena base. Sin puente, en las pruebas es una tabla.
+pub trait CadenaBase {
+    /// Confirmaciones de la transacción de lote que gastó (barrió) `origen` hacia el puente, si
+    /// lo hay. `None` si `origen` sigue sin gastar o lo gastó otra transacción.
+    fn confirmaciones_del_barrido(&self, origen: &OutPoint) -> Option<u32>;
+}
+
+/// Configuración que no se acepta.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum ConfigError {
+    /// Menos confirmaciones que [`CONFIRMACIONES_MIN`].
+    #[error("confirmaciones de depósito {0}: el mínimo es {CONFIRMACIONES_MIN}")]
+    Confirmaciones(u32),
+    /// `k` fuera de `1..=n`, o `n` mayor que 16 (el tope de la hoja 0x03).
+    #[error("umbral {k}-de-{n} inválido")]
+    Umbral {
+        /// Firmas pedidas.
+        k: u8,
+        /// Miembros.
+        n: usize,
+    },
+}
 
 /// Saldo y nonce de una cuenta.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +63,9 @@ pub struct Configuracion {
     pub k: u8,
     /// Cuenta que cobra las tarifas.
     pub cuenta_tarifas: Hash48,
+    /// Confirmaciones que tiene que tener el barrido de un depósito para acreditarlo; al menos
+    /// [`CONFIRMACIONES_MIN`]. El diseño recomienda 30.
+    pub confirmaciones_deposito: u32,
 }
 
 impl Configuracion {
@@ -42,6 +78,7 @@ impl Configuracion {
             b.extend_from_slice(&m.0);
         }
         b.extend_from_slice(&self.cuenta_tarifas.0);
+        b.extend_from_slice(&self.confirmaciones_deposito.to_le_bytes());
         tagged(CONFIG, &[&b])
     }
 }
@@ -63,13 +100,21 @@ fn suma(a: u64, b: u64) -> Result<u64, TxError> {
 }
 
 impl Estado {
-    /// Estado inicial, sin cuentas.
-    pub fn nuevo(config: Configuracion) -> Self {
-        Self {
+    /// Estado inicial, sin cuentas. Rechaza una configuración con menos confirmaciones de
+    /// depósito que [`CONFIRMACIONES_MIN`] o con un umbral imposible.
+    pub fn nuevo(config: Configuracion) -> Result<Self, ConfigError> {
+        if config.confirmaciones_deposito < CONFIRMACIONES_MIN {
+            return Err(ConfigError::Confirmaciones(config.confirmaciones_deposito));
+        }
+        let n = config.miembros.len();
+        if config.k == 0 || usize::from(config.k) > n || n > 16 {
+            return Err(ConfigError::Umbral { k: config.k, n });
+        }
+        Ok(Self {
             config,
             cuentas: BTreeMap::new(),
             depositos: BTreeSet::new(),
-        }
+        })
     }
 
     /// Configuración vigente.
@@ -115,7 +160,14 @@ impl Estado {
 
     /// Aplica una transacción. Si no vale, devuelve el motivo y **no cambia nada**. Un retiro
     /// devuelve `(destino, monto)`: lo que la transacción de lote tiene que pagar.
-    pub fn aplicar(&mut self, f: &Firmada) -> Result<Option<(Hash48, u64)>, TxError> {
+    ///
+    /// Un depósito solo vale si `cadena` dice que su barrido tiene las confirmaciones de la
+    /// configuración.
+    pub fn aplicar(
+        &mut self,
+        f: &Firmada,
+        cadena: &dyn CadenaBase,
+    ) -> Result<Option<(Hash48, u64)>, TxError> {
         f.comprobar_firma(&self.config.federacion)?;
         match f.tx {
             Tx::Deposito { a, origen, monto } => {
@@ -125,6 +177,11 @@ impl Estado {
                 }
                 if self.depositos.contains(&(txid, vout)) {
                     return Err(TxError::DepositoRepetido);
+                }
+                let necesita = self.config.confirmaciones_deposito;
+                let tiene = cadena.confirmaciones_del_barrido(&origen);
+                if tiene.is_none_or(|c| c < necesita) {
+                    return Err(TxError::DepositoSinFirmeza { tiene, necesita });
                 }
                 let mut c = self.cuenta(&a);
                 c.saldo = suma(c.saldo, monto)?;

@@ -13,6 +13,7 @@ quantic-primitives.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+quantic-consensus.workspace = true
 hex.workspace = true
 serde_json.workspace = true
 

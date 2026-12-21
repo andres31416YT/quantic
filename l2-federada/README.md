@@ -9,15 +9,22 @@ Prototipo de la L2 federada de [`docs/l2/federada.md`](../docs/l2/federada.md). 
 - **Lotes:** armado y verificación. El encabezado es el de `QTC-L2-BATCH-v1` sin cambios y se
   comprueba con los vectores de `spec/vectors/lote_l2.json`.
 
+- **Depósitos (D4):** un depósito se acredita solo si su barrido tiene las confirmaciones que pide la
+  configuración, y nunca menos de 21, una más que la reorganización máxima del consenso. Así, un
+  depósito acreditado ya no se puede reembolsar. La vista de la cadena base llega por el trait
+  `CadenaBase`; en las pruebas es una tabla en memoria.
+
 **Qué no tiene, a propósito:** puente con la cadena base, fondos reales, servicio en red, persistencia
-ni firmas de la federación. Los depósitos se acreditan sin comprobar la transacción que los barre.
-Nada de esto es consenso, y el nodo no lo usa.
+ni firmas de la federación. Nada de esto es consenso, y el nodo no lo usa. Como el diseño, es solo
+para testnet y regtest.
 
 ```sh
 cargo test -p quantic-l2-federada
 ```
 
 Las pruebas cubren casos válidos e inválidos: firma ajena, alterada o de otra federación, nonce
-repetido, montos en cero, falta de fondos, desbordes, el tope de monedas, depósitos repetidos y
-lotes con raíces, números o encabezados anteriores que no cuadran. Cada transacción o lote inválido
-deja el estado igual. Las 18 mutaciones que se probaron a mano rompen alguna prueba.
+repetido, montos en cero, falta de fondos, desbordes, el tope de monedas, depósitos repetidos,
+depósitos sin barrido firme (también en la cadena del verificador), configuraciones con menos de 21
+confirmaciones o un umbral imposible, y lotes con raíces, números o encabezados anteriores que no
+cuadran. Cada transacción o lote inválido deja el estado igual. Las 26 mutaciones que se probaron
+a mano rompen alguna prueba.

@@ -1,8 +1,9 @@
 //! Prototipo de la L2 federada de `docs/l2/federada.md`.
 //!
 //! **Solo un prototipo:** estado en memoria, transacciones, armado y verificación de lotes, y sus
-//! raíces. No hay puente con la cadena base, ni fondos, ni servicio en red. Los depósitos se
-//! acreditan sin comprobar la transacción de la cadena base que los barre: eso sería el puente.
+//! raíces. No hay puente con la cadena base, ni fondos, ni servicio en red. Lo que haría falta
+//! saber de la cadena base (cuántas confirmaciones tiene el barrido de un depósito) llega por el
+//! trait [`CadenaBase`], que en las pruebas es una tabla en memoria.
 //!
 //! Nada de esto es consenso. Las etiquetas `QTC-L2-*` nuevas viven aquí y no en el registro del
 //! nodo (decisión D6 del diseño).
@@ -13,7 +14,9 @@ pub mod lote;
 pub mod merkle;
 pub mod tx;
 
-pub use estado::{Configuracion, Cuenta, Estado};
+pub use estado::{
+    CONFIRMACIONES_MIN, CadenaBase, ConfigError, Configuracion, Cuenta, Estado, MAX_REORG,
+};
 pub use lote::{EncabezadoLote, Lote, LoteError};
 pub use tx::{Firmada, Tx, TxError};
 

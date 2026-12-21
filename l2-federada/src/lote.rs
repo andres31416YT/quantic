@@ -5,7 +5,7 @@ use quantic_primitives::Hash48;
 use thiserror::Error;
 
 use crate::{
-    estado::Estado,
+    estado::{CadenaBase, Estado},
     merkle,
     tx::{Firmada, TxError},
 };
@@ -85,11 +85,15 @@ pub enum LoteError {
 }
 
 /// Aplica `txs` a una copia de `estado`. Si todas valen, devuelve el estado nuevo y los retiros.
-fn aplicar(estado: &Estado, txs: &[Firmada]) -> Result<(Estado, Vec<(Hash48, u64)>), LoteError> {
+fn aplicar(
+    estado: &Estado,
+    txs: &[Firmada],
+    cadena: &dyn CadenaBase,
+) -> Result<(Estado, Vec<(Hash48, u64)>), LoteError> {
     let mut e = estado.clone();
     let mut retiros = Vec::new();
     for (i, t) in txs.iter().enumerate() {
-        if let Some(r) = e.aplicar(t).map_err(|err| LoteError::Tx(i, err))? {
+        if let Some(r) = e.aplicar(t, cadena).map_err(|err| LoteError::Tx(i, err))? {
             retiros.push(r);
         }
     }
@@ -107,8 +111,9 @@ impl Lote {
         estado: &mut Estado,
         anterior: Option<&EncabezadoLote>,
         txs: Vec<Firmada>,
+        cadena: &dyn CadenaBase,
     ) -> Result<Self, LoteError> {
-        let (nuevo, retiros) = aplicar(estado, &txs)?;
+        let (nuevo, retiros) = aplicar(estado, &txs, cadena)?;
         let encabezado = EncabezadoLote {
             version: VERSION,
             federacion: estado.config().federacion,
@@ -126,11 +131,13 @@ impl Lote {
     }
 
     /// Lo que hace un verificador: comprueba que el lote sigue a `anterior` y que, aplicado a
-    /// `estado`, da exactamente sus raíces. Si vale, avanza `estado`; si no, no lo toca.
+    /// `estado`, da exactamente sus raíces. Si vale, avanza `estado`; si no, no lo toca. Los
+    /// depósitos se comprueban contra la vista de la cadena base **del verificador**.
     pub fn verificar(
         &self,
         estado: &mut Estado,
         anterior: Option<&EncabezadoLote>,
+        cadena: &dyn CadenaBase,
     ) -> Result<(), LoteError> {
         let e = &self.encabezado;
         let sigue = e.version == VERSION
@@ -140,7 +147,7 @@ impl Lote {
         if !sigue {
             return Err(LoteError::NoSigue);
         }
-        let (nuevo, retiros) = aplicar(estado, &self.txs)?;
+        let (nuevo, retiros) = aplicar(estado, &self.txs, cadena)?;
         if nuevo.raiz() != e.raiz_estado
             || raiz_txs(&self.txs) != e.raiz_txs
             || retiros != self.retiros
