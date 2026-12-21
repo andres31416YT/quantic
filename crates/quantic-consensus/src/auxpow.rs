@@ -6,11 +6,17 @@
 //! extra; el atacante necesita una fracción del hashrate de Bitcoin.
 //!
 //! Comprobaciones (todas obligatorias):
+//! 0. La coinbase mide como mucho [`MAX_PARENT_COINBASE`] y la rama tiene como mucho
+//!    [`MAX_COINBASE_BRANCH`] niveles. La AuxPoW no cuenta en el tamaño del bloque (C8): estos son
+//!    sus únicos topes.
 //! 1. La coinbase contiene la etiqueta exactamente **una** vez, seguida del id esperado.
 //! 2. La rama Merkle lleva el txid de la coinbase a la raíz del encabezado de Bitcoin.
 //! 3. SHA-256d(encabezado de Bitcoin) ≤ objetivo de Quantic.
 use quantic_crypto::hash::sha256d;
-use quantic_primitives::{AuxPow, Hash32, Hash48};
+use quantic_primitives::{
+    AuxPow, Hash32, Hash48,
+    block::{MAX_COINBASE_BRANCH, MAX_PARENT_COINBASE},
+};
 use ruint::aliases::U256;
 use thiserror::Error;
 
@@ -19,6 +25,9 @@ use crate::pow::meets_target;
 /// Errores de AuxPoW.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuxPowError {
+    /// Coinbase o rama por encima de su tope.
+    #[error("auxpow demasiado grande")]
+    TooLarge,
     /// Etiqueta ausente, repetida o con otro id.
     #[error("compromiso del bloque ausente o ambiguo en la coinbase")]
     BadCommitment,
@@ -46,6 +55,12 @@ pub fn check_auxpow(
     tag: &[u8],
     target: U256,
 ) -> Result<(), AuxPowError> {
+    // 0. Topes propios, antes de recorrer nada.
+    if aux.parent_coinbase.len() as u64 > MAX_PARENT_COINBASE
+        || aux.coinbase_branch.len() as u64 > MAX_COINBASE_BRANCH
+    {
+        return Err(AuxPowError::TooLarge);
+    }
     // 1. Compromiso único.
     let pos = count_occurrences(&aux.parent_coinbase, tag);
     let [p] = pos.as_slice() else {

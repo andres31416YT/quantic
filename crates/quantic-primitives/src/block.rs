@@ -60,8 +60,16 @@ pub struct AuxPow {
     pub parent_header: [u8; 80],
 }
 
-/// Tope de la coinbase padre (anti-DoS).
+/// Tope de la coinbase padre. Regla de consenso (C5): la AuxPoW no cuenta en el tamaño del
+/// bloque, así que tiene los suyos. Se exigen al decodificar y al validar.
 pub const MAX_PARENT_COINBASE: u64 = 100_000;
+
+/// Tope de niveles de la rama de Merkle de la coinbase padre (regla de consenso, C5).
+pub const MAX_COINBASE_BRANCH: u64 = 32;
+
+/// Lo que mide como mucho una AuxPoW serializada: coinbase con su largo (5 bytes), rama con el
+/// suyo (1 byte) y encabezado de Bitcoin.
+pub const MAX_AUXPOW_BYTES: u64 = 5 + MAX_PARENT_COINBASE + 1 + 32 * MAX_COINBASE_BRANCH + 80;
 
 impl Encodable for AuxPow {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -73,10 +81,11 @@ impl Encodable for AuxPow {
 impl Decodable for AuxPow {
     fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let parent_coinbase = r.bytes(MAX_PARENT_COINBASE)?;
-        let coinbase_branch = Vec::<Hash32>::decode(r)?;
-        if coinbase_branch.len() > 32 {
-            return Err(DecodeError::Invalid("rama Merkle demasiado larga"));
-        }
+        // El tope se mira antes de leer la rama, no después.
+        let niveles = r.len_prefix(MAX_COINBASE_BRANCH)?;
+        let coinbase_branch = (0..niveles)
+            .map(|_| Hash32::decode(r))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             parent_coinbase,
             coinbase_branch,

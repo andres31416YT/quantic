@@ -11,7 +11,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   bloque. Ahora las raíces de Merkle se miran antes que nada, el testigo de la coinbase tiene que
   estar vacío (`CoinbaseWitness`), la AuxPoW se comprueba en cada bloque recibido aunque su
   encabezado ya se conozca, y el tamaño, el costo, la mediana y la tarifa base se miden sin ella
-  (`block_bytes`). Ninguno de esos fallos marca el id. Los bloques sin AuxPoW miden lo mismo que antes
+  (`block_bytes`). A cambio, la AuxPoW tiene topes propios como regla de consenso: coinbase de Bitcoin
+  de 100 000 B y rama de 32 niveles, 101 110 B en total. Ninguno de esos fallos marca el id. Los bloques sin AuxPoW miden lo mismo que antes
   y el génesis de regtest no cambia.
 - **Hora futura en la fase de arranque:** en los bloques 1 a 2 160 de mainnet y testnet la hora
   de un bloque puede ir como mucho 120 s por delante del reloj del nodo (600 s desde el bloque

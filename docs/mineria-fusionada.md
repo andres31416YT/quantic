@@ -93,6 +93,7 @@ Respuesta: `true` si el bloque entró. Si no, un error con el motivo:
 | `plantilla desconocida o vencida` | El nodo se reinició o ya la usó: pida otra |
 | `plantilla obsoleta: la punta cambió` | Llegó otro bloque antes: pida otra |
 | `compromiso del bloque ausente o ambiguo` | Falta `commitment`, está dos veces o con otro id |
+| `auxpow demasiado grande` | La coinbase pasa de 100 000 B o la rama de 32 niveles |
 | `rama Merkle de la coinbase inválida` | La rama no lleva de la coinbase a la raíz del encabezado |
 | `trabajo insuficiente` | El hash del encabezado no llega al objetivo de Quantic |
 
