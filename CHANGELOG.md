@@ -24,6 +24,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Pruebas de 16 condiciones de consenso** que ninguna vigilaba, entre ellas el doble gasto dentro de
+  un bloque, la tarifa negativa, la madurez de la coinbase, una Schnorr inválida bajo una ML-DSA válida
+  y un checkpoint con firmas malas. Cada una falla si se quita su condición. Quedan 10 huecos de
+  prioridad media en [`docs/auditoria/lista-verificacion.md`](docs/auditoria/lista-verificacion.md).
 - **Lista de verificación y autorrevisión** para la auditoría
   ([`docs/auditoria/`](docs/auditoria/lista-verificacion.md)): qué prueba demuestra cada regla de
   consenso, comprobado rompiendo a propósito 113 condiciones; los 26 huecos que quedan, con prioridad; y

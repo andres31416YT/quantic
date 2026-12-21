@@ -112,6 +112,35 @@ mod tests {
         assert!(verify(&pk, b"sighash", &solo_schnorr).is_err());
     }
 
+    /// H9: la ML-DSA es válida y cubre los bytes de Schnorr, pero la Schnorr no verifica. Es lo que
+    /// firmaría quien solo hubiera roto ML-DSA: tiene que fallar.
+    #[test]
+    fn mldsa_valida_sobre_una_schnorr_invalida_no_vale() {
+        let sk = key();
+        let pk = sk.public();
+        let sig = sk.sign(b"m").unwrap();
+        let d = digest(&pk, b"m");
+        let con = |schnorr: [u8; 64]| HybridSignature {
+            schnorr,
+            mldsa: sk
+                .mldsa
+                .sign(&[&d[..], &schnorr[..]].concat(), CTX)
+                .unwrap(),
+        };
+        // Control: rehacer así la ML-DSA con la Schnorr buena da una firma válida.
+        assert!(verify(&pk, b"m", &con(sig.schnorr)).is_ok());
+        let mut alterada = sig.schnorr;
+        alterada[63] ^= 1;
+        for mala in [alterada, [0; 64]] {
+            let sig = con(mala);
+            // La mitad ML-DSA sí pasa: lo que rechaza es Schnorr.
+            assert!(
+                mldsa::verify(&pk.mldsa, &[&d[..], &mala[..]].concat(), CTX, &sig.mldsa).is_ok()
+            );
+            assert!(verify(&pk, b"m", &sig).is_err());
+        }
+    }
+
     #[test]
     fn no_separable_schnorr_cambiada() {
         // Otra firma Schnorr válida sobre el mismo mensaje no sirve: ML-DSA la cubre.
