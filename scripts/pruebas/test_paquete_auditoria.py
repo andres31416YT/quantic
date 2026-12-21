@@ -160,7 +160,7 @@ class Paquete(unittest.TestCase):
             self.assertIn(x, m)
 
     def test_los_hashes_cuadran_y_no_hay_rutas_de_la_maquina(self):
-        p = self.armar("HEAD")
+        p = self.armar("HEAD", "--sin-sbom")
         self.assertEqual(
             sorted(os.listdir(os.path.join(p, "registros"))),
             ["check.log", "verificar-generadores.log"],
@@ -178,7 +178,7 @@ class Paquete(unittest.TestCase):
     def test_si_fallan_las_pruebas_no_hay_paquete(self):
         self.escribir("scripts/check.sh", "echo roto\nexit 3\n")
         c = self.confirmar()
-        self.rechaza("scripts/check.sh falló (3)", "HEAD")
+        self.rechaza("scripts/check.sh falló (3)", "HEAD", "--sin-sbom")
         r = os.path.join(self.repo, "target", "auditoria", f"fallo-{c[:12]}-check.log")
         self.assertEqual(leer(r), "roto\n")
 
@@ -201,6 +201,32 @@ class Paquete(unittest.TestCase):
         r = self.correr("HEAD", "--sin-pruebas", PATH=camino)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no generó ningún archivo", r.stderr)
+
+    def test_sin_cyclonedx_el_paquete_completo_no_se_arma(self):
+        """Ni siquiera empieza: corre check.sh solo si no falta nada."""
+        camino = self.cyclonedx_falso("exit 0\n")
+        os.remove(os.path.join(camino.split(os.pathsep)[0], "cargo-cyclonedx"))
+        self.escribir("scripts/check.sh", "echo corrio > /dev/stderr\nexit 3\n")
+        self.confirmar()
+        r = self.correr("HEAD", PATH=camino)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("falta `cargo cyclonedx`", r.stderr)
+        self.assertIn("--sin-sbom", r.stderr)
+        self.assertNotIn("corrio", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "target", "auditoria")))
+        # La comprobación rápida avisa y sigue, y el manifiesto lo dice.
+        r = self.correr("HEAD", "--sin-pruebas", PATH=camino)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("aviso: falta `cargo cyclonedx`", r.stderr)
+        m = leer(os.path.join(self.carpeta(self.git("rev-parse", "HEAD")), "MANIFIESTO.md"))
+        self.assertIn("**No se generó:** `cargo cyclonedx` no está instalado", m)
+
+    def test_sin_sbom_a_proposito(self):
+        camino = self.cyclonedx_falso('printf x > prueba.cdx.json\n')
+        p = self.armar("HEAD", "--sin-sbom", PATH=camino)
+        self.assertFalse(os.path.exists(os.path.join(p, "sbom-cyclonedx")))
+        self.assertIn("**No se generó:** se pidió `--sin-sbom`", leer(os.path.join(p, "MANIFIESTO.md")))
+        self.comprobar_sumas(p)
 
     def test_no_deja_rastro_en_git(self):
         antes = self.git("for-each-ref"), self.git("worktree", "list")
