@@ -32,6 +32,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Lista de verificación y autorrevisión** para la auditoría
+  ([`docs/auditoria/`](docs/auditoria/lista-verificacion.md)): qué prueba demuestra cada regla de
+  consenso, comprobado rompiendo a propósito 113 condiciones; los 26 huecos que quedan, con prioridad; y
+  el resultado de revisar dependencias, cobertura, pánicos posibles y `unsafe`. El script del alcance
+  comprueba también las citas de estos documentos.
 - **Alcance de la auditoría al día** ([`docs/audit-scope.md`](docs/audit-scope.md)): entran los
   índices del nodo, la dificultad y la hora de arranque, el génesis, QIP-0003 y el encabezado de lote
   L2; la cartera web, el faucet, el monitoreo, los custodios y el swap con BTC quedan para una segunda

@@ -7,6 +7,12 @@ entrada para el equipo auditor; las reglas normativas siguen en
 
 `scripts/verificar-alcance-auditoria.py` comprueba en el CI que este documento coincide con el
 código: archivos y pruebas citados, vectores, fuzzers, número de etiquetas y `forbid(unsafe_code)`.
+También comprueba las citas de los dos documentos que lo acompañan:
+
+- [`auditoria/lista-verificacion.md`](auditoria/lista-verificacion.md): qué prueba demuestra cada regla
+  y cada propiedad de § 2.2, y los huecos que quedan.
+- [`auditoria/autorrevision.md`](auditoria/autorrevision.md): revisión interna (dependencias,
+  cobertura, pánicos posibles, `unsafe` y determinismo).
 
 **Estado:** antes del génesis. No existe bloque génesis de mainnet ni de testnet (C18, SUPUESTO
 S4); solo regtest. Cualquier hallazgo que obligue a un hard fork se puede corregir sin
