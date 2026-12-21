@@ -501,6 +501,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Falta el registro de deshacer de un bloque** (#107): con la base dañada, `undo_block` seguía como
+  si el bloque no hubiera gastado ninguna moneda y dejaba mal el UTXO sin avisar. Ahora da error y no
+  escribe nada; igual al reconstruir `txindex` y `addrindex` y al reescanear la cartera vigilada.
 - **`generatetoaddress` (solo regtest) ya no da éxito con un bloque rechazado** (#103). Con el límite
   por encima de 4 MB podía armar un bloque que cobraba el subsidio sin restar la penalización por
   tamaño. Ahora llena solo hasta la zona sin penalización, como `getauxblock`, y devuelve un error si
