@@ -652,7 +652,7 @@ impl Sync {
     fn punish_for(addr: SocketAddr, e: &ChainError) -> Option<Action> {
         match e {
             ChainError::Invalid(BlockError::TimeTooNew) => None,
-            ChainError::Invalid(BlockError::BadMerkle) => {
+            ChainError::Invalid(BlockError::BadMerkle | BlockError::CoinbaseWitness) => {
                 Some(Action::Disconnect(addr, "bloque alterado".into()))
             }
             ChainError::Invalid(_)

@@ -43,13 +43,21 @@ fn tx_sig_floor(tx: &Transaction) -> u64 {
     tx_sigs(tx).saturating_mul(MLDSA_SIG_COST)
 }
 
+/// Tamaño del bloque para el consenso (C8, C10, C23): sus bytes **sin la AuxPoW** (queda el byte
+/// que dice que no hay). La AuxPoW no entra en el id del bloque, así que dos nodos pueden tener
+/// dos distintas para el mismo bloque; si contara, calcularían reglas distintas para el siguiente.
+pub fn block_bytes(b: &Block) -> u64 {
+    let aux = b.aux_pow.as_ref().map_or(0, |a| a.to_bytes().len());
+    b.to_bytes().len().saturating_sub(aux) as u64
+}
+
 /// Costo de un bloque: sus bytes más lo que cada tx paga por encima de sus bytes por firmas.
 /// Igual a los bytes si ninguna tx pasa el mínimo por firma.
 pub fn block_cost(b: &Block) -> u64 {
-    block_cost_with_len(b, b.to_bytes().len() as u64)
+    block_cost_with_len(b, block_bytes(b))
 }
 
-/// [`block_cost`] con los bytes del bloque ya calculados.
+/// [`block_cost`] con los bytes del bloque ([`block_bytes`]) ya calculados.
 pub fn block_cost_with_len(b: &Block, bytes: u64) -> u64 {
     b.txs.iter().fold(bytes, |acc, tx| {
         let floor = tx_sig_floor(tx);

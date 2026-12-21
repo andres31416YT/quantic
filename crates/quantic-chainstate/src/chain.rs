@@ -11,6 +11,7 @@ use std::{
 
 use quantic_consensus::{
     BlockError, ChainParams,
+    blocksize::block_bytes,
     blocksize::limits,
     checkpoint::{self, Checkpoint},
     emission::subsidy,
@@ -18,7 +19,7 @@ use quantic_consensus::{
     genesis::genesis,
     pow::{AsertAnchor, INVALID_BITS, block_work, meets_target, next_bits, target_from_bits},
     reorg::{Branch, ForkDecision, choose},
-    validation::{BlockContext, check_block, check_header, connect_block},
+    validation::{BlockContext, check_block, check_header, check_pow, connect_block},
 };
 use quantic_crypto::{hash::sha256d, ids};
 use quantic_primitives::{
@@ -325,7 +326,7 @@ impl Chain {
         let id = ids::block_id(&g.header);
         let mut e = BlockIndexEntry::new(id, g.header.clone(), 0);
         e.status = status::VALID_HEADER | status::HAVE_DATA | status::CONNECTED;
-        e.size = g.to_bytes().len() as u64;
+        e.size = block_bytes(g);
         e.vbytes = block_vbytes(g);
         e.base_fee = MIN_BASE_FEE;
         self.store.write(vec![
@@ -912,8 +913,9 @@ impl Chain {
         Ok(id)
     }
 
-    /// Acepta un bloque completo (lo guarda; no lo conecta). Una raíz Merkle que no coincide
-    /// no marca el encabezado como inválido: el cuerpo pudo venir alterado de un par.
+    /// Acepta un bloque completo (lo guarda; no lo conecta). Un fallo en datos que el id no
+    /// compromete ([`BlockError::is_uncommitted`]: raíces, testigo de la coinbase, AuxPoW) no marca
+    /// el encabezado como inválido: el cuerpo pudo venir alterado de un par.
     pub fn accept_block(&mut self, block: &Block, now: u64) -> Result<Hash48, ChainError> {
         let id = self.accept_header(&block.header, block.aux_pow.as_ref(), now)?;
         let Some(e) = self.index.get(&id) else {
@@ -925,10 +927,12 @@ impl Chain {
         let Some(parent) = self.index.get(&block.header.prev_block) else {
             return Err(ChainError::Orphan);
         };
+        // Con el encabezado ya conocido, `accept_header` no miró la AuxPoW de este bloque.
+        check_pow(block, &self.params)?;
         let d = self.derive(parent);
         match check_block(block, &self.block_ctx(&d, now)) {
             Ok(()) => {}
-            Err(BlockError::BadMerkle) => return Err(BlockError::BadMerkle.into()),
+            Err(err) if err.is_uncommitted() => return Err(err.into()),
             Err(err) => {
                 self.mark_failed(&id)?;
                 return Err(err.into());
@@ -937,7 +941,7 @@ impl Chain {
         let bytes = block.to_bytes();
         if let Some(e) = self.index.get_mut(&id) {
             e.status |= status::HAVE_DATA;
-            e.size = bytes.len() as u64;
+            e.size = block_bytes(block);
             e.vbytes = block_vbytes(block);
         }
         let e = self.index.get(&id).map(BlockIndexEntry::to_bytes);
