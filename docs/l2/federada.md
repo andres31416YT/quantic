@@ -4,6 +4,9 @@
 encabezado de lote (`QTC-L2-BATCH-v1`), ni la clase `0x0002`. Todo lo que hace falta ya existe en
 la cadena base; lo demás vive fuera del nodo. Al final hay una [lista de decisiones](#decisiones-pendientes).
 
+> Hay un prototipo de la parte fuera de la cadena (estado, transacciones y lotes, sin puente) en
+> [`l2-federada/`](../../l2-federada/README.md).
+
 ## 1. En una frase
 
 Una federación de `n` miembros custodia en la cadena base el QTIC de la L2 en una salida «puente»

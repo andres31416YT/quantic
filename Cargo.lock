@@ -3210,6 +3210,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantic-l2-federada"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "quantic-crypto",
+ "quantic-primitives",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "quantic-mempool"
 version = "0.1.0"
 dependencies = [
