@@ -528,7 +528,7 @@ impl Chain {
             let b = self
                 .block(&id)?
                 .ok_or_else(|| ChainError::Index(format!("faltan los datos del bloque {h}")))?;
-            let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+            let undo = self.state.undo_data(&id)?;
             let coins: Vec<(OutPoint, TxOut)> = crate::decode_undo(&undo)?
                 .into_iter()
                 .map(|(op, c)| (op, c.out))
@@ -634,7 +634,7 @@ impl Chain {
             let b = self
                 .block(&id)?
                 .ok_or_else(|| ChainError::Index(format!("faltan los datos del bloque {h}")))?;
-            let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+            let undo = self.state.undo_data(&id)?;
             let coins: Vec<(OutPoint, TxOut)> = crate::decode_undo(&undo)?
                 .into_iter()
                 .map(|(op, c)| (op, c.out))
@@ -1619,6 +1619,59 @@ mod tests {
         assert_eq!(c.prune_height().unwrap(), 40);
         // Sin exceso no borra nada.
         assert_eq!(c.prune_to_size(u64::MAX).unwrap(), 0);
+    }
+
+    /// #107: sin el registro de deshacer, ni la reorganización ni los índices ni el reescaneo de la
+    /// cartera siguen como si el bloque no hubiera gastado nada: dan error y no cambian nada.
+    #[test]
+    fn sin_registro_de_deshacer_es_un_error() {
+        let falta = |r: Result<(), ChainError>| {
+            assert!(
+                matches!(
+                    r,
+                    Err(ChainError::State(ChainStateError::Corrupt(
+                        DecodeError::Invalid("falta el registro de deshacer")
+                    )))
+                ),
+                "{r:?}"
+            );
+        };
+        let (mut c, store) = open();
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let punta = extend(&mut c, fork, 1, 1, now);
+        let registro = store.get(Column::Undo, &punta.0).unwrap();
+        assert_eq!(registro, Some(Vec::new()), "se escribe aunque esté vacío");
+        store
+            .write(vec![Op::Delete(Column::Undo, punta.0.to_vec())])
+            .unwrap();
+
+        falta(c.set_indices(Indices {
+            tx: true,
+            addr: true,
+        }));
+        falta(c.watch_import(vec![(to(1), Vec::new())], Some(1)).map(drop));
+
+        // Una rama con más trabajo obliga a deshacer la punta.
+        let mut cur = fork;
+        for _ in 0..2 {
+            let h = c.entry(&cur).unwrap().height + 1;
+            let b = child(&c, &cur, T0 + h * 120 + 1, 2, 0);
+            cur = c.accept_block(&b, now + 10).unwrap();
+        }
+        falta(c.activate_best_chain(now + 10).map(drop));
+        assert_eq!(c.tip().unwrap().id, punta);
+        assert_eq!(c.state().tip().unwrap(), Some((punta, 3)));
+        assert!(coin_of(&c, &punta), "el UTXO sigue como estaba");
+
+        // Con el registro en su sitio, la misma reorganización funciona.
+        store
+            .write(vec![Op::Put(Column::Undo, punta.0.to_vec(), Vec::new())])
+            .unwrap();
+        c.activate_best_chain(now + 10).unwrap();
+        assert_eq!(c.tip().unwrap().id, cur);
+        assert!(!coin_of(&c, &punta));
     }
 
     #[test]

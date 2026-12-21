@@ -498,7 +498,16 @@ impl ChainState {
         Ok(())
     }
 
-    /// Deshace el bloque de la punta (reorganización ≤ 20 bloques).
+    /// Registro de deshacer del bloque `id`. [`Self::apply_block`] lo escribe siempre, aunque el
+    /// bloque no gaste nada: si falta, la base está dañada (o el bloque, podado) y es un error.
+    /// Tomarlo por vacío daría por no gastadas las monedas que gastó el bloque.
+    pub(crate) fn undo_data(&self, id: &Hash48) -> Result<Vec<u8>, ChainStateError> {
+        self.store
+            .get(Column::Undo, &id.0)?
+            .ok_or_else(|| DecodeError::Invalid("falta el registro de deshacer").into())
+    }
+
+    /// Deshace el bloque de la punta (reorganización ≤ 20 bloques). Si falla, no escribe nada.
     pub fn undo_block(&self, b: &Block, prev_tip: (Hash48, u64)) -> Result<(), ChainStateError> {
         let id = ids::block_id(&b.header);
         let mut batch = Vec::new();
@@ -547,7 +556,7 @@ impl ChainState {
                 }
             }
         }
-        let undo = self.store.get(Column::Undo, &id.0)?.unwrap_or_default();
+        let undo = self.undo_data(&id)?;
         let created: HashSet<Hash48> = b.txs.iter().map(ids::txid).collect();
         if self.indices.any() || !self.watch.is_empty() {
             let coins = decode_undo(&undo)?;

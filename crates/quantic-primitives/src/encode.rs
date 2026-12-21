@@ -243,6 +243,39 @@ mod tests {
         assert_eq!(r.varint(), Err(DecodeError::NonCanonicalVarInt));
     }
 
+    /// H12: en cada largo, el mayor valor que cabía en el anterior no vale, y el siguiente sí.
+    #[test]
+    fn varint_de_5_y_9_bytes_solo_minimo() {
+        let lee = |marca: u8, v: &[u8]| Reader::new(&[&[marca], v].concat()).varint();
+        let no = Err(DecodeError::NonCanonicalVarInt);
+        assert_eq!(lee(0xfd, &0xfcu16.to_le_bytes()), no);
+        assert_eq!(lee(0xfd, &0xfdu16.to_le_bytes()), Ok(0xfd));
+        for v in [0, 0xfc, 0xffffu32] {
+            assert_eq!(lee(0xfe, &v.to_le_bytes()), no, "{v}");
+        }
+        assert_eq!(lee(0xfe, &0x1_0000u32.to_le_bytes()), Ok(0x1_0000));
+        for v in [0, 0xffff, 0xffff_ffffu64] {
+            assert_eq!(lee(0xff, &v.to_le_bytes()), no, "{v}");
+        }
+        assert_eq!(
+            lee(0xff, &0x1_0000_0000u64.to_le_bytes()),
+            Ok(0x1_0000_0000)
+        );
+    }
+
+    /// H14: ningún monto decodificado pasa de `MAX_MONEY`.
+    #[test]
+    fn monto_por_encima_del_tope_no_decodifica() {
+        const TOPE: u64 = 3_000_000_000_000_000; // 30 M QTIC
+        assert_eq!(Amount::from_bytes(&TOPE.to_le_bytes()), Ok(Amount(TOPE)));
+        for v in [TOPE + 1, u64::MAX] {
+            assert_eq!(
+                Amount::from_bytes(&v.to_le_bytes()),
+                Err(DecodeError::Invalid("monto fuera de rango"))
+            );
+        }
+    }
+
     proptest::proptest! {
         #[test]
         fn varint_roundtrip(v: u64) {
