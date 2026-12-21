@@ -12,3 +12,5 @@ cargo test -p quantic-node --test carga_red -- --ignored
 python3 -m unittest discover -s monitoreo/pruebas
 # La prueba de trabajo del faucet que corre en el navegador.
 node --test faucet/pruebas/pow.test.mjs
+# docs/audit-scope.md coincide con el código (archivos, vectores, fuzzers, etiquetas).
+python3 scripts/verificar-alcance-auditoria.py
