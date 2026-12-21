@@ -33,6 +33,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Paquete para el equipo auditor:** guía de entrada ([`docs/auditoria/README.md`](docs/auditoria/README.md))
+  con el orden de lectura, cómo correr todo, cómo reportar y la escala de severidad; y
+  `scripts/paquete-auditoria.sh <commit>`, que arma en local las fuentes, la lista de crates con su hash,
+  los registros de las pruebas y los hashes de todo. Las fuentes salen idénticas en cada corrida. No sube
+  nada, y se niega si el árbol tiene cambios sin confirmar o el commit lleva un secreto.
 - **Pruebas de 16 condiciones de consenso** que ninguna vigilaba, entre ellas el doble gasto dentro de
   un bloque, la tarifa negativa, la madurez de la coinbase, una Schnorr inválida bajo una ML-DSA válida
   y un checkpoint con firmas malas. Cada una falla si se quita su condición. Quedan 10 huecos de
@@ -514,6 +519,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Prueba de carga:** espera hasta 5 s a que el nodo quite de su cuenta al atacante que ya cortó, en
+  vez de mirar una sola vez (#109). Exige lo mismo: que quede solo con sus 2 pares.
 - **Falta el registro de deshacer de un bloque** (#107): con la base dañada, `undo_block` seguía como
   si el bloque no hubiera gastado ninguna moneda y dejaba mal el UTXO sin avisar. Ahora da error y no
   escribe nada; igual al reconstruir `txindex` y `addrindex` y al reescanear la cartera vigilada.
