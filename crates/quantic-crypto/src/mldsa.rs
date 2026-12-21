@@ -84,6 +84,11 @@ pub(crate) fn verify_secondary(
     sig: &[u8],
 ) -> Result<(), CryptoError> {
     use libcrux_ml_dsa::ml_dsa_87::{MLDSA87Signature, MLDSA87VerificationKey, verify};
+    // Doble de prueba: no se compila fuera de `cargo test`, y solo puede rechazar.
+    #[cfg(test)]
+    if tests::LIBCRUX_RECHAZA.get() {
+        return Err(CryptoError::InvalidSignature);
+    }
     let pk: [u8; PK_LEN] = pk.try_into().map_err(|_| CryptoError::InvalidKey)?;
     let sig: [u8; SIG_LEN] = sig.try_into().map_err(|_| CryptoError::InvalidSignature)?;
     verify(
@@ -123,6 +128,28 @@ pub fn verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), Crypt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "dual-verify")]
+    thread_local! {
+        /// Hace que `verify_secondary` rechace todo en este hilo.
+        pub(super) static LIBCRUX_RECHAZA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Basta con que rechace una de las dos librerías. No se conoce una firma en la que no
+    /// coincidan, así que se hace fallar a la segunda a propósito.
+    #[cfg(feature = "dual-verify")]
+    #[test]
+    fn si_solo_una_libreria_acepta_no_vale() {
+        let sk = SecretKey::from_seed(&[7u8; 32]);
+        let pk = sk.public();
+        let sig = sk.sign(b"hola", b"QTC").unwrap();
+        assert_eq!(verify(&pk, b"hola", b"QTC", &sig), Ok(()));
+        LIBCRUX_RECHAZA.set(true);
+        assert_eq!(verify_each(&pk, b"hola", b"QTC", &sig), (true, false));
+        let r = verify(&pk, b"hola", b"QTC", &sig);
+        LIBCRUX_RECHAZA.set(false);
+        assert_eq!(r, Err(CryptoError::InvalidSignature));
+    }
 
     #[test]
     fn firma_y_verifica() {

@@ -33,6 +33,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Pruebas de los 10 huecos de prioridad media** de la lista de verificación: commits de commit-reveal,
+  caducidad de los checkpoints, margen de la rama oculta, topes al decodificar, génesis, marca de los
+  bloques inválidos y verificación doble de ML-DSA. Con esto los 26 huecos tienen prueba.
 - **Paquete para el equipo auditor:** guía de entrada ([`docs/auditoria/README.md`](docs/auditoria/README.md))
   con el orden de lectura, cómo correr todo, cómo reportar y la escala de severidad; y
   `scripts/paquete-auditoria.sh <commit>`, que arma en local las fuentes, la lista de crates con su hash,

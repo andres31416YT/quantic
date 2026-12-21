@@ -16,7 +16,7 @@ auditoría externa. No la reemplaza.
 | `undo_block` toma por vacío un registro de deshacer que falta, y deja mal el UTXO sin avisar. Solo con la base local dañada | media | [#107](https://github.com/andres31416YT/quantic/issues/107) |
 | Carrera en la prueba `carga_red`: cuenta las conexiones antes de que el nodo suelte al atacante | baja (solo la prueba) | [#109](https://github.com/andres31416YT/quantic/issues/109) |
 | Dos checkpoints válidos y distintos para la misma altura: el segundo reemplaza al primero sin aviso (`insert_checkpoint`), y `contradicts_checkpoint` no lo llama nadie. Exige que 5 de 7 custodios firmen dos veces | informativa | para el equipo auditor (C15) |
-| 26 huecos en las pruebas. Los 16 de prioridad alta ya tienen prueba | — | [lista de verificación](lista-verificacion.md#huecos-antes-de-la-auditoría) |
+| 26 huecos en las pruebas. Los 26 ya tienen prueba | — | [lista de verificación](lista-verificacion.md#huecos-antes-de-la-auditoría) |
 
 ## 2. Dependencias
 

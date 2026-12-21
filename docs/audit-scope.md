@@ -11,7 +11,7 @@ El equipo auditor puede empezar por la guía, [`auditoria/README.md`](auditoria/
 también comprueba sus citas y las de estos dos documentos:
 
 - [`auditoria/lista-verificacion.md`](auditoria/lista-verificacion.md): qué prueba demuestra cada regla
-  y cada propiedad de § 2.2, y los huecos que quedan.
+  y cada propiedad de § 2.2, y qué no se puede demostrar con pruebas.
 - [`auditoria/autorrevision.md`](auditoria/autorrevision.md): revisión interna (dependencias,
   cobertura, pánicos posibles, `unsafe` y determinismo).
 
