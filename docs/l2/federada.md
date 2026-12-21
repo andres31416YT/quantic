@@ -230,8 +230,8 @@ la L2 más de lo que confía a esa federación.**
 
 ## Decisiones pendientes
 
-Cada una con mi recomendación. Mientras no decidas, el prototipo usa la recomendada; todas son
-reversibles porque nada de esto es consenso.
+Cada una con mi recomendación. Todas son reversibles porque nada de esto es consenso. Un prototipo
+fuera del nodo solo necesitaría D6, D9 y D10; las demás importan cuando haya puente.
 
 | | Decisión | Recomendación |
 |---|---|---|
