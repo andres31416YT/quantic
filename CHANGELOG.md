@@ -505,6 +505,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Prueba de carga:** espera hasta 5 s a que el nodo quite de su cuenta al atacante que ya cortó, en
+  vez de mirar una sola vez (#109). Exige lo mismo: que quede solo con sus 2 pares.
 - **Falta el registro de deshacer de un bloque** (#107): con la base dañada, `undo_block` seguía como
   si el bloque no hubiera gastado ninguna moneda y dejaba mal el UTXO sin avisar. Ahora da error y no
   escribe nada; igual al reconstruir `txindex` y `addrindex` y al reescanear la cartera vigilada.

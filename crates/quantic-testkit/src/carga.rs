@@ -657,6 +657,22 @@ pub struct Inundacion {
     pub duracion: f64,
 }
 
+/// Espera como mucho `plazo` a que el nodo tenga exactamente `n` conexiones; si no, falla.
+async fn espera_conexiones(nodo: &Nodo, n: u64, plazo: Duration) {
+    let t0 = Instant::now();
+    loop {
+        let hay = nodo.rpc("getconnectioncount", vec![]).await;
+        if hay == json!(n) {
+            return;
+        }
+        assert!(
+            t0.elapsed() < plazo,
+            "{hay} conexiones y no {n} tras {plazo:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Un par abre `conexiones` conexiones seguidas con el nodo; en cada una anuncia `por_conexion`
 /// tx con la firma alterada y las manda cuando el nodo se las pide. En regtest el nodo solo corta
 /// (todos comparten 127.0.0.1); en las demás redes además banea la IP 24 h.
@@ -970,8 +986,9 @@ pub async fn correr(m: &Motor, e: Escala) -> String {
         let i = inundar(n0, &validas, e.inundacion.0).await;
         assert_eq!(i.cortadas, i.conexiones, "no cortó al atacante: {i:?}");
         assert_eq!(n0.rpc("getrawmempool", vec![]).await, json!([]));
+        // El atacante ve el corte antes de que el nodo lo quite de su cuenta (#109).
         for n in &red.nodos {
-            assert_eq!(n.rpc("getconnectioncount", vec![]).await, json!(2));
+            espera_conexiones(n, 2, Duration::from_secs(5)).await;
         }
         // La tx buena sigue entrando: la alterada no la bloquea.
         n0.rpc("sendrawtransaction", vec![json!(validas[0].hex)])
