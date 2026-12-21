@@ -24,6 +24,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Paquete para el equipo auditor:** guía de entrada ([`docs/auditoria/README.md`](docs/auditoria/README.md))
+  con el orden de lectura, cómo correr todo, cómo reportar y la escala de severidad; y
+  `scripts/paquete-auditoria.sh <commit>`, que arma en local las fuentes, la lista de crates con su hash,
+  los registros de las pruebas y los hashes de todo. Las fuentes salen idénticas en cada corrida. No sube
+  nada, y se niega si el árbol tiene cambios sin confirmar o el commit lleva un secreto.
 - **Pruebas de 16 condiciones de consenso** que ninguna vigilaba, entre ellas el doble gasto dentro de
   un bloque, la tarifa negativa, la madurez de la coinbase, una Schnorr inválida bajo una ML-DSA válida
   y un checkpoint con firmas malas. Cada una falla si se quita su condición. Quedan 10 huecos de
