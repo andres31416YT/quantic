@@ -50,6 +50,9 @@ jobs:
       - run: bash scripts/verificar-generadores.sh
       # El alcance de la auditoría coincide con el código (archivos, vectores, fuzzers, etiquetas).
       - run: python3 scripts/verificar-alcance-auditoria.py
+      # El paquete para el equipo auditor se arma sin errores. Sin pruebas (ya corren en este mismo
+      # flujo) y sin subirlo: el paquete no se publica como artefacto.
+      - run: bash scripts/paquete-auditoria.sh HEAD --sin-pruebas
       # La tabla de parámetros de lanzamiento se genera del código: tiene que coincidir.
       - run: |
           cargo run -q -p quantic-testkit --example tabla-parametros > docs/parametros-lanzamiento.md
