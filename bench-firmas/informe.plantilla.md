@@ -48,8 +48,6 @@ las veces que hagan falta para durar al menos 20 ms. El CSV trae también el mí
 
 ## Lectura rápida
 
-Sale de las medianas de arriba:
-
 @LECTURA@
 
 ## Limitaciones
@@ -57,7 +55,8 @@ Sale de las medianas de arriba:
 - **Una sola máquina, en WSL2.** El reloj de la CPU varía (turbo, núcleos P y E) y la virtualización
   añade ruido. El proceso se fija a un núcleo, pero no se pudo fijar la frecuencia ni elegir un
   núcleo P. Entre dos corridas completas, con minutos de diferencia, la mediana de verificar
-  ML-DSA-87 pasó de 166,6 a 173,4 µs (4 %). Las proporciones entre algoritmos son más fiables que
+  ML-DSA-87 pasó de 166,6 a 173,4 µs (4 %), y la de la híbrida con verificación doble de 294,3 a
+  277,1 µs (6 %). Este informe y el CSV son de la segunda corrida; la primera no se guardó. Las proporciones entre algoritmos son más fiables que
   los valores absolutos.
 - **Una librería por algoritmo**, todas en Rust puro, sin `target-cpu=native`. Otras implementaciones
   (las de referencia en C, o con AVX2 en tiempo de compilación) pueden ser bastante más rápidas.

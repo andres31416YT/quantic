@@ -89,10 +89,13 @@ las veces que hagan falta para durar al menos 20 ms. El CSV trae también el mí
 
 ## Lectura rápida
 
-Sale de las medianas de arriba:
+Cada proporción divide dos medianas de la tabla de tiempos, de esta misma corrida; entre paréntesis va el par de medidas.
 
-- **Verificar**, lo que hace cada nodo con cada firma: el más rápido es Falcon-512 (FN-DSA, borrador). ML-DSA-87 tarda 4,7 veces lo que Schnorr, y la híbrida del nodo 5,8 veces; con la verificación doble del binario de producción, 7,6 veces.
-- **Tamaño:** la firma híbrida mide 73 veces una de Schnorr y 7,0 veces una de Falcon-512.
+- **Verificar**, lo que hace cada nodo con cada firma: el más rápido es Falcon-512 (FN-DSA, borrador), con 8,2 µs.
+- ML-DSA-87 tarda 4,7 veces (173,4 / 36,5 µs) lo que Schnorr.
+- La híbrida, con una sola librería, tarda 5,8 veces (211,8 / 36,5 µs) lo que Schnorr.
+- La híbrida del binario de producción, con la verificación doble de ML-DSA-87, tarda 7,6 veces (277,1 / 36,5 µs) lo que Schnorr.
+- **Tamaño:** la firma híbrida mide 73 veces una de Schnorr (4691 / 64 B) y 7,0 veces una de Falcon-512 (4691 / 666 B).
 - **SLH-DSA, variantes «s»:** firmar tarda de 0,10 a 0,21 s. Sirve para firmas raras (checkpoints, recuperación), no para cada gasto.
 
 ## Limitaciones
@@ -100,7 +103,8 @@ Sale de las medianas de arriba:
 - **Una sola máquina, en WSL2.** El reloj de la CPU varía (turbo, núcleos P y E) y la virtualización
   añade ruido. El proceso se fija a un núcleo, pero no se pudo fijar la frecuencia ni elegir un
   núcleo P. Entre dos corridas completas, con minutos de diferencia, la mediana de verificar
-  ML-DSA-87 pasó de 166,6 a 173,4 µs (4 %). Las proporciones entre algoritmos son más fiables que
+  ML-DSA-87 pasó de 166,6 a 173,4 µs (4 %), y la de la híbrida con verificación doble de 294,3 a
+  277,1 µs (6 %). Este informe y el CSV son de la segunda corrida; la primera no se guardó. Las proporciones entre algoritmos son más fiables que
   los valores absolutos.
 - **Una librería por algoritmo**, todas en Rust puro, sin `target-cpu=native`. Otras implementaciones
   (las de referencia en C, o con AVX2 en tiempo de compilación) pueden ser bastante más rápidas.

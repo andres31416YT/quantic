@@ -52,18 +52,31 @@ rapido = min(algs, key=lambda a: med(a, "verificar"))
 slh = [a for a in algs if a.startswith("SLH-DSA") and a.split("-")[-1].endswith("s")]
 firma_slh = [med(a, "firmar") / 1e6 for a in slh]
 fb = lambda a: int(d[a]["fila"]["firma_B"])
+
+
+def veces(a, b, op="verificar"):
+    """Proporción entre dos medianas, con el par de medidas del que sale."""
+    return f"{dec(med(a, op) / med(b, op), 1)} veces ({fmt(med(a, op))} / {fmt(med(b, op))} µs)"
+
+
 lectura = [
-    f"- **Verificar**, lo que hace cada nodo con cada firma: el más rápido es {rapido}. "
-    f"ML-DSA-87 tarda {dec(med(mld, 'verificar') / med(sch, 'verificar'), 1)} veces lo que Schnorr, y la "
-    f"híbrida del nodo {dec(med(hib, 'verificar') / med(sch, 'verificar'), 1)} veces"
-    + (
-        f"; con la verificación doble del binario de producción, "
-        f"{dec(med(doble[0], 'verificar') / med(sch, 'verificar'), 1)} veces."
-        if doble
-        else "."
-    ),
-    f"- **Tamaño:** la firma híbrida mide {fb(hib) / fb(sch):.0f} veces una de Schnorr y "
-    f"{dec(fb(hib) / fb(fal), 1)} veces una de Falcon-512.",
+    "Cada proporción divide dos medianas de la tabla de tiempos, de esta misma corrida; entre "
+    "paréntesis va el par de medidas.",
+    "",
+    f"- **Verificar**, lo que hace cada nodo con cada firma: el más rápido es {rapido}, con "
+    f"{fmt(med(rapido, 'verificar'))} µs.",
+    f"- ML-DSA-87 tarda {veces(mld, sch)} lo que Schnorr.",
+    f"- La híbrida, con una sola librería, tarda {veces(hib, sch)} lo que Schnorr.",
+]
+if doble:
+    lectura.append(
+        f"- La híbrida del binario de producción, con la verificación doble de ML-DSA-87, tarda "
+        f"{veces(doble[0], sch)} lo que Schnorr."
+    )
+lectura += [
+    f"- **Tamaño:** la firma híbrida mide {fb(hib) / fb(sch):.0f} veces una de Schnorr "
+    f"({fb(hib)} / {fb(sch)} B) y {dec(fb(hib) / fb(fal), 1)} veces una de Falcon-512 "
+    f"({fb(hib)} / {fb(fal)} B).",
     f"- **SLH-DSA, variantes «s»:** firmar tarda de {dec(min(firma_slh), 2)} a {dec(max(firma_slh), 2)} s. "
     "Sirve para firmas raras (checkpoints, recuperación), no para cada gasto.",
 ]
