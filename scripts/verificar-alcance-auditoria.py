@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Comprueba que docs/audit-scope.md sigue describiendo el código que hay.
+"""Comprueba que docs/audit-scope.md y docs/auditoria/ siguen describiendo el código que hay.
 
 Falla (código 1, con todos los problemas en stderr) si:
-  * un archivo, carpeta o prueba citado en el documento no existe;
+  * un archivo, carpeta o prueba citado en el documento, o en docs/auditoria/*.md (lista de
+    verificación y autorrevisión), no existe;
   * hay un vector en spec/vectors/*.json o un objetivo en fuzz/fuzz_targets/*.rs que el documento
     no menciona;
   * una crate en alcance (tabla del § 1.1) tiene un archivo en src/ que el documento no menciona;
@@ -28,6 +29,7 @@ import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCUMENTO = "docs/audit-scope.md"
+CARPETA = "docs/auditoria/"  # aquí solo se comprueban las citas y los enlaces
 ETIQUETAS = "crates/quantic-crypto/src/hash.rs"
 OMITIR = {".git", "target", "node_modules", "__pycache__", ".venv", "dist"}
 RUTA = r"[\w.-]+(?:/[\w.-]+)*\.(?:rs|py|json|md|sh|toml|lock|yml|mjs)"
@@ -120,13 +122,10 @@ def contar_etiquetas(codigo):
     return len([e for e in m.group(1).split(",") if e.strip()]) if m else None
 
 
-def verificar(raiz, documento=None):
-    """Lista de problemas; vacía si el documento está al día."""
-    repo = Repositorio(raiz)
-    doc = leer(documento) if documento else repo.leer(DOCUMENTO)
+def verificar_citas(repo, doc, origen):
+    """(problemas, rutas citadas) de un documento que está en `origen`."""
     problemas = []
     mencionados = set()
-
     for n, cita, funcion, crate in citas(doc):
         ruta, motivo = repo.resolver(cita, crate)
         if motivo:
@@ -136,10 +135,20 @@ def verificar(raiz, documento=None):
         if funcion and not re.search(rf"\bfn {funcion}\b", sin_comentarios(repo.leer(ruta))):
             problemas.append(f"línea {n}: `{cita}` no define la prueba o función `{funcion}`")
     for n, destino in enlaces(doc):
-        ruta = os.path.normpath(os.path.join(os.path.dirname(DOCUMENTO), destino))
+        ruta = os.path.normpath(os.path.join(os.path.dirname(origen), destino))
         ruta = ruta.replace(os.sep, "/")
         if ruta not in repo.conjunto and ruta + "/" not in repo.conjunto:
             problemas.append(f"línea {n}: el enlace a {destino} no existe")
+    return problemas, mencionados
+
+
+def verificar(raiz, documento=None):
+    """Lista de problemas; vacía si el documento está al día."""
+    repo = Repositorio(raiz)
+    doc = leer(documento) if documento else repo.leer(DOCUMENTO)
+    problemas, mencionados = verificar_citas(repo, doc, DOCUMENTO)
+    for ruta in repo.en(CARPETA, ".md"):
+        problemas += [f"{ruta}: {x}" for x in verificar_citas(repo, repo.leer(ruta), ruta)[0]]
 
     for r in repo.en("spec/vectors/", ".json"):
         if r not in mencionados:
@@ -189,7 +198,7 @@ def main():
     if problemas:
         print(f"{a.documento or DOCUMENTO}: {len(problemas)} problemas", file=sys.stderr)
         return 1
-    print(f"ok: {a.documento or DOCUMENTO} coincide con el código")
+    print(f"ok: {a.documento or DOCUMENTO} y {CARPETA} coinciden con el código")
     return 0
 
 

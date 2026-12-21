@@ -142,6 +142,30 @@ class Alcance(unittest.TestCase):
         self.escribir("crates/quantic-crypto/src/nuevo.rs", "")
         self.falla("sin mencionar: crates/quantic-crypto/src/nuevo.rs")
 
+    def test_lista_de_verificacion_al_dia(self):
+        self.escribir(
+            "docs/auditoria/lista.md",
+            "| C1 | `crates/quantic-crypto/src/hash.rs` | `prop.rs::conserva` | [a](../amenazas.md) |\n",
+        )
+        r = self.correr("--raiz", self.dir.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_lista_de_verificacion_con_citas_rotas(self):
+        self.escribir(
+            "docs/auditoria/lista.md",
+            "`crates/no/esta.rs`, `prop.rs::no_esta` y [a](amenazas.md)\n",
+        )
+        self.falla(
+            "docs/auditoria/lista.md: línea 1: `crates/no/esta.rs` no existe",
+            "docs/auditoria/lista.md: línea 1: `prop.rs` no define la prueba o función `no_esta`",
+            "docs/auditoria/lista.md: línea 1: el enlace a amenazas.md no existe",
+        )
+
+    def test_la_lista_no_cuenta_como_mencion_del_alcance(self):
+        self.escribir("spec/vectors/dos.json", "{}")
+        self.escribir("docs/auditoria/lista.md", "`dos.json`\n")
+        self.falla("vector sin mencionar: spec/vectors/dos.json")
+
     def test_sin_crates_en_alcance(self):
         self.documento("### 1.1 Crates", "### 1.9 Crates")
         self.falla("ninguna crate en alcance")
