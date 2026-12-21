@@ -364,6 +364,30 @@ mod tests {
         assert!(valid_signers(&cp, &p).is_empty());
     }
 
+    /// H15 y H16: cinco custodios firman, pero en uno falla una sola de sus dos firmas. Son cuatro
+    /// válidos: no alcanza, sea cual sea la que falla.
+    #[test]
+    fn cinco_firmas_con_una_mitad_mala_no_alcanzan() {
+        let (p, keys) = ceremony();
+        let id = Hash48([5; 48]);
+        let sigs: Vec<CheckpointSig> = (0..5u8)
+            .map(|i| keys[i as usize].sign(&p, 30, &id, i).unwrap())
+            .collect();
+        assert!(checkpoint::verify(
+            &combine(30, id, sigs.clone()).unwrap(),
+            &p
+        ));
+        let (mut sin_mldsa, mut sin_slh) = (sigs.clone(), sigs);
+        sin_mldsa[4].mldsa[0] ^= 1;
+        sin_slh[4].slh[0] ^= 1;
+        for malas in [sin_mldsa, sin_slh] {
+            let cp = combine(30, id, malas).unwrap();
+            assert!(checkpoint::plausible(&cp, &p), "llega a verificar firmas");
+            assert_eq!(valid_signers(&cp, &p), vec![0, 1, 2, 3]);
+            assert!(!checkpoint::verify(&cp, &p));
+        }
+    }
+
     #[test]
     fn decodificar_rechaza_custodios_repetidos_y_largos_equivocados() {
         let (p, keys) = ceremony();
