@@ -1,5 +1,11 @@
 # L2 federada: diseño
 
+> **Qué es y qué no es.** Es una L2 **con confianza en la federación**: si `k` de sus miembros se
+> ponen de acuerdo, pueden robar los fondos (§ 9.1). **No tiene salida unilateral** para el saldo
+> de la L2. Lo único que un usuario recupera sin pedir permiso es un depósito que la federación
+> todavía no barrió (§ 5.3). **Por ahora es solo para testnet y regtest**, con monedas de prueba.
+> No debe usarse en mainnet.
+
 **Estado: diseño, sin implementar en el nodo.** No cambia el consenso, ni la hoja 0x03, ni el
 encabezado de lote (`QTC-L2-BATCH-v1`), ni la clase `0x0002`. Todo lo que hace falta ya existe en
 la cadena base; lo demás vive fuera del nodo. Al final hay una [lista de decisiones](#decisiones-pendientes).
@@ -59,7 +65,7 @@ Estas etiquetas son nuevas y **no** se registran en `quantic_crypto::hash::tags`
 |---|---|---|
 | Transferencia | `de, a, monto, tarifa, nonce` | la cuenta `de` |
 | Retiro | `de, destino_L1, monto, tarifa, nonce` | la cuenta `de` |
-| Depósito | `a, outpoint_L1, monto` | nadie: lo prueba la transacción de lote (§ 5). Un outpoint ya acreditado invalida el lote |
+| Depósito | `a, outpoint_L1, monto` | nadie: vale solo si el outpoint ya fue barrido por una transacción de lote con `C_dep ≥ 21` confirmaciones (§ 5.3). Un outpoint ya acreditado invalida el lote |
 | Configuración | la configuración nueva | `k` miembros (§ 8) |
 
 - **Firma:** `hybrid::sign` sobre `H("QTC-L2-TX-v1", id_federación ‖ codificación)`. El id de la
@@ -100,12 +106,18 @@ publicar la misma: sigue siendo válida.
 
 Una transacción de versión 2 por lote:
 
-- **Entradas:** la salida puente vigente y los depósitos que el lote acredita.
+- **Entradas:** la salida puente vigente y los depósitos que el lote **barre**. Un depósito se
+  acredita en un lote posterior, cuando este barrido ya tiene `C_dep` confirmaciones (§ 5.3).
 - **Salidas:** un pago por cada retiro del lote, y la salida puente nueva con el resto.
 - **Extensión:** una sola, `0x0002`, con la raíz del lote. Es la forma estándar de QIP-0003.
 
-Acreditar depósitos y pagar retiros en la **misma** transacción que publica el lote los hace
-atómicos: no hay un momento en que el QTIC esté en los dos lados, ni en ninguno.
+Pagar los retiros en la **misma** transacción que publica el lote los hace atómicos: no hay un
+momento en que el QTIC esté en los dos lados, ni en ninguno.
+
+Con los depósitos hay a propósito un intervalo: entre el barrido y la acreditación, el QTIC ya está
+en el puente y todavía no está en la L2. Así, el puente tiene que guardar al menos la suma de los saldos de la
+L2 más los depósitos barridos pendientes de acreditar. Cualquiera puede comprobarlo con la cadena
+y el último estado publicado.
 
 ### 5.2 Salida puente
 
@@ -123,16 +135,35 @@ Cada cuenta tiene su **dirección de depósito**, derivada de forma determinista
 - **Reembolso:** la llave del propio usuario (1-de-1) **Y** `older(T_d)`.
 
 La segunda hoja contiene el hash de la llave del usuario, así que la dirección es distinta para
-cada cuenta y no revela nada hasta que se gasta. La federación vigila esas direcciones y, con 21
-confirmaciones, **barre** el depósito como entrada de una transacción de lote que lleva el
-depósito correspondiente en la L2.
+cada cuenta y no revela nada hasta que se gasta.
 
-- **Se acredita al barrer, no al ver el depósito.** Si se acreditara antes, el usuario podría
-  cobrar el reembolso cuando vence `T_d` y quedarse además con el saldo de la L2.
-- Si la federación no barre antes de `T_d`, el usuario recupera su QTIC con la hoja de
-  reembolso, sin pedir permiso a nadie. Es la única salida unilateral de todo el diseño.
-- **Costo:** barrer un depósito es gastar una hoja k-de-n: unos `k × 7 315` B de testigo (con
-  `k = 11`, unos 80 KB, y C23 cobra al menos `11 × 7 380` B). Hace falta un depósito mínimo (D5).
+**Regla central: un depósito acreditado ya no se puede reembolsar.** Para eso, depositar y
+acreditar son dos pasos separados, y entre uno y otro tiene que haber más bloques que la
+reorganización máxima que acepta un nodo (`max_reorg_depth` = 20):
+
+1. **Barrido.** La federación gasta el depósito con la hoja normal, como entrada de una
+   transacción de lote, hacia la salida puente nueva. Ese lote **no acredita nada** por ese
+   depósito. El puente no tiene hoja de reembolso (§ 5.2), así que una vez barrido el depósito, la
+   hoja `older(T_d)` del usuario ya no existe en ninguna salida sin gastar.
+2. **Confirmación.** La federación espera a que la transacción del barrido tenga `C_dep`
+   confirmaciones, con `C_dep ≥ 21`. Deshacerla exigiría una reorganización de 21 bloques o más, y
+   un nodo rechaza cualquier reorganización de más de 20 (regla de consenso, `max_reorg_depth`).
+3. **Acreditación.** Un lote posterior lleva la transacción `Depósito` en la L2, con el outpoint
+   depositado. Un verificador acepta ese depósito solo si en **su** cadena el outpoint está gastado
+   por una transacción de lote con `C_dep` confirmaciones o más. Si no, rechaza el lote entero.
+
+Recomiendo `C_dep = 30` (unos 60 minutos), es decir, 21 más un margen.
+
+- **Si una reorganización deshace el barrido** (menos de 21 bloques), el depósito vuelve a estar
+  sin gastar y su hoja de reembolso vuelve a contar. No pasa nada malo, porque todavía no se
+  acreditó: la federación barre otra vez o, si ya venció `T_d`, el usuario se lo lleva.
+- **Margen con `T_d`.** La federación no empieza un barrido si faltan menos de `C_dep + 21`
+  bloques para que venza el reembolso. Si no barre a tiempo, el usuario recupera su QTIC con la
+  hoja de reembolso, sin pedir permiso a nadie. Es la única salida unilateral de todo el diseño.
+  `T_d` = 14 días (D4) deja de sobra tiempo para las dos esperas.
+- **Un depósito se acredita una sola vez.** El estado guarda los outpoints ya acreditados (§ 3.1).
+- **Costo:** barrer un depósito es gastar una hoja k-de-n, unos `k × 7 315` B de testigo. Con
+  `k = 11` son unos 80 KB, y C23 cobra al menos `11 × 7 380` B. Hace falta un depósito mínimo (D5).
 
 ### 5.4 Retiro
 
@@ -215,7 +246,17 @@ la L2 más de lo que confía a esa federación.**
 | Raíz publicada por otro | cualquiera | — | solo cuenta la de la transacción que gasta el puente |
 | Reorganización | mineros | se pierde un lote reciente | 21 confirmaciones; la misma transacción se vuelve a publicar |
 | Computadora cuántica | — | — | todas las firmas son híbridas y los hashes SHA3; con la válvula activa, cada gasto 0x03 espera 21 bloques más (C13) |
-| Doble cobro de un depósito | el depositante | — | se acredita al barrer, nunca antes (§ 5.3) |
+| Doble cobro de un depósito: lo acredita en la L2 y además lo reembolsa en la cadena base | el depositante | si funcionara, el puente pagaría dos veces el mismo QTIC | se acredita solo cuando el barrido tiene `C_dep ≥ 21` confirmaciones, más que la reorganización máxima (§ 5.3). Riesgo residual en § 9.3 |
+| Acreditar un depósito antes de tiempo | la federación (o un fallo suyo) | expone el puente al doble cobro | los verificadores rechazan el lote; el prototipo lo comprueba |
+
+### 9.3 Riesgo residual del depósito
+
+La garantía de § 5.3 vale para los nodos que siguieron la cadena: ellos rechazan cualquier
+reorganización de más de 20 bloques. Un nodo que se sincroniza desde cero no tiene esa protección
+y sigue la cadena con más trabajo. Un atacante con más trabajo que el resto de la red podría
+mostrarle una historia en la que el barrido no existe, y en esa historia la hoja de reembolso
+vuelve a contar. Eso exige reescribir más de 21 bloques, un ataque del 51 % sostenido, que afecta
+a toda la cadena base y no solo a la L2. Los checkpoints del nodo lo acotan.
 
 ## 10. Límites con las hojas actuales
 
@@ -227,18 +268,62 @@ la L2 más de lo que confía a esa federación.**
 
 ## Decisiones pendientes
 
-Cada una con mi recomendación. Todas son reversibles porque nada de esto es consenso. Un prototipo
-fuera del nodo solo necesitaría D6, D9 y D10; las demás importan cuando haya puente.
+Todas son reversibles porque nada de esto es consenso. Un prototipo fuera del nodo solo necesita
+D4, D6, D9 y D10; las demás importan cuando haya puente.
 
-| | Decisión | Recomendación |
-|---|---|---|
-| D1 | `k` y `n` de la federación | **11-de-15**: hace falta comprometer a 11, y 5 caídos no la detienen |
-| D2 | Consejo de recuperación | **5-de-7, distinto de la federación**, con llaves en frío |
-| D3 | `T_r`, plazo de la emergencia | **90 días** por tiempo (`older` en unidades de 512 s). Más corto arriesga que el consejo actúe ante una caída breve; más largo deja fondos trabados |
-| D4 | `T_d`, plazo de reembolso de un depósito | **14 días**: la federación tiene tiempo de barrer y el usuario no espera demasiado |
-| D5 | Depósito y retiro mínimos | Fijarlos para que el barrido (unos 80 KB de firmas) cueste menos del 1 % del monto. Cuánto es depende de la tarifa base real: hay que medirla en testnet |
-| D6 | Etiquetas `QTC-L2-*` nuevas | **Dejarlas en el código de la L2**, fuera del registro del nodo, hasta que la L2 exista de verdad. Registrarlas después es solo documentación |
-| D7 | Disponibilidad de datos | Cada miembro sirve todo, y **al menos dos espejos independientes** de la federación |
-| D8 | Distribución prefirmada como salida de emergencia | **No por ahora.** La federación firmaría en cada lote una tx con `lock_time` futuro que reparte el puente según el estado; con miles de cuentas no cabe en una tx y sigue dependiendo de la federación |
-| D9 | Firma de las transacciones de la L2 | **Híbrida completa**, como en la cadena base, aunque cueste 4,7 KB por transacción. Solo ML-DSA-87 ahorra 64 B y pierde la defensa contra un fallo de ML-DSA |
-| D10 | Modelo de estado | **Cuentas con nonce**: es lo más simple de verificar y de probar. UTXO en la L2 se puede estudiar después |
+**Decididas por el usuario (2026-12-21):**
+
+- **D4 (aceptada con una condición):** `T_d` = 14 días, siempre que un depósito acreditado ya no
+  se pueda reembolsar. Lo garantiza § 5.3: barrido, `C_dep ≥ 21` confirmaciones (se recomienda 30)
+  y solo después la acreditación.
+- **D5–D10:** aceptadas tal como se recomiendan en la tabla de abajo.
+
+**Pendientes: D1, D2 y D3.**
+
+### D1. `k` y `n` de la federación
+
+- **Recomendación: 11-de-15.** Para robar hay que comprometer a 11 miembros, y la L2 sigue
+  funcionando con 4 caídos. Cada barrido o lote lleva 11 firmas híbridas, unos 80 KB de testigo.
+- **Alternativa A: 7-de-10.** Las transacciones son más baratas (unos 51 KB), pero alcanza con
+  comprometer a 7 y la L2 se detiene con 4 caídos.
+- **Alternativa B: 12-de-16,** el tope de la hoja 0x03. Es lo más difícil de comprometer (12), pero
+  no deja margen para crecer sin cambiar de esquema, y cuesta unos 88 KB por gasto.
+- **Qué pesa:** más `k` encarece el robo y cada gasto. Con `n − k` más grande, la federación
+  aguanta más caídas, pero bajar `k` abarata el robo.
+
+### D2. Consejo de recuperación
+
+- **Recomendación: 5-de-7, con miembros distintos de los de la federación** y llaves en frío.
+  Solo puede actuar después de `T_r` sin lotes (§ 6).
+- **Alternativa A: sin consejo.** El puente solo tiene la hoja k-de-n. Se quita una confianza más,
+  pero si la federación pierde sus llaves o desaparece, los fondos quedan trabados para siempre.
+- **Alternativa B: los mismos miembros de la federación,** con un umbral más bajo (por ejemplo,
+  5-de-15) después de `T_r`. Es más simple de operar, pero no protege si la federación entera
+  desaparece, y le da a un grupo más chico de la misma federación una vía para llevarse los fondos.
+- **Qué pesa:** el consejo protege contra la caída de la federación, no contra su robo, y añade su
+  propio riesgo de robo después de `T_r`.
+
+### D3. `T_r`, plazo de la emergencia
+
+- **Recomendación: 90 días**, con `older` por tiempo (en unidades de 512 s, unos 15 188 unidades).
+- **Alternativa A: 30 días.** Los fondos quedan trabados menos tiempo si la federación cae, pero
+  el consejo podría actuar después de una caída larga pero recuperable de la federación.
+- **Alternativa B: 365 días,** cerca del tope de unos 388 días. El consejo casi nunca podrá actuar,
+  pero una caída real deja los fondos trabados un año.
+- **Qué pesa:** cualquier lote reinicia el plazo, porque crea una salida puente nueva. Un `T_r`
+  corto solo es un riesgo si la federación puede estar parada más tiempo que eso sin haber caído.
+
+### Tabla
+
+| | Decisión | Recomendación | Estado |
+|---|---|---|---|
+| D1 | `k` y `n` de la federación | **11-de-15** (arriba) | pendiente |
+| D2 | Consejo de recuperación | **5-de-7, distinto de la federación** (arriba) | pendiente |
+| D3 | `T_r`, plazo de la emergencia | **90 días** (arriba) | pendiente |
+| D4 | `T_d`, plazo de reembolso de un depósito | **14 días**, con la acreditación de § 5.3 (`C_dep ≥ 21`, recomendado 30) | aceptada |
+| D5 | Depósito y retiro mínimos | Fijarlos para que el barrido (unos 80 KB de firmas) cueste menos del 1 % del monto. Cuánto es depende de la tarifa base real: hay que medirla en testnet | aceptada |
+| D6 | Etiquetas `QTC-L2-*` nuevas | **Dejarlas en el código de la L2**, fuera del registro del nodo, hasta que la L2 exista de verdad. Registrarlas después es solo documentación | aceptada |
+| D7 | Disponibilidad de datos | Cada miembro sirve todo, y **al menos dos espejos independientes** de la federación | aceptada |
+| D8 | Distribución prefirmada como salida de emergencia | **No por ahora.** La federación firmaría en cada lote una tx con `lock_time` futuro que reparte el puente según el estado; con miles de cuentas no cabe en una tx y sigue dependiendo de la federación | aceptada |
+| D9 | Firma de las transacciones de la L2 | **Híbrida completa**, como en la cadena base, aunque cueste 4,7 KB por transacción. Solo ML-DSA-87 ahorra 64 B y pierde la defensa contra un fallo de ML-DSA | aceptada |
+| D10 | Modelo de estado | **Cuentas con nonce**: es lo más simple de verificar y de probar. UTXO en la L2 se puede estudiar después | aceptada |
