@@ -221,6 +221,17 @@ mod tests {
         assert_eq!(assemble(&p, REGTEST.time, REGTEST.note, g.header.nonce), g);
     }
 
+    /// Un cambio que altera el génesis no arranca otra cadena: se detiene. Aquí, otra dificultad.
+    #[test]
+    #[should_panic(expected = "pero el fijado es e3a8461056890673")]
+    fn un_genesis_con_otro_id_no_arranca() {
+        let mut p = ChainParams::regtest();
+        p.pow_limit_bits = 0x207f_fffe;
+        // Se puede armar y minar; lo único que falla es el id.
+        assert!(build_from(&p, REGTEST.time, REGTEST.note).is_ok());
+        genesis(&p);
+    }
+
     #[test]
     fn datos_de_la_ceremonia() {
         let ok = REGTEST_GENESIS_TIME;

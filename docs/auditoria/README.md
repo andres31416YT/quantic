@@ -16,7 +16,7 @@ también uno que cambie el consenso, se puede corregir sin coordinar un hard for
 | 2 | [`consensus-rules.md`](../consensus-rules.md) | Las reglas normativas, C1 a C24 |
 | 3 | [`threat-model.md`](../threat-model.md) | Contra quién se defiende y qué queda fuera |
 | 4 | [QIP-0001](../qip/0001-registro-de-hojas.md), [QIP-0002](../qip/0002-extensiones.md), [QIP-0003](../qip/0003-compromiso-l2.md) | Hojas de gasto, extensiones y compromiso L2 |
-| 5 | [`lista-verificacion.md`](lista-verificacion.md) | Qué prueba demuestra cada regla, y los huecos que quedan |
+| 5 | [`lista-verificacion.md`](lista-verificacion.md) | Qué prueba demuestra cada regla, y qué no se puede demostrar con pruebas |
 | 6 | [`autorrevision.md`](autorrevision.md) | Lo que ya se revisó dentro del proyecto y lo que se encontró |
 
 Si un documento y el código no dicen lo mismo, eso ya es un hallazgo: repórtelo.

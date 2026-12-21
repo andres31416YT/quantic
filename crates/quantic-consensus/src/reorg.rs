@@ -74,6 +74,24 @@ mod tests {
         assert_eq!(choose(&active, &b(11, 11, 1_010), 20), ForkDecision::Reorg);
     }
 
+    /// La rama cuenta como oculta desde 121 s de retraso, no a los 120; y necesita **más** del doble.
+    #[test]
+    fn frontera_de_la_rama_oculta() {
+        let active = b(10, 10, 1_000);
+        for (trabajo, vista, espera) in [
+            (11, 1_120, ForkDecision::Reorg),
+            (11, 1_121, ForkDecision::KeepActive),
+            (20, 1_121, ForkDecision::KeepActive),
+            (21, 1_121, ForkDecision::Reorg),
+        ] {
+            assert_eq!(
+                choose(&active, &b(trabajo, 10, vista), 20),
+                espera,
+                "trabajo {trabajo}, vista a los {vista}"
+            );
+        }
+    }
+
     #[test]
     fn reorg_profunda_activa_modo_seguro() {
         assert_eq!(

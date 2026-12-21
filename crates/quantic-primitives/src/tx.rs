@@ -328,6 +328,17 @@ impl Decodable for Transaction {
 mod tests {
     use super::*;
 
+    /// Un elemento de testigo mide como mucho 32 768 B. El largo se mira antes de leer los datos.
+    #[test]
+    fn tope_de_bytes_por_elemento_de_testigo() {
+        let justo = Witness(vec![vec![7; 32_768]]);
+        assert_eq!(Witness::from_bytes(&justo.to_bytes()), Ok(justo));
+        let pasado = Witness(vec![vec![7; 32_769]]).to_bytes();
+        for b in [&pasado[..], &pasado[..4]] {
+            assert_eq!(Witness::from_bytes(b), Err(DecodeError::TooLong(32_769)));
+        }
+    }
+
     fn tx(version: u32, extensions: Vec<Extension>) -> Transaction {
         Transaction {
             version,

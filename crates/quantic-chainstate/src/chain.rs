@@ -1887,6 +1887,32 @@ mod tests {
         assert_eq!(d.tip().unwrap().id, cur, "pasa a la única rama compatible");
     }
 
+    /// Un checkpoint obliga hasta la altura `h + checkpoint_validity`, sin incluirla (C15).
+    #[test]
+    fn un_checkpoint_caduca() {
+        assert_eq!(ChainParams::mainnet().checkpoint_validity, 262_800);
+        let (mut c, _) = open();
+        c.params.checkpoint_validity = 10;
+        let now = T0 + 100_000;
+        let g = c.tip().unwrap().id;
+        let fork = extend(&mut c, g, 2, 1, now);
+        let a = extend(&mut c, fork, 1, 1, now);
+        c.insert_checkpoint(3, a, a.0.to_vec(), now).unwrap();
+        // Otro bloque de altura 3.
+        let otro = child(&c, &fork, T0 + 3 * 120 + 7, 2, 0);
+        let a = extend(&mut c, a, 9, 1, now);
+        assert_eq!((c.height(), c.checkpoint_at(3).is_some()), (12, true));
+        assert!(matches!(
+            c.accept_block(&otro, now),
+            Err(ChainError::Checkpoint)
+        ));
+        extend(&mut c, a, 1, 1, now);
+        assert_eq!((c.height(), c.checkpoint_at(3)), (13, None));
+        let id = c.accept_block(&otro, now).unwrap();
+        let hijo = child(&c, &id, T0 + 4 * 120 + 7, 2, 0);
+        c.accept_block(&hijo, now).unwrap();
+    }
+
     const AMBOS: Indices = Indices {
         tx: true,
         addr: true,
