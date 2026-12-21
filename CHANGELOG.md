@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ## [Sin publicar]
 
 ### Cambiado (consenso)
+- **El cuerpo de un bloque ya no puede envenenar su id** (GHSA-xp3w-9qq2-x3hf; C5, C8, C9, C10, C19).
+  Un par podía reenviar el encabezado de un bloque honesto con otros datos que el id no compromete y
+  conseguir que un nodo lo marcara inválido para siempre, o que dos nodos midieran distinto el mismo
+  bloque. Ahora las raíces de Merkle se miran antes que nada, el testigo de la coinbase tiene que
+  estar vacío (`CoinbaseWitness`), la AuxPoW se comprueba en cada bloque recibido aunque su
+  encabezado ya se conozca, y el tamaño, el costo, la mediana y la tarifa base se miden sin ella
+  (`block_bytes`). A cambio, la AuxPoW tiene topes propios como regla de consenso: coinbase de Bitcoin
+  de 100 000 B y rama de 32 niveles, 101 110 B en total. Ninguno de esos fallos marca el id. Los bloques sin AuxPoW miden lo mismo que antes
+  y el génesis de regtest no cambia.
 - **Hora futura en la fase de arranque:** en los bloques 1 a 2 160 de mainnet y testnet la hora
   de un bloque puede ir como mucho 120 s por delante del reloj del nodo (600 s desde el bloque
   2 161; regtest siempre 600 s). Con vida media de 1 h, un bloque adelantado baja la dificultad

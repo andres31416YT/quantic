@@ -12,7 +12,7 @@ auditoría externa. No la reemplaza.
 
 | Hallazgo | Severidad propuesta | Dónde |
 |---|---|---|
-| Fallo de validación de bloques, reproducido en regtest. **Sin corregir en este commit** | crítica | aviso privado `GHSA-xp3w-9qq2-x3hf`. Los detalles se publican con el arreglo |
+| Un cuerpo de bloque alterado con el mismo id invalidaba el bloque honesto o hacía divergir a dos nodos. Reproducido en regtest. **Corregido después de esta revisión** (C5, C8, C9, C19) | crítica | aviso `GHSA-xp3w-9qq2-x3hf`; pruebas en `cuerpo_ajeno.rs` |
 | `undo_block` toma por vacío un registro de deshacer que falta, y deja mal el UTXO sin avisar. Solo con la base local dañada | media | [#107](https://github.com/andres31416YT/quantic/issues/107) |
 | Carrera en la prueba `carga_red`: cuenta las conexiones antes de que el nodo suelte al atacante | baja (solo la prueba) | [#109](https://github.com/andres31416YT/quantic/issues/109) |
 | Dos checkpoints válidos y distintos para la misma altura: el segundo reemplaza al primero sin aviso (`insert_checkpoint`), y `contradicts_checkpoint` no lo llama nadie. Exige que 5 de 7 custodios firmen dos veces | informativa | para el equipo auditor (C15) |

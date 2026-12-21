@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::{
     auxpow::{AuxPowError, check_auxpow},
-    blocksize::{block_cost_with_len, penalized_subsidy},
+    blocksize::{block_cost, penalized_subsidy},
     commit_reveal::{self, CommitIndex},
     emission::subsidy,
     fees::split_block_fees,
@@ -111,6 +111,10 @@ pub enum BlockError {
     /// Raíz Merkle incorrecta.
     #[error("raíz Merkle incorrecta")]
     BadMerkle,
+    /// El testigo de la coinbase no está vacío. El encabezado no lo compromete, así que puede
+    /// haberlo puesto cualquiera que reenvíe el bloque: el cuerpo se descarta, el id no se marca.
+    #[error("testigo en la coinbase")]
+    CoinbaseWitness,
     /// Coinbase ausente, repetida o mal formada.
     #[error("coinbase inválida")]
     BadCoinbase,
@@ -150,6 +154,34 @@ pub enum BlockError {
     SequenceLock,
 }
 
+impl BlockError {
+    /// `true` si el fallo está en datos que el id del bloque no compromete: el bloque honesto
+    /// con el mismo id puede ser válido, así que **nunca** se marca inválido por esto (C19).
+    pub fn is_uncommitted(&self) -> bool {
+        matches!(
+            self,
+            Self::BadMerkle | Self::CoinbaseWitness | Self::BadPow | Self::AuxPow(_)
+        )
+    }
+}
+
+/// Prueba de trabajo del bloque, directa o fusionada (C5, C6). Aparte de [`check_header`] porque
+/// la AuxPoW no entra en el id: hay que mirarla en cada bloque que llega, aunque su encabezado
+/// ya se conozca.
+pub fn check_pow(b: &Block, params: &ChainParams) -> Result<Hash48, BlockError> {
+    let target = target_from_bits(b.header.bits).ok_or(BlockError::BadBits)?;
+    let id = ids::block_id(&b.header);
+    match &b.aux_pow {
+        Some(aux) => check_auxpow(aux, &id, params.auxpow_tag, target)?,
+        None => {
+            if !meets_target(&sha256d(&b.header.to_bytes()), target) {
+                return Err(BlockError::BadPow);
+            }
+        }
+    }
+    Ok(id)
+}
+
 /// Valida encabezado y prueba de trabajo (directa o fusionada).
 pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockError> {
     let h: &BlockHeader = &b.header;
@@ -166,17 +198,7 @@ pub fn check_header(b: &Block, ctx: &BlockContext<'_>) -> Result<Hash48, BlockEr
     {
         return Err(BlockError::TimeTooNew);
     }
-    let target = target_from_bits(h.bits).ok_or(BlockError::BadBits)?;
-    let id = ids::block_id(h);
-    match &b.aux_pow {
-        Some(aux) => check_auxpow(aux, &id, ctx.params.auxpow_tag, target)?,
-        None => {
-            if !meets_target(&sha256d(&h.to_bytes()), target) {
-                return Err(BlockError::BadPow);
-            }
-        }
-    }
-    Ok(id)
+    check_pow(b, ctx.params)
 }
 
 /// Comprobaciones de una tx sin estado: entradas y salidas no vacías, salidas bien formadas,
@@ -206,10 +228,25 @@ pub fn check_tx_basic(tx: &Transaction) -> Result<(), BlockError> {
 }
 
 /// Comprobaciones sin estado.
+///
+/// Primero, que el cuerpo sea el que compromete el encabezado. Cualquier otro fallo hace inválido
+/// el id para siempre (C19), y eso solo vale para el cuerpo verdadero: si no, bastaría con mandar
+/// el encabezado de un bloque honesto con otro cuerpo para que un nodo lo rechazara.
 pub fn check_block(b: &Block, ctx: &BlockContext<'_>) -> Result<(), BlockError> {
+    if ids::tx_merkle_root(b) != b.header.merkle_root
+        || ids::witness_merkle_root(b) != b.header.witness_root
+    {
+        return Err(BlockError::BadMerkle);
+    }
+    // El único testigo que la raíz no cubre es el de la primera tx.
+    if b.txs
+        .first()
+        .is_some_and(|t| t.inputs.iter().any(|i| !i.witness.0.is_empty()))
+    {
+        return Err(BlockError::CoinbaseWitness);
+    }
     // C8 + C23: el costo (bytes, con el mínimo por firma ML-DSA-87) no pasa del límite duro.
-    let bytes = b.to_bytes().len() as u64;
-    if bytes > ctx.size_limits.0 || block_cost_with_len(b, bytes) > ctx.size_limits.0 {
+    if block_cost(b) > ctx.size_limits.0 {
         return Err(BlockError::TooLarge);
     }
     let Some((cb, rest)) = b.txs.split_first() else {
@@ -221,11 +258,6 @@ pub fn check_block(b: &Block, ctx: &BlockContext<'_>) -> Result<(), BlockError> 
         || rest.iter().any(|t| t.is_coinbase())
     {
         return Err(BlockError::BadCoinbase);
-    }
-    if ids::tx_merkle_root(b) != b.header.merkle_root
-        || ids::witness_merkle_root(b) != b.header.witness_root
-    {
-        return Err(BlockError::BadMerkle);
     }
     // Bloqueo absoluto (la coinbase queda exenta: su `lock_time` es la altura).
     if rest
@@ -390,7 +422,7 @@ pub fn connect_block(
     })?;
 
     // Coinbase: subsidio penalizado por costo (C23) + propinas. La penalización se quema.
-    let size = block_cost_with_len(b, b.to_bytes().len() as u64);
+    let size = block_cost(b);
     let base_sub = subsidy(ctx.height);
     let sub = penalized_subsidy(base_sub, size, ctx.size_limits.0, ctx.size_limits.1)
         .ok_or(BlockError::TooLarge)?;
