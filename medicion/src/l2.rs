@@ -14,7 +14,6 @@
 //! No cambia el protocolo ni las reglas del puente: usa las funciones que ya existen.
 use std::{
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -89,7 +88,12 @@ fn params() -> anyhow::Result<Parametros> {
 
 fn privado(p: &Path, texto: &str) -> anyhow::Result<()> {
     std::fs::write(p, texto).with_context(|| format!("{}", p.display()))?;
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
+    // Como en `l2-servicio/src/disco.rs`: el modo 0600 existe solo en unix.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(())
 }
 
