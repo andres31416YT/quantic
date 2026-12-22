@@ -609,6 +609,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
+  `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
+  `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
+  nueva, después de validar y guardar el bloque, y lo anuncia una sola vez por par, como antes. El
+  `tick` queda de respaldo. No cambian el consenso, el formato de los mensajes ni los límites por
+  par. La prueba `anuncio_bloque_propio` pone el `tick` en una hora: con el código anterior el
+  bloque no llegaba en 30 s, y ahora llega en unos 2 s. Lo encontró la medición de #129.
 - **P2P: `TCP_NODELAY` y una sola escritura por trama.** Las conexiones entrantes y salientes
   activan `TCP_NODELAY`, y cada trama cifrada sale en una sola escritura: el largo cifrado y el
   cuerpo, los mismos bytes en el mismo orden y con los mismos nonces. Antes salía en dos, y la
