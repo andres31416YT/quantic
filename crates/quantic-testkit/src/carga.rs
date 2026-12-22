@@ -831,7 +831,7 @@ pub async fn llenar_mempool(
 pub async fn red_bitcoin(bin: &str, nombre: &str, extra: &[&str]) -> Red {
     let bin = Path::new(bin);
     Red::arrancar_con(nombre, async |d: &Path, p2p, connect| {
-        Nodo::arrancar_bitcoind(bin, d, p2p, connect, extra).await
+        Nodo::intentar_bitcoind(bin, d, p2p, connect, extra).await
     })
     .await
 }

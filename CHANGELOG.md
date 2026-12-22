@@ -36,7 +36,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - **Diseño de una L2 federada** ([`docs/l2/federada.md`](docs/l2/federada.md)), solo documento: estado y
   transacciones, lotes sobre el encabezado `QTC-L2-BATCH-v1` y la clase `0x0002`, depósito y retiro con
   la hoja 0x03, salida de emergencia por tiempo, disponibilidad de datos, rotación y modelo de amenazas.
-  No cambia el consenso. Deja 10 decisiones abiertas, cada una con una recomendación.
+  No cambia el consenso. Con las decisiones D1–D10 tomadas: federación 11-de-15, consejo 5-de-7
+  sin nada en común con ella y solo tras 90 días, y depósitos acreditados con 30 confirmaciones.
+- **Benchmark de firmas** ([`bench-firmas/`](bench-firmas/INFORME.md)) para la Tesis 1: ECDSA, Schnorr,
+  ML-DSA-44/65/87, Falcon-512, SLH-DSA y la híbrida del nodo (también con la verificación doble).
+  Tamaños y tiempos de generar, firmar y verificar, con mediana y cuartiles; un script reproducible, el
+  CSV y un informe con la CPU, las versiones y las limitaciones. Va fuera del workspace: no añade
+  dependencias a ningún crate del protocolo.
 - **Pruebas de los 10 huecos de prioridad media** de la lista de verificación: commits de commit-reveal,
   caducidad de los checkpoints, margen de la rama oculta, topes al decodificar, génesis, marca de los
   bloques inválidos y verificación doble de ML-DSA. Con esto los 26 huecos tienen prueba.
@@ -526,6 +532,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Choque de puertos en el arnés de red** (`quantic-testkit/src/red.rs`). El trabajo `pruebas-red`
+  podía fallar con `AddrInUse` sin que hubiera ningún fallo en el código probado. Ahora los
+  sockets del propio arnés (los puentes entre nodos) escuchan en un puerto que elige el sistema,
+  sin hueco entre elegirlo y usarlo. Los puertos de los nodos no se pueden reservar desde fuera del
+  proceso: si un nodo dice que su puerto P2P o RPC ya está en uso, el arnés vuelve a arrancarlo con
+  otro puerto, hasta 20 veces. Ante cualquier otro error, la prueba sigue fallando como antes y
+  ahora muestra lo que escribió el nodo. Lo mismo para el exportador de métricas que arranca
+  `reorg_red.rs`. Lo que comprueban las pruebas no cambia. Pruebas nuevas en
+  `crates/quantic-node/tests/arnes_puertos.rs`.
 - **Paquete de auditoría sin SBOM:** si faltaba `cargo cyclonedx`, el script armaba el paquete completo
   sin SBOM y solo lo decía en el manifiesto. Ahora se niega antes de empezar, salvo con `--sin-sbom`. La
   comprobación rápida (`--sin-pruebas`, la del CI) avisa y sigue.

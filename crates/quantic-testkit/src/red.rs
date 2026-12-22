@@ -9,8 +9,11 @@
 use std::{
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
+    process::{Child, Command},
+    sync::{
+        Arc,
+        atomic::{AtomicU16, AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -21,8 +24,40 @@ use tokio::{net::TcpStream, sync::watch};
 /// Nodos de la red.
 pub const NODOS: usize = 4;
 
-/// Puerto libre, elegido como en `cartera_regtest.rs`: por debajo del rango efímero de Linux y
-/// con un contador por proceso, para que el sistema no se lo dé a otra conexión antes de usarlo.
+/// Intentos de arrancar un nodo con otro puerto cuando el elegido resultó ocupado.
+pub const INTENTOS_PUERTO: usize = 20;
+
+/// Un nodo no pudo escuchar porque su puerto ya estaba en uso (`AddrInUse`). Lleva lo que el
+/// proceso escribió, para el mensaje de error si se acaban los intentos.
+#[derive(Debug)]
+pub struct PuertoOcupado(pub String);
+
+/// Si lo que escribió un nodo dice que no pudo escuchar porque el puerto estaba en uso.
+///
+/// `quanticd` termina con ese error si es el puerto P2P, y lo anota sin terminar
+/// («RPC detenido: …») si es el del RPC. `bitcoind` lo anota en su `debug.log`. Solo cuenta
+/// este error: cualquier otro sigue haciendo fallar la prueba. También sirve para otros
+/// procesos del arnés, como el exportador de métricas (Python escribe
+/// `OSError: [Errno 98] Address already in use`).
+pub fn dice_puerto_ocupado(log: &str) -> bool {
+    log.contains("Address already in use")
+        || log.contains("os error 98")
+        || log.contains("os error 48")
+        || log.contains("os error 10048")
+}
+
+/// Escucha en un puerto que elige el sistema. No queda ningún hueco entre elegirlo y usarlo:
+/// para los sockets del propio arnés. El puerto sale con `local_addr()`.
+pub async fn escuchar_libre() -> tokio::net::TcpListener {
+    tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap()
+}
+
+/// Puerto libre para un proceso hijo, elegido como en `cartera_regtest.rs`: por debajo del rango
+/// efímero de Linux y con un contador por proceso. Entre elegirlo y que el hijo lo abra hay un
+/// hueco que no se puede cerrar desde aquí; por eso [`Nodo::arrancar`] y [`Red`] vuelven a
+/// intentar con otro puerto si el hijo dice [`PuertoOcupado`].
 pub fn puerto_libre() -> u16 {
     static SIGUIENTE: AtomicU32 = AtomicU32::new(0);
     let base = 20_000 + (std::process::id() % 200) * 40;
@@ -51,6 +86,19 @@ pub async fn esperar(que: &str, mut ok: impl AsyncFnMut() -> bool) {
     }
 }
 
+/// Llama a `intento` hasta que arranque, con otro puerto cada vez, solo si el anterior dijo
+/// [`PuertoOcupado`]. Si se acaban los [`INTENTOS_PUERTO`], la prueba falla con el último log.
+async fn reintentar(mut intento: impl AsyncFnMut() -> Result<Nodo, PuertoOcupado>) -> Nodo {
+    let mut ultimo = String::new();
+    for _ in 0..INTENTOS_PUERTO {
+        match intento().await {
+            Ok(n) => return n,
+            Err(PuertoOcupado(log)) => ultimo = log,
+        }
+    }
+    panic!("puerto ocupado en los {INTENTOS_PUERTO} intentos:\n{ultimo}");
+}
+
 /// Un `quanticd`, que se mata al soltarlo.
 pub struct Nodo {
     child: Child,
@@ -67,7 +115,9 @@ impl Drop for Nodo {
 }
 
 impl Nodo {
-    /// Un nodo suelto que solo se conecta a `127.0.0.1:connect`.
+    /// Un nodo suelto que solo se conecta a `127.0.0.1:connect`. Si un puerto resulta ocupado,
+    /// vuelve a intentar con otro puerto RPC, hasta [`INTENTOS_PUERTO`] veces; el P2P lo elige
+    /// quien llama. Cualquier otro error hace fallar la prueba.
     pub async fn arrancar(
         bin: &Path,
         dir: &Path,
@@ -75,6 +125,17 @@ impl Nodo {
         connect: u16,
         extra: &str,
     ) -> Self {
+        reintentar(async || Self::intentar(bin, dir, p2p_port, connect, extra).await).await
+    }
+
+    /// Un intento de [`Nodo::arrancar`]: `Err` solo si un puerto estaba ocupado.
+    pub async fn intentar(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        connect: u16,
+        extra: &str,
+    ) -> Result<Self, PuertoOcupado> {
         std::fs::create_dir_all(dir).unwrap();
         let rpc_port = puerto_libre();
         let cfg = dir.join("q.toml");
@@ -91,7 +152,8 @@ impl Nodo {
         let mut orden = Command::new(bin);
         orden.arg("--config").arg(&cfg);
         let cookie = dir.join("datos").join("regtest").join(".cookie");
-        Self::lanzar(orden, &cookie, p2p_port, rpc_port, Rpc::new).await
+        let salida = dir.join("salida.log");
+        Self::lanzar(orden, &cookie, &[&salida], p2p_port, rpc_port, Rpc::new).await
     }
 
     /// Lo mismo con un `bitcoind` regtest, para comparar la misma carga en las dos cadenas.
@@ -103,6 +165,17 @@ impl Nodo {
         connect: u16,
         extra: &[&str],
     ) -> Self {
+        reintentar(async || Self::intentar_bitcoind(bin, dir, p2p_port, connect, extra).await).await
+    }
+
+    /// Un intento de [`Nodo::arrancar_bitcoind`]: `Err` solo si un puerto estaba ocupado.
+    pub async fn intentar_bitcoind(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        connect: u16,
+        extra: &[&str],
+    ) -> Result<Self, PuertoOcupado> {
         std::fs::create_dir_all(dir).unwrap();
         let rpc_port = puerto_libre();
         let mut orden = Command::new(bin);
@@ -121,22 +194,46 @@ impl Nodo {
             let (u, c) = t.split_once(':').unwrap();
             Rpc::con_usuario(url, u.into(), c.to_string().into()).unwrap()
         };
-        Self::lanzar(orden, &cookie, p2p_port, rpc_port, cliente).await
+        let salida = dir.join("salida.log");
+        let debug = dir.join("regtest").join("debug.log");
+        // El debug.log de un intento anterior diría «ocupado» otra vez.
+        let _ = std::fs::remove_file(&debug);
+        Self::lanzar(
+            orden,
+            &cookie,
+            &[&salida, &debug],
+            p2p_port,
+            rpc_port,
+            cliente,
+        )
+        .await
     }
 
-    /// Lanza el proceso y espera a que el RPC responda con la credencial de su cookie.
+    /// Lanza el proceso y espera a que el RPC responda con la credencial de su cookie. Su
+    /// salida va a `logs[0]`; si en algún log aparece [`PuertoOcupado`], mata el proceso y lo
+    /// devuelve. Cualquier otra forma de no arrancar hace fallar la prueba, con lo que escribió.
     async fn lanzar(
         mut orden: Command,
         cookie: &Path,
+        logs: &[&Path],
         p2p_port: u16,
         rpc_port: u16,
         cliente: impl Fn(String, String) -> Rpc,
-    ) -> Self {
+    ) -> Result<Self, PuertoOcupado> {
+        // Una cookie de un intento anterior no vale para este proceso.
+        let _ = std::fs::remove_file(cookie);
+        let salida = std::fs::File::create(logs[0]).unwrap();
         let mut child = orden
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(salida.try_clone().unwrap())
+            .stderr(salida)
             .spawn()
             .unwrap();
+        let leer = || -> String {
+            logs.iter()
+                .map(|l| std::fs::read_to_string(l).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let inicio = Instant::now();
         let rpc = loop {
             let t = std::fs::read_to_string(cookie).unwrap_or_default();
@@ -146,8 +243,15 @@ impl Nodo {
                     break r;
                 }
             }
-            if let Some(s) = child.try_wait().unwrap() {
-                panic!("el nodo terminó al arrancar: {s}");
+            let terminado = child.try_wait().unwrap();
+            let log = leer();
+            if dice_puerto_ocupado(&log) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(PuertoOcupado(log));
+            }
+            if let Some(s) = terminado {
+                panic!("el nodo terminó al arrancar: {s}\n{log}");
             }
             assert!(
                 inicio.elapsed() < Duration::from_secs(60),
@@ -155,12 +259,12 @@ impl Nodo {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        Self {
+        Ok(Self {
             child,
             rpc,
             rpc_port,
             p2p_port,
-        }
+        })
     }
 
     /// Identificador del proceso (para medir su CPU y su memoria).
@@ -201,11 +305,12 @@ impl Drop for Carpeta {
     }
 }
 
-/// Puente `escucha → destino`. Mientras `abierto` sea falso corta lo que había y no acepta:
-/// los intentos quedan en la cola del sistema y siguen en cuanto se abre.
+/// Puente `escucha → 127.0.0.1:destino`. Mientras `abierto` sea falso corta lo que había y no
+/// acepta: los intentos quedan en la cola del sistema y siguen en cuanto se abre. El puerto de
+/// destino se lee en cada conexión (0: el nodo todavía no arrancó, y la conexión se corta).
 async fn puente(
     escucha: tokio::net::TcpListener,
-    destino: SocketAddr,
+    destino: Arc<AtomicU16>,
     mut abierto: watch::Receiver<bool>,
 ) {
     loop {
@@ -220,6 +325,7 @@ async fn puente(
             _ = abierto.wait_for(|a| !*a) => continue,
         };
         let mut cierre = abierto.clone();
+        let destino = SocketAddr::from(([127, 0, 0, 1], destino.load(Ordering::SeqCst)));
         tokio::spawn(async move {
             let Ok(mut sale) = TcpStream::connect(destino).await else {
                 return;
@@ -238,38 +344,53 @@ impl Red {
     pub async fn arrancar(bin: &str, nombre: &str, extra: &str) -> Self {
         let bin = Path::new(bin);
         Self::arrancar_con(nombre, async |dir: &Path, p2p, connect| {
-            Nodo::arrancar(bin, dir, p2p, connect, extra).await
+            Nodo::intentar(bin, dir, p2p, connect, extra).await
         })
         .await
     }
 
     /// La misma red, con los nodos que arranque `nodo(carpeta, puerto P2P, puerto al que se
-    /// conecta)`.
-    pub async fn arrancar_con(nombre: &str, nodo: impl AsyncFn(&Path, u16, u16) -> Nodo) -> Self {
+    /// conecta)`. Si `nodo` dice [`PuertoOcupado`], se vuelve a llamar con otro puerto P2P.
+    pub async fn arrancar_con(
+        nombre: &str,
+        nodo: impl AsyncFn(&Path, u16, u16) -> Result<Nodo, PuertoOcupado>,
+    ) -> Self {
         let dir = Carpeta(
             std::env::temp_dir().join(format!("quantic-red-{nombre}-{}", std::process::id())),
         );
         let _ = std::fs::remove_dir_all(&dir.0);
-        let p2p: Vec<u16> = (0..NODOS).map(|_| puerto_libre()).collect();
+        // El puerto P2P de cada nodo; el puente que lleva a él lo lee en cada conexión, porque
+        // cambia si el nodo tiene que volver a arrancar con otro.
+        let p2p: Vec<Arc<AtomicU16>> = (0..NODOS).map(|_| Arc::new(AtomicU16::new(0))).collect();
         let (unida, cruza) = watch::channel(true);
         // Los enlaces dentro de un grupo no se cortan nunca.
         let (siempre, dentro) = watch::channel(true);
         let mut nodos = Vec::new();
         for i in 0..NODOS {
             let sig = (i + 1) % NODOS;
-            let entrada = puerto_libre();
-            let escucha = tokio::net::TcpListener::bind(("127.0.0.1", entrada))
-                .await
-                .unwrap();
+            let escucha = escuchar_libre().await;
+            let entrada = escucha.local_addr().unwrap().port();
             // 1 → 2 y 3 → 0 cruzan de un grupo al otro.
             let estado = if i % 2 == 1 { &cruza } else { &dentro };
-            tokio::spawn(puente(
-                escucha,
-                SocketAddr::from(([127, 0, 0, 1], p2p[sig])),
-                estado.clone(),
-            ));
+            tokio::spawn(puente(escucha, p2p[sig].clone(), estado.clone()));
             let d = dir.0.join(format!("n{i}"));
-            nodos.push(nodo(&d, p2p[i], entrada).await);
+            let mut ultimo = String::new();
+            let mut arrancado = None;
+            for _ in 0..INTENTOS_PUERTO {
+                let puerto = puerto_libre();
+                p2p[i].store(puerto, Ordering::SeqCst);
+                match nodo(&d, puerto, entrada).await {
+                    Ok(n) => {
+                        arrancado = Some(n);
+                        break;
+                    }
+                    Err(PuertoOcupado(log)) => ultimo = log,
+                }
+            }
+            let Some(n) = arrancado else {
+                panic!("n{i}: puerto ocupado en los {INTENTOS_PUERTO} intentos:\n{ultimo}");
+            };
+            nodos.push(n);
         }
         // Los puentes de adentro viven lo que la red.
         tokio::spawn(async move { siempre.closed().await });
