@@ -33,6 +33,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Medición: comparación L1 / L2 en regtest** (`medicion/l1l2.py`, `medicion/informe_l1l2.py` y
+  los subcomandos `l2-preparar`, `l2-firmar`, `l2-motor` y `costo` de `quantic-medicion`). Mide la
+  misma transferencia en la cadena base y en la L2 federada, con el servicio real: bytes, vB, costo
+  y tarifa de cada transacción de la L1 (transferencia, depósito y lotes), latencia de la API y del
+  armado del lote, tx/s por la API (que mide el tope de 1 000 peticiones por minuto, no la
+  capacidad) y tx/s del motor sin HTTP. Aparte calcula los tiempos con bloques de 120 s, la
+  capacidad por espacio y cuándo compensa usar la L2 para cada tamaño de lote. Piloto de 5
+  repeticiones en `medicion/resultados/l1l2-piloto/`: **es un ensayo, no un resultado de la tesis**.
+  La L2 es federada (11 de 15), sin salida unilateral, y en la prueba corre en una sola máquina con
+  llaves de prueba. No cambia el protocolo, las reglas del puente ni el tope del servicio.
 - **Explorador: direcciones y compromisos de la L2** ([`docs/explorador.md`](docs/explorador.md)).
   La página de una dirección muestra saldo, coinbase sin madurar, total recibido e historial de a 25.
   Necesita `addrindex`; sin él, avisa. La de compromisos L2 lista las raíces publicadas en la

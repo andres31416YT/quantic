@@ -8,8 +8,13 @@
 //!   tiempo por bloque y por entrada. Es la misma función que usa el consenso
 //!   (`quantic_script::verify::verify_input`), fuera del nodo.
 //!
+//! - `l2-preparar`, `l2-firmar`, `l2-motor` y `costo`: lo que necesita la comparación L1 / L2
+//!   (`l1l2.py`); ver el módulo `l2`.
+//!
 //! No cambia nada del nodo: habla con él por RPC con la cookie de un nodo regtest efímero.
 #![forbid(unsafe_code)]
+
+mod l2;
 
 use std::{collections::HashMap, io::Write, path::PathBuf, time::Instant};
 
@@ -71,6 +76,40 @@ enum Orden {
         bloque: String,
         #[arg(long, default_value_t = 3)]
         repeticiones: usize,
+    },
+    /// Crea la salida puente y un depósito, y escribe la configuración del servicio L2.
+    L2Preparar {
+        #[arg(long)]
+        dir: PathBuf,
+        /// Puerto de la API del servicio (127.0.0.1).
+        #[arg(long)]
+        web: u16,
+        /// Contraseña del usuario RPC `l2` (la misma de su `rpcauth` en el nodo).
+        #[arg(long)]
+        clave: String,
+    },
+    /// Firma `n` transferencias de la L2 (y un retiro con `--retiro`) sin mandarlas.
+    L2Firmar {
+        #[arg(long)]
+        n: usize,
+        #[arg(long, default_value_t = 0)]
+        nonce: u64,
+        #[arg(long)]
+        retiro: bool,
+        #[arg(long)]
+        salida: PathBuf,
+    },
+    /// Mide el motor de la L2 en el proceso, sin HTTP ni nodo.
+    L2Motor {
+        #[arg(long)]
+        n: usize,
+        #[arg(long, default_value_t = 3)]
+        repeticiones: usize,
+    },
+    /// Bytes, vbytes, firmas y costo de las transacciones de un archivo (hexadecimal por línea).
+    Costo {
+        #[arg(long)]
+        archivo: PathBuf,
     },
 }
 
@@ -301,6 +340,18 @@ async fn main() -> anyhow::Result<()> {
             bloque,
             repeticiones,
         } => verificar(&rpc(&a).await?, bloque, *repeticiones).await?,
+        Orden::L2Preparar { dir, web, clave } => {
+            let r = rpc(&a).await?;
+            l2::preparar(&r, &a.rpc, dir, *web, clave, &mut cartera_de_prueba()?).await?
+        }
+        Orden::L2Firmar {
+            n,
+            nonce,
+            retiro,
+            salida,
+        } => l2::firmar(*n, *nonce, *retiro, salida)?,
+        Orden::L2Motor { n, repeticiones } => l2::motor(*n, *repeticiones)?,
+        Orden::Costo { archivo } => l2::costo(archivo)?,
     };
     println!("{v}");
     Ok(())
