@@ -45,7 +45,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
   La prueba de punta a punta en regtest hace un depósito, transferencias, un lote y un retiro, con
   un corte con pendientes y otro entre guardar y publicar. Al final, alguien sin la carpeta del
-  servicio reconstruye el estado desde los lotes publicados.
+  servicio reconstruye el estado desde los lotes publicados. El objetivo de fuzzing `decode_l2`
+  prueba los decodificadores de lo que el servicio lee de disco y de la API (todavía no está en
+  la matriz de `fuzz.yml`).
 - **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
   `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
   - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;

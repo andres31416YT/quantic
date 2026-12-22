@@ -41,6 +41,10 @@ fn escribir(ruta: &Path, bytes: &[u8]) -> anyhow::Result<()> {
         f.sync_all()?;
     }
     fs::rename(&tmp, ruta)?;
+    // El renombre queda en disco al sincronizar la carpeta. En Windows una carpeta no se puede
+    // abrir como archivo (da «acceso denegado»); ahí basta el renombre, como en `mempool_file`
+    // del nodo. En Unix, a diferencia del nodo, un fallo al sincronizar es un error.
+    #[cfg(unix)]
     if let Some(dir) = ruta.parent() {
         File::open(dir)?.sync_all()?;
     }

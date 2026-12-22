@@ -12,7 +12,7 @@ name = "quantic-l2-servicio"
 path = "src/main.rs"
 
 [dependencies]
-quantic-l2-federada = { path = "../l2-federada" }
+quantic-l2-federada = { path = "../l2-federada", version = "0.1.0" }
 quantic-cli.workspace = true
 quantic-consensus.workspace = true
 quantic-crypto.workspace = true
