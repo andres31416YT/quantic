@@ -33,6 +33,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Explorador de bloques web, de solo lectura** (`explorador/`, [`docs/explorador.md`](docs/explorador.md)).
+  Tiene inicio (altura, dificultad, tarifa base, pendientes, últimos bloques), bloque (encabezado,
+  tamaño, peso, comisiones, minería fusionada y transacciones de a 25), transacción (entradas, salidas,
+  comisión, confirmaciones y bytes de firma Schnorr, ML-DSA-87 y SLH-DSA por separado) y un buscador
+  por altura, hash o txid. Las páginas se arman en el servidor, sin JavaScript, con la CSP
+  `default-src 'none'; style-src 'self'; form-action 'self'`, y todo dato se escapa. Usa un usuario
+  RPC propio con `rpcwhitelist` de siete métodos de consulta, y no arranca si puede llamar a otro.
+  Escucha en 127.0.0.1, limita las peticiones por IP y pone topes de turnos, tiempo y paginación.
+  No funciona en mainnet, como el faucet y la cartera web. No cambia el RPC ni ningún crate del
+  protocolo: lo quemado de un bloque no se muestra porque el RPC no da la tarifa base de un bloque
+  pasado.
 - **Prototipo de la L2 federada** ([`l2-federada/`](l2-federada/README.md)): estado en memoria,
   transferencias, retiros y depósitos con la firma híbrida del nodo, armado y verificación de lotes
   sobre el encabezado `QTC-L2-BATCH-v1` y raíces de Merkle, con pruebas de los casos inválidos. Un

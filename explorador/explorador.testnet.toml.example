@@ -1,0 +1,18 @@
+# Explorador de bloques (docs/explorador.md). Solo lectura: no envía nada ni guarda nada.
+# testnet NO está lanzada: hasta entonces solo se puede probar con red = "regtest".
+
+[servidor]
+red = "testnet"                      # testnet o regtest; mainnet no arranca (por ahora)
+
+# El explorador habla HTTP sin cifrar: déjelo en loopback detrás de un proxy con TLS.
+escuchar       = "127.0.0.1:8081"
+# true SOLO detrás de un proxy en esta máquina que agregue la IP real a X-Forwarded-For.
+ip_de_cabecera = false
+peticiones_por_minuto = 120          # por IP; una página hace hasta ~25 consultas al nodo
+
+# Nodo: en esta máquina o por un túnel SSH. Usuario de rpcauth propio, con rpcwhitelist:
+#   rpcwhitelist = ["explorador:getblockchaininfo,getmempoolinfo,getindexinfo,getblockhash,getblockheader,getblock,getrawtransaction"]
+# Sin esa lista, o con un método de más, el explorador no arranca.
+rpc                    = "http://127.0.0.1:19734"
+rpc_usuario            = "explorador"
+rpc_contrasena_archivo = "/etc/quantic-explorador/rpc"     # 0600
