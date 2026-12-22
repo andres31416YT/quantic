@@ -801,6 +801,29 @@ mod tests {
     }
 
     #[test]
+    fn el_ejemplo_es_valido_con_sus_pendientes() {
+        let t = include_str!("../servicio.regtest.toml.example")
+            .replace(
+                "cuenta_tarifas = \"PENDIENTE(usuario)\"",
+                &format!("cuenta_tarifas = \"{}\"", "ab".repeat(48)),
+            )
+            .replace(
+                "puente_inicial = \"PENDIENTE(usuario)\"",
+                &format!("puente_inicial = \"{}:0\"", "cd".repeat(48)),
+            );
+        let c = Config::de_texto(&t).unwrap();
+        assert_eq!(c.servidor.peticiones_por_minuto, 120);
+        assert!(c.servidor.escuchar.ip().is_loopback());
+        // El ejemplo trae la lista exacta de métodos.
+        assert!(
+            include_str!("../servicio.regtest.toml.example")
+                .contains(&format!("l2:{}\"]", METODOS.join(",")))
+        );
+        // Con los PENDIENTE(usuario) sin llenar, no arranca.
+        assert!(Config::de_texto(include_str!("../servicio.regtest.toml.example")).is_err());
+    }
+
+    #[test]
     fn campos_mal_formados() {
         let t = format!(
             "{BASE}cuenta_tarifas = 'xx'\npuente_inicial = '{}:0'\n",

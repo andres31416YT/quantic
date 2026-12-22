@@ -352,6 +352,34 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
         assert!(e.contains(dice), "{red}: {e}");
     }
 
+    // Tampoco con firmantes que no son de la federación, con menos de k, o con una salida
+    // inicial que no es la salida puente.
+    let firmantes = dir.0.join("firmantes");
+    let buenas = std::fs::read_to_string(&firmantes).unwrap();
+    let otro = cad.pagar(p.compromiso_deposito(&id(201)), QTIC).await;
+    cad.minar(1).await;
+    for (semillas, inicio, dice) in [
+        (
+            format!("{buenas}{}\n", hex::encode([101u8; 32])),
+            inicial,
+            "no es de la federación",
+        ),
+        (
+            buenas.lines().take(10).map(|l| format!("{l}\n")).collect(),
+            inicial,
+            "hacen falta 11",
+        ),
+        (buenas.clone(), otro, "no paga a la salida puente"),
+    ] {
+        std::fs::write(&firmantes, semillas).unwrap();
+        let e = intentar(&dir.0, n.rpc_port, &inicio, "regtest", "", "mal")
+            .await
+            .err()
+            .unwrap();
+        assert!(e.contains(dice), "{e}");
+    }
+    std::fs::write(&firmantes, buenas).unwrap();
+
     let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
     let e = s.ok("/estado").await;
     assert_eq!(e["red"], "regtest");
@@ -361,10 +389,18 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     // Entradas inválidas.
     assert_eq!(s.post("/tx", "zz".into()).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(s.post("/tx", "00".into()).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        s.post("/tx", "ab".repeat(MAX_CUERPO)).await.0,
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
+    // Con su propio cliente: el servicio corta la conexión sin leer el resto del cuerpo, y esa
+    // conexión no se puede reutilizar.
+    let grande = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{}/tx", s.url))
+        .body("ab".repeat(MAX_CUERPO))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(grande.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(s.get("/cuenta/xyz").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(s.get("/lote/abc").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(s.get("/lote/0").await.0, StatusCode::NOT_FOUND);
