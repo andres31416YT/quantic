@@ -84,11 +84,13 @@ Por transferencia. Tiempos con bloques de 120 s. «M» es medido y «C» es calc
 
 | Sistema | tx/s (M) | Bytes en la L1 (M en la L1; C en la L2) | vB en la L1 | Tarifa de la L1 en quanta | Aceptación (M) | Primera confirmación (C) | Definitiva, 21 conf. (C) |
 |---|---|---|---|---|---|---|---|
-| L1 | 1 524 (mempool) | 7 550 | 2 021 | 4 042 | 0.64 ms | ~2 min | ~42 min |
+| L1 | 1 524 aceptadas en la mempool, **no confirmadas**; capacidad por bloque (C): **4.41 tx/s con 4 MB y 8.82 con 8 MB** | 7 550 | 2 021 | 4 042 | 0.64 ms | ~2 min | ~42 min |
 | L2, lote de 1 | API 133.8 (una sola petición, no es un ritmo); motor 4 363 | 81 437 | 20 478 | 40 956 | 7.26 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
 | L2, lote de 10 | API 18.0 (mide el tope); motor 4 289 | 8 144 | 2 048 | 4 096 | 9.67 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
 | L2, lote de 100 | API 16.5 (mide el tope); motor 4 120 | 814.4 | 204.8 | 409.6 | 21.4 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
 | L2, lote de 1000 | API 7.56 (lo limita la latencia del servicio, por debajo del tope); motor 4 295 | 81.4 | 20.5 | 41.0 | 127.9 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
+
+Las 1 524 tx/s de la L1 son transacciones que la mempool acepta por segundo, no confirmaciones. Lo que la L1 puede confirmar lo limita el espacio: 4.41 tx/s con bloques de 4 MB y 8.82 con 8 MB (sección «Capacidad por espacio en la L1» del informe).
 
 - En la L2, «bytes en la L1» y «tarifa de la L1» son los del lote divididos entre sus transferencias. La tarifa la paga la federación; además, cada transferencia paga a la federación una tarifa de la L2 (en este ensayo, un parámetro: 1 000 quanta). Para cubrir lo que paga en la L1, la federación necesita cobrar por lo menos la tarifa del lote dividida entre sus transferencias.
 - «Aceptación» en la L2 es que la federación la tomó como pendiente: es una promesa de la federación, no una confirmación. La transferencia queda en la L1 recién cuando el lote se confirma, y es definitiva a las 21 confirmaciones (reorganización máxima de 20, C16). «Espera del lote»: lo que tarde la federación en armar el próximo lote (`intervalo_lote_s`; en el ensayo, a pedido).

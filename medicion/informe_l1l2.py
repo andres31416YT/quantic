@@ -81,6 +81,8 @@ def tiempo(s: float) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("carpeta", type=Path)
+    ap.add_argument("--readme", type=Path,
+                    help="reescribe la tabla L1 / L2 entre las marcas de este README")
     a = ap.parse_args()
     d = a.carpeta
     filas = list(csv.DictReader((d / "corridas.csv").open()))
@@ -233,21 +235,29 @@ def main() -> int:
     ret_b = med(col(todas_l2, "lote_retiro_bytes")) - base_b
     lim_min, lim_max = par["bloque_min"], par["bloque_max"]
 
-    o.append("### Tabla L1 / L2\n")
-    o.append(f"Por transferencia. Tiempos con bloques de {bloque} s. «M» es medido y «C» es calculado.\n")
-    o.append("| Sistema | tx/s (M) | Bytes en la L1 (M en la L1; C en la L2) | vB en la L1 | Tarifa de la L1 en quanta | Aceptación (M) | Primera confirmación (C) | Definitiva, 21 conf. (C) |")
-    o.append("|---|---|---|---|---|---|---|---|")
-    o.append(f"| L1 | {fmt(med(col(l1, 'l1_tx_por_s')))} (mempool) | {fmt(b1)} | {fmt(v1)} | {fmt(f1)} | "
+    cap4, cap8 = int(lim_min // c1) / bloque, int(lim_max // c1) / bloque
+    tabla: list[str] = []
+    tabla.append(f"Por transferencia. Tiempos con bloques de {bloque} s. «M» es medido y «C» es calculado.\n")
+    tabla.append("| Sistema | tx/s (M) | Bytes en la L1 (M en la L1; C en la L2) | vB en la L1 | Tarifa de la L1 en quanta | Aceptación (M) | Primera confirmación (C) | Definitiva, 21 conf. (C) |")
+    tabla.append("|---|---|---|---|---|---|---|---|")
+    tabla.append(f"| L1 | {fmt(med(col(l1, 'l1_tx_por_s')))} aceptadas en la mempool, **no confirmadas**; "
+             f"capacidad por bloque (C): **{cap4:.2f} tx/s con 4 MB y {cap8:.2f} con 8 MB** | {fmt(b1)} | {fmt(v1)} | {fmt(f1)} | "
              f"{fmt(med(col(l1, 'l1_lat_ms_med')))} ms | ~{tiempo(bloque)} | ~{tiempo(FINAL * bloque)} |")
     for n in lotes:
         fs = l2[n]
         lb, lv, lf = med(col(fs, "lote_n_bytes")), med(col(fs, "lote_n_vbytes")), med(col(fs, "lote_n_tarifa"))
         q = que_mide(n, med(col(fs, "api_tx_por_s")), plan["espaciado_por_minuto"])
-        o.append(f"| L2, lote de {n} | API {fmt(med(col(fs, 'api_tx_por_s')))} ({q}); motor "
+        tabla.append(f"| L2, lote de {n} | API {fmt(med(col(fs, 'api_tx_por_s')))} ({q}); motor "
                  f"{fmt(med(col(fs, 'motor_aplicar_tx_por_s')))} | {fmt(lb / n)} | {fmt(lv / n)} | {fmt(lf / n)} | "
                  f"{fmt(med(col(fs, 'api_lat_ms_med')))} ms (la federación) | ~{tiempo(bloque)} + espera del lote | "
                  f"~{tiempo(FINAL * bloque)} + espera del lote |")
-    o.append("")
+    tabla.append("")
+    tabla.append(f"Las {fmt(med(col(l1, 'l1_tx_por_s')))} tx/s de la L1 son transacciones que la mempool "
+                 "acepta por segundo, no confirmaciones. Lo que la L1 puede confirmar lo limita el "
+                 f"espacio: {cap4:.2f} tx/s con bloques de 4 MB y {cap8:.2f} con 8 MB (sección "
+                 "«Capacidad por espacio en la L1» del informe).\n")
+    o.append("### Tabla L1 / L2\n")
+    o.extend(tabla)
     o.append("- En la L2, «bytes en la L1» y «tarifa de la L1» son los del lote divididos entre sus "
              "transferencias. La tarifa la paga la federación; además, cada transferencia paga a la "
              f"federación una tarifa de la L2 (en este ensayo, un parámetro: "
@@ -334,6 +344,16 @@ def main() -> int:
     o.append("- `plan.json`: la semilla, el orden y el tope; `parametros.json`: límites de bloque e "
              "intervalo, de `ChainParams`.")
     (d / "informe.md").write_text("\n".join(o) + "\n")
+    if a.readme:
+        ini, fin = "<!-- tabla-l1l2: inicio (la escribe informe_l1l2.py) -->", "<!-- tabla-l1l2: fin -->"
+        t = a.readme.read_text()
+        if t.count(ini) != 1 or t.count(fin) != 1 or t.index(ini) > t.index(fin):
+            raise SystemExit(f"{a.readme}: faltan las marcas de la tabla L1 / L2")
+        bloque_md = (f"Del ensayo en `{d.as_posix()}` (semilla {plan['semilla']}, "
+                     f"{len(filas)} corridas):\n\n" + "\n".join(tabla))
+        a.readme.write_text(t[: t.index(ini) + len(ini)] + "\n" + bloque_md.rstrip() + "\n"
+                            + t[t.index(fin):])
+        print(a.readme)
     print(d / "informe.md")
     return 0
 

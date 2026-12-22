@@ -45,7 +45,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   y tarifa de cada transacción de la L1 (transferencia, depósito y lotes), latencia de la API y del
   armado del lote, tx/s por la API (que mide el tope de 1 000 peticiones por minuto, no la
   capacidad) y tx/s del motor sin HTTP. Aparte calcula los tiempos con bloques de 120 s, la
-  capacidad por espacio y cuándo compensa usar la L2 para cada tamaño de lote. Piloto de 5
+  capacidad por espacio y cuándo compensa usar la L2 para cada tamaño de lote. Junto a las tx/s
+  que acepta la mempool de la L1 va su capacidad por bloque (4,41 tx/s con 4 MB y 8,82 con 8 MB),
+  porque aceptar no es confirmar; `informe_l1l2.py --readme` escribe la misma tabla en el README. Piloto de 5
   repeticiones en `medicion/resultados/l1l2-piloto/`: **es un ensayo, no un resultado de la tesis**.
   La L2 es federada (11 de 15), sin salida unilateral, y en la prueba corre en una sola máquina con
   llaves de prueba. No cambia el protocolo, las reglas del puente ni el tope del servicio.
