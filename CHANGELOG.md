@@ -33,6 +33,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Prototipo de la L2 federada** ([`l2-federada/`](l2-federada/README.md)): estado en memoria,
+  transferencias, retiros y depósitos con la firma híbrida del nodo, armado y verificación de lotes
+  sobre el encabezado `QTC-L2-BATCH-v1` y raíces de Merkle, con pruebas de los casos inválidos. Un
+  depósito solo se acredita con su barrido a 21 confirmaciones o más, así que ya no se puede
+  reembolsar. Sin puente, sin fondos y sin red; ningún crate del protocolo lo usa.
 - **Diseño de una L2 federada** ([`docs/l2/federada.md`](docs/l2/federada.md)), solo documento: estado y
   transacciones, lotes sobre el encabezado `QTC-L2-BATCH-v1` y la clase `0x0002`, depósito y retiro con
   la hoja 0x03, salida de emergencia por tiempo, disponibilidad de datos, rotación y modelo de amenazas.

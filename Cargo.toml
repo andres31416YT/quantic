@@ -20,6 +20,7 @@ members = [
     "faucet",
     "cartera-web/nucleo",
     "cartera-web/servidor",
+    "l2-federada",
 ]
 
 [workspace.package]

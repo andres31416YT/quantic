@@ -1,0 +1,21 @@
+[package]
+name = "quantic-l2-federada"
+description = "Prototipo de la L2 federada (docs/l2/federada.md): estado en memoria, transferencias, lotes y raíces. Sin puente, sin fondos y sin red"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+quantic-crypto.workspace = true
+quantic-primitives.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+quantic-consensus.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

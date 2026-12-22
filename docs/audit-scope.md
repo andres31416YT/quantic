@@ -85,6 +85,7 @@ Lo siguiente **se auditará en una segunda ronda**:
 | Herramienta de custodios (`quantic-ckp`) | `crates/quantic-ckp/` |
 | Semillero DNS (`quantic-seeder`) | `crates/quantic-seeder/` |
 | Faucet de testnet | `faucet/` |
+| Prototipo de la L2 federada (sin puente ni red; ningún binario lo usa) | `l2-federada/` |
 | Monitoreo (exportador, Prometheus y Grafana) | `monitoreo/` |
 | Intercambio atómico con BTC | `scripts/intercambio_btc.py` |
 
