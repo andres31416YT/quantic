@@ -6,7 +6,7 @@ use quantic_cli::rpc::Rpc;
 use serde_json::{Value, json};
 
 /// Métodos del RPC que usa el explorador: los de su `rpcwhitelist`. Todos son de consulta.
-pub const METODOS: [&str; 7] = [
+pub const METODOS: [&str; 9] = [
     "getblockchaininfo",
     "getmempoolinfo",
     "getindexinfo",
@@ -14,6 +14,8 @@ pub const METODOS: [&str; 7] = [
     "getblockheader",
     "getblock",
     "getrawtransaction",
+    "getaddressbalance",
+    "getaddresstxids",
 ];
 
 /// Plazo de cada consulta.
@@ -91,6 +93,9 @@ pub async fn comprobar_permisos(rpc: &Rpc) -> anyhow::Result<()> {
         ("getblock", json!([punta, 1])),
         // Un txid que no existe: el nodo contesta con un error, no con 403.
         ("getrawtransaction", json!([nada])),
+        // Una lista vacía: el nodo contesta con un error (o que falta addrindex), no con 403.
+        ("getaddressbalance", json!([[]])),
+        ("getaddresstxids", json!([[]])),
     ] {
         let params = p.as_array().cloned().unwrap_or_default();
         if let Err(e) = rpc.call_raw(m, params).await {

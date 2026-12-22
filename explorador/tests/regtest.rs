@@ -80,8 +80,13 @@ fn rpcauth(u: &str) -> String {
 
 /// Configuración del nodo: el usuario `explorador` con exactamente [`METODOS`], y `txindex`.
 fn extra_normal() -> String {
+    extra_con("txindex = true\naddrindex = true")
+}
+
+/// El usuario `explorador` con exactamente [`METODOS`], y `indices`.
+fn extra_con(indices: &str) -> String {
     format!(
-        "rpcauth = ['{}']\nrpcwhitelist = ['explorador:{}']\ntxindex = true\n",
+        "rpcauth = ['{}']\nrpcwhitelist = ['explorador:{}']\n{indices}\n",
         rpcauth("explorador"),
         METODOS.join(",")
     )
@@ -370,6 +375,10 @@ async fn entradas_invalidas_y_texto_malicioso() {
     .await;
     let e = explorador(&d.0, &n).await;
     let nada = "00".repeat(48);
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let compromiso = c.direcciones()[0].commitment;
+    let mainnet = quantic_wallet::address::encode("qt", &compromiso).unwrap();
+    let testnet = quantic_wallet::address::encode("tqt", &compromiso).unwrap();
     for (ruta, codigo, parte) in [
         (
             format!("/bloque/{nada}"),
@@ -411,6 +420,20 @@ async fn entradas_invalidas_y_texto_malicioso() {
         ),
         ("/no-existe".into(), 404, "Esa página no existe"),
         ("/bloque/".into(), 404, "Esa página no existe"),
+        (
+            "/direccion/hola".into(),
+            400,
+            "No es una dirección válida de esta red",
+        ),
+        (
+            format!("/direccion/{}", "q".repeat(121)),
+            400,
+            "No es una dirección válida",
+        ),
+        (format!("/direccion/{mainnet}"), 400, "es de mainnet"),
+        (format!("/buscar?q={testnet}"), 400, "es de testnet"),
+        ("/l2?hasta=-1".into(), 400, "número entero"),
+        ("/l2?hasta=abc".into(), 400, "número entero"),
     ] {
         let (s, _, b) = e.get(&ruta).await;
         assert_eq!(s.as_u16(), codigo, "{ruta}\n{b}");
@@ -587,4 +610,113 @@ async fn sin_la_lista_exacta_de_metodos_no_arranca() {
     // El correcto arranca.
     let e = explorador(&d.0, &n).await;
     assert_eq!(e.get("/").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direcciones_y_compromisos_l2() {
+    let d = Carpeta::new("direcciones");
+    let n = nodo(&d.0.join("nodo"), &extra_normal()).await;
+    let mut c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let a0 = c.texto(&c.direcciones()[0]).unwrap();
+    let a1 = c.texto(&c.direcciones()[1]).unwrap();
+    n.minar(101, &a0).await;
+    // Un pago normal y una raíz de L2 publicada (clase 0x0002).
+    let envio = c.preparar_envio(&n.rpc, &a1, QTIC, None).await.unwrap();
+    let pago = cartera::enviar(&n.rpc, &envio).await.unwrap();
+    let e = explorador(&d.0, &n).await;
+    let raiz = [0xabu8; 32];
+    let l2 = c
+        .preparar_envio_con_compromiso_l2(&n.rpc, &[(a1.clone(), QTIC)], raiz, None)
+        .await
+        .unwrap();
+    let publicada = cartera::enviar(&n.rpc, &l2).await.unwrap();
+
+    // En la mempool todavía no cuenta.
+    let (s, _, b) = e.get(&format!("/direccion/{a1}")).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(
+        b.contains("Saldo confirmado</th><td>0.00000000 QTIC"),
+        "{b}"
+    );
+    let (_, _, b) = e.get("/l2").await;
+    assert!(b.contains("Ningún compromiso L2"), "{b}");
+
+    n.minar(1, &a0).await;
+    let punta = n.punta().await;
+    let (s, _, b) = e.get(&format!("/direccion/{a1}")).await;
+    assert_eq!(s, 200, "{b}");
+    for parte in [
+        "Saldo confirmado</th><td>2.00000000 QTIC",
+        "Total recibido</th><td>2.00000000 QTIC",
+        "Transacciones</th><td>2</td>",
+        &format!("href=\"/tx/{pago}\""),
+        &format!("href=\"/tx/{publicada}\""),
+    ] {
+        assert!(b.contains(parte), "{parte}\n{b}");
+    }
+    // La dirección del destino enlaza a su página, y el buscador la encuentra.
+    let (_, _, b) = e.get(&format!("/tx/{pago}")).await;
+    assert!(b.contains(&format!("href=\"/direccion/{a1}\"")), "{b}");
+    let (s, ir, _) = e.get(&format!("/buscar?q={a1}")).await;
+    assert_eq!((s.as_u16(), ir), (303, format!("/direccion/{a1}")));
+
+    // Historial paginado de la que minó: 102 coinbase y dos gastos → 5 páginas de 25.
+    let (s, _, b) = e.get(&format!("/direccion/{a0}")).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(b.contains("Página 1 de 5"), "{b}");
+    assert!(
+        b.contains(&format!("href=\"/direccion/{a0}?pagina=2\">Siguiente")),
+        "{b}"
+    );
+    assert!(b.contains("coinbase sin madurar"), "{b}");
+    let (s, _, b) = e.get(&format!("/direccion/{a0}?pagina=5")).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(!b.contains("Siguiente"), "{b}");
+    assert_eq!(e.get(&format!("/direccion/{a0}?pagina=6")).await.0, 404);
+    assert_eq!(e.get(&format!("/direccion/{a0}?pagina=x")).await.0, 400);
+
+    // La raíz publicada, con su bloque, y el aviso de que solo se ve la raíz.
+    let (s, _, b) = e.get("/l2").await;
+    assert_eq!(s, 200, "{b}");
+    for parte in [
+        hex::encode(raiz),
+        format!("href=\"/bloque/{punta}\""),
+        format!("href=\"/tx/{publicada}?bloque={punta}\""),
+        "El explorador solo ve esa raíz".into(),
+        "no ve las transacciones de la L2".into(),
+    ] {
+        assert!(b.contains(&parte), "{parte}\n{b}");
+    }
+    assert!(b.contains("Bloques 83 a 102"), "{b}");
+    assert!(b.contains("href=\"/l2?hasta=82\">Anteriores"), "{b}");
+    // Más abajo no hay nada, y una altura de más se corta en la punta.
+    let (_, _, b) = e.get("/l2?hasta=82").await;
+    assert!(
+        b.contains("Ningún compromiso L2") && b.contains("Bloques 63 a 82"),
+        "{b}"
+    );
+    let (_, _, b) = e.get("/l2?hasta=99999999").await;
+    assert!(b.contains("Bloques 83 a 102"), "{b}");
+    let (_, _, b) = e.get("/l2?hasta=10").await;
+    assert!(
+        b.contains("Bloques 0 a 10") && !b.contains("Anteriores"),
+        "{b}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sin_addrindex_avisa() {
+    let d = Carpeta::new("sin-addrindex");
+    let n = nodo(&d.0.join("nodo"), &extra_con("txindex = true")).await;
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let a0 = c.texto(&c.direcciones()[0]).unwrap();
+    n.minar(2, &a0).await;
+    let e = explorador(&d.0, &n).await;
+    let (s, _, b) = e.get(&format!("/direccion/{a0}")).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(
+        b.contains("Este nodo no tiene índice de direcciones (addrindex)"),
+        "{b}"
+    );
+    assert!(!b.contains("Saldo confirmado"), "{b}");
 }

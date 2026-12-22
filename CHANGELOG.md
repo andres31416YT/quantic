@@ -33,6 +33,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Explorador: direcciones y compromisos de la L2** ([`docs/explorador.md`](docs/explorador.md)).
+  La página de una dirección muestra saldo, coinbase sin madurar, total recibido e historial de a 25.
+  Necesita `addrindex`; sin él, avisa. La de compromisos L2 lista las raíces publicadas en la
+  extensión 0x0002 y su bloque, de a 20 bloques, y aclara que el explorador solo ve la raíz. El
+  buscador acepta direcciones y dice de qué red es una de otra. El usuario RPC del explorador suma
+  `getaddressbalance` y `getaddresstxids` a su `rpcwhitelist`: con la lista vieja no arranca. Incluye
+  capturas tomadas en regtest.
 - **Explorador de bloques web, de solo lectura** (`explorador/`, [`docs/explorador.md`](docs/explorador.md)).
   Tiene inicio (altura, dificultad, tarifa base, pendientes, últimos bloques), bloque (encabezado,
   tamaño, peso, comisiones, minería fusionada y transacciones de a 25), transacción (entradas, salidas,

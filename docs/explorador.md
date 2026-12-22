@@ -13,11 +13,34 @@ mainnet no arranca. Testnet todavía no está lanzada, así que hoy solo se pued
 | Bloque | `/bloque/<hash>` | Encabezado, confirmaciones, tamaño, peso (vB), comisiones, minería fusionada (AuxPoW), bytes de firma y la lista de transacciones, de a 25 por página (`?pagina=N`) |
 | Altura | `/altura/<n>` | Lleva al bloque de esa altura en la cadena activa |
 | Transacción | `/tx/<txid>` | Entradas, salidas, comisión, confirmaciones, tamaño, peso y cuánto ocupan las firmas: Schnorr, ML-DSA-87 y SLH-DSA por separado |
-| Buscador | `/buscar?q=` | Una altura, un hash de bloque o un txid (96 caracteres hexadecimales) |
+| Dirección | `/direccion/<dirección>` | Saldo confirmado, la parte de coinbase sin madurar, total recibido e historial, de a 25 por página (`?pagina=N`). Necesita `addrindex` |
+| Compromisos L2 | `/l2` | Raíces de lotes de una L2 (extensión de clase 0x0002) y su bloque, de a 20 bloques (`?hasta=<altura>`) |
+| Buscador | `/buscar?q=` | Una altura, un hash de bloque, un txid (96 caracteres hexadecimales) o una dirección de la red |
 
 Un bloque que quedó fuera de la cadena activa en una reorganización se sigue mostrando, con el aviso
 de que no está en la cadena activa. La red se ve siempre en la cabecera y, fuera de mainnet, cada
 página avisa que las monedas no tienen valor.
+
+### Direcciones
+
+Con `addrindex = true` en el nodo, la página de una dirección muestra lo que dan `getaddressbalance` y
+`getaddresstxids`: solo lo confirmado en la cadena activa, sin la mempool. Sin `addrindex`, muestra un
+aviso claro de que el nodo no tiene ese índice, y nada más. Una dirección de otra red se rechaza
+diciendo de cuál es.
+
+`getaddresstxids` no pagina: el explorador recibe la lista entera de la dirección y la muestra de a
+25, de lo más reciente a lo más antiguo.
+
+### Compromisos de la L2
+
+Una L2 (por ejemplo, la federada de [`l2/federada.md`](l2/federada.md)) publica la raíz de cada lote
+en una extensión de clase 0x0002 (QIP-0003, 32 bytes). **El explorador solo ve esa raíz**: no ve las
+transacciones de la L2 ni puede saber si un lote es válido, y el consenso de Quantic tampoco lo
+comprueba. La página lo dice siempre.
+
+El nodo no tiene un índice de extensiones, así que la página lee los bloques enteros, de a 20 por
+página. Con `?hasta=<altura>` se va hacia atrás; una altura mayor que la punta se corta en la punta.
+Solo cuenta lo confirmado.
 
 ### Lo que sale de otra forma o no sale
 
@@ -49,8 +72,9 @@ El explorador usa el RPC tal como está, sin métodos ni campos nuevos.
 
    ```toml
    rpcauth = ["explorador:…$…"]
-   rpcwhitelist = ["explorador:getblockchaininfo,getmempoolinfo,getindexinfo,getblockhash,getblockheader,getblock,getrawtransaction"]
-   txindex = true   # recomendado: comisiones y búsqueda de transacciones confirmadas
+   rpcwhitelist = ["explorador:getblockchaininfo,getmempoolinfo,getindexinfo,getblockhash,getblockheader,getblock,getrawtransaction,getaddressbalance,getaddresstxids"]
+   txindex = true     # recomendado: comisiones y búsqueda de transacciones confirmadas
+   addrindex = true   # para la página de direcciones; sin él, la página lo avisa
    ```
 
 2. La configuración del explorador (ver `explorador/explorador.testnet.toml.example`):
@@ -101,9 +125,25 @@ tiene `rpcwhitelist`, o tiene un método de más, no arranca.
 | `el nodo es de … y la configuración de …` | `red` no coincide con la del nodo |
 | «El nodo no responde» (502) | El nodo está apagado o no contesta; el explorador sigue encendido |
 
+## Capturas (regtest)
+
+Tomadas en regtest con un nodo efímero y datos PRUEBA-NO-USAR.
+
+![Inicio](img/explorador/inicio.png)
+
+![Bloque](img/explorador/bloque.png)
+
+![Transacción: firmas Schnorr, ML-DSA-87 y SLH-DSA por separado](img/explorador/transaccion.png)
+
+![Dirección](img/explorador/direccion.png)
+
+![Compromisos L2](img/explorador/compromisos-l2.png)
+
+![Búsqueda con texto malicioso: se muestra como texto](img/explorador/busqueda-maliciosa.png)
+
 ## Pruebas
 
 `cargo test -p quantic-explorador`. Las de `explorador/tests/regtest.rs` arrancan nodos regtest
 efímeros (solo 127.0.0.1, carpetas temporales, todo se apaga al terminar) y prueban páginas,
-buscador, entradas inválidas y texto malicioso, el límite por IP, el nodo apagado, una
-reorganización y los permisos del usuario RPC. Necesitan `quanticd` compilado.
+buscador, direcciones (con y sin `addrindex`), compromisos L2, entradas inválidas y texto malicioso,
+el límite por IP, el nodo apagado, una reorganización y los permisos del usuario RPC. Necesitan `quanticd` compilado.
