@@ -3186,6 +3186,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantic-explorador"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hex",
+ "hmac",
+ "quantic-cli",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
+ "quantic-testkit",
+ "quantic-wallet",
+ "quantic-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "quantic-faucet"
 version = "0.1.0"
 dependencies = [
@@ -3213,12 +3237,44 @@ dependencies = [
 name = "quantic-l2-federada"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "hex",
+ "quantic-cli",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
+ "quantic-script",
+ "quantic-testkit",
+ "quantic-wallet",
  "serde_json",
  "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "quantic-l2-servicio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hex",
+ "hmac",
+ "quantic-cli",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-l2-federada",
+ "quantic-primitives",
+ "quantic-script",
+ "quantic-testkit",
+ "quantic-wallet",
+ "quantic-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

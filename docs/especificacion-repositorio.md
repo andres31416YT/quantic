@@ -192,7 +192,8 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `slhdsa.rs` | SLH-DSA-SHA2-192s y 256s, identificados por un byte |
 | `hybrid.rs` | Combinador no separable Schnorr + ML-DSA-87 |
 | `kem.rs` | KEM híbrido X25519 + ML-KEM-1024 con combinador al estilo X-Wing |
-| `kdf.rs` | KMAC256 y derivación endurecida de la cartera |
+| `kdf.rs` | KMAC256 del transporte P2P |
+| `slip21.rs` | Derivación endurecida SLIP-0021 de la cartera (ADR 0007) |
 | `rng.rs` | Aleatoriedad del SO; si falla, aborta (sin respaldo débil) |
 | `benches/firmas.rs` | Criterion: verificación híbrida, para comparar con `simulacion-red/bench_firmas.py` |
 
@@ -228,7 +229,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `quantic-mempool` | `lib.rs` | Aceptación con política estricta, orden por propina por vbyte, expulsión por tope, selección para plantillas |
 | `quantic-p2p` | `transport/handshake.rs`, `transport/cipher.rs`, `message.rs`, `peer.rs`, `addrman.rs` | Apretón de manos híbrido, tramas cifradas con rotación, 12 mensajes, bucle de par, diversidad /16 |
 | `quantic-rpc` | `lib.rs` | Router axum JSON-RPC, comparación del token en tiempo constante, aviso si se expone fuera de localhost |
-| `quantic-wallet` | `keys.rs`, `address.rs`, `builder.rs`, `policy.rs` | 24 palabras → KMAC256 → llaves; direcciones `qt1…`; firma de entradas; 7/12/21 confirmaciones |
+| `quantic-wallet` | `keys.rs`, `address.rs`, `builder.rs`, `policy.rs` | 24 palabras → SLIP-0021 + SLIP-0027 → llaves (ADR 0007); direcciones `qt1…`; firma de entradas; 7/12/21 confirmaciones |
 | `quantic-node` | `main.rs`, `config.rs`, `node.rs` | `quanticd`: carga configuración, abre almacenamiento, arranca RPC y P2P; mainnet exige `--features production` |
 | `quantic-cli` | `main.rs` | `quantic-cli rpc …`, `new-wallet`, `address` |
 | `quantic-seeder` | `crawler.rs`, `db.rs`, `stats.rs`, `zone.rs` | Rastrea la red y sirve nodos vivos por DNS con DNSSEC |

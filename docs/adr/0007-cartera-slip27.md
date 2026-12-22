@@ -1,6 +1,6 @@
 # ADR 0007: derivación de la cartera con SLIP-0021 + SLIP-0027
 
-- Estado: propuesto (2026-12-11), antes del génesis
+- Estado: aceptado (2026-12-11, #66; propuesto el mismo día), antes del génesis
 - Reemplaza a: la derivación KMAC256 propia sobre `m/44'/9733'/cuenta'/cambio'/índice'` (#64)
 
 ## Contexto

@@ -1,0 +1,39 @@
+[package]
+name = "quantic-l2-servicio"
+description = "Servicio local de la L2 federada, solo regtest: recibe transferencias, arma lotes, publica su raíz con la clase 0x0002 y guarda el estado en disco"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "quantic-l2-servicio"
+path = "src/main.rs"
+
+[dependencies]
+quantic-l2-federada = { path = "../l2-federada", version = "0.1.0" }
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+quantic-crypto.workspace = true
+quantic-primitives.workspace = true
+quantic-script.workspace = true
+quantic-web.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+quantic-testkit.workspace = true
+quantic-wallet.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

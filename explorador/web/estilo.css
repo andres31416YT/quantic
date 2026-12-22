@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --borde: #8884; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: .75rem 1rem;
+         border-bottom: 1px solid var(--borde); }
+header form { display: flex; gap: .5rem; flex: 1 1 24rem; }
+header label { position: absolute; left: -9999px; }
+header input { flex: 1; padding: .45rem; font: .9rem ui-monospace, monospace; }
+header button { padding: .45rem 1rem; font: inherit; }
+.marca { font-weight: 600; text-decoration: none; color: inherit; }
+.red { font: .8rem ui-monospace, monospace; border: 1px solid #b45309; border-radius: .3rem;
+       padding: .05rem .4rem; }
+main { max-width: 72rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 2rem; }
+.aviso { border: 2px solid #b45309; border-radius: .5rem; padding: .6rem 1rem; }
+.error { border-left: 4px solid #b91c1c; padding-left: .75rem; overflow-wrap: anywhere; }
+.fuera { color: #b91c1c; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--borde);
+         vertical-align: top; }
+.datos th { width: 16rem; font-weight: 500; }
+.lista thead th { font-weight: 600; }
+.h { font: .8rem ui-monospace, monospace; overflow-wrap: anywhere; }
+.nota { font-size: .85rem; opacity: .8; }
+.paginas { margin-top: 1rem; display: flex; gap: 1rem; }
+footer { max-width: 72rem; margin: 2rem auto; padding: 0 1rem; font-size: .85rem; opacity: .7; }

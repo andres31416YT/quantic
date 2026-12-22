@@ -1,0 +1,39 @@
+# Servicio local de la L2 federada: SOLO REGTEST. Se niega a arrancar en testnet y en mainnet,
+# y su API solo escucha en loopback (127.0.0.1 o ::1). Ver docs/l2/servicio.md.
+#
+# En el quantic.toml del nodo regtest (txindex hace falta para comprobar los barridos):
+#   txindex = true
+#   rpcauth = ["l2:<sal>$<hmac>"]
+#   rpcwhitelist = ["l2:getblockchaininfo,getmempoolinfo,getrawtransaction,gettxout,sendrawtransaction"]
+
+[servidor]
+red = "regtest"
+escuchar = "127.0.0.1:8090"
+rpc_usuario = "l2"
+# Archivo 0600 con la contraseña RPC; nunca sale en respuestas ni registros.
+rpc_contrasena_archivo = "/home/usuario/.quantic-l2/clave-rpc"
+peticiones_por_minuto = 120
+
+[l2]
+# Lotes publicados, transacciones pendientes y depósitos registrados.
+datos = "/home/usuario/.quantic-l2/datos"
+# Llaves públicas híbridas (hexadecimal, una por línea): 15 de la federación y 7 del consejo,
+# sin llaves en común.
+federacion_llaves = "/home/usuario/.quantic-l2/federacion"
+consejo_llaves = "/home/usuario/.quantic-l2/consejo"
+# Archivo 0600 con las semillas de PRUEBA (32 bytes en hexadecimal, una por línea) de al menos
+# k miembros de la federación. Solo regtest: no es una derivación para fondos reales.
+firmantes_archivo = "/home/usuario/.quantic-l2/firmantes"
+k = 11
+k_consejo = 5
+# En regtest, en bloques. En testnet el puente solo acepta 90 y 14 días, pero este servicio no
+# arranca allí.
+t_r = 40
+t_d = 60
+c_dep = 30
+# Cuenta de la L2 (key_hash, 96 caracteres hexadecimales) que cobra las tarifas de la L2.
+cuenta_tarifas = "PENDIENTE(usuario)"
+# Salida que creó la salida puente (txid:vout): su valor es el sobrante de la federación.
+puente_inicial = "PENDIENTE(usuario)"
+# Segundos entre lotes automáticos; 0 = solo cuando se pide POST /armar.
+intervalo_lote_s = 0
