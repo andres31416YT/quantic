@@ -537,6 +537,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El mismo choque de puertos en `cartera_regtest.rs` y `generate_sobre_4mb.rs`.** El listener de
+  `generate_sobre_4mb` escucha en un puerto que elige el sistema, y su nodo arranca con
+  `Nodo::arrancar_libre`, que reintenta también el P2P. `cartera_regtest` usa el `puerto_libre` del
+  arnés, sin un contador propio que pudiera repetir puertos, y vuelve a arrancar el nodo con otros
+  puertos solo si dice que el suyo estaba en uso. `indices_con_poda_no_arranca` hace lo mismo, porque
+  desde #119 el puerto RPC se abre antes de la comprobación de los índices. Lo que comprueban las
+  pruebas no cambia.
 - **`quanticd` ya no sigue encendido sin RPC** si no puede abrir su puerto RPC (#119). Ahora abre el
   puerto RPC antes de tocar la carpeta de datos y, si no puede, termina con código 1 y el mensaje
   `no se pudo abrir el puerto RPC <dirección>: <motivo>`, igual que con el puerto P2P. Como no llegó

@@ -7,7 +7,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use std::{
-    net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -18,6 +17,7 @@ use quantic_cli::{
     rpc::Rpc,
 };
 use quantic_consensus::{ChainParams, emission::subsidy};
+use quantic_testkit::red::{INTENTOS_PUERTO, dice_puerto_ocupado, puerto_libre};
 use serde_json::json;
 
 /// Frases de PRUEBA (vectores públicos de BIP-39): nunca con fondos reales.
@@ -44,33 +44,28 @@ impl Drop for Nodo {
     }
 }
 
-/// Puerto libre para un nodo. Se eligen por debajo del rango efímero de Linux (32768 y más),
-/// con un contador por proceso: el sistema nunca los da a otra conexión entre la elección y el
-/// arranque del nodo (con el puerto 0, otra prueba en paralelo podía quedárselo y el nodo no
-/// arrancaba).
-fn puerto_libre() -> u16 {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static SIGUIENTE: AtomicU32 = AtomicU32::new(0);
-    let base = 20_000 + (std::process::id() % 200) * 40;
-    loop {
-        let n = SIGUIENTE.fetch_add(1, Ordering::SeqCst);
-        let p = u16::try_from(base + n % 4_000).unwrap();
-        // Ni los puertos de otra red (que el nodo rechaza).
-        if [9733, 9734, 19733, 19734, 29733, 29734].contains(&p) {
-            continue;
-        }
-        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
-            return p;
-        }
-    }
-}
-
 fn arrancar(nombre: &str) -> Nodo {
     arrancar_con(nombre, "")
 }
 
-/// Nodo con líneas extra en su configuración.
+/// Nodo con líneas extra en su configuración. Los puertos se eligen antes de que el nodo los
+/// abra (`quantic_testkit::red::puerto_libre`): si otro proceso tomó alguno en el medio, el nodo
+/// termina diciendo que estaba en uso y se vuelve a arrancar con otros, solo ante ese error.
 fn arrancar_con(nombre: &str, extra: &str) -> Nodo {
+    let mut ultimo = String::new();
+    for _ in 0..INTENTOS_PUERTO {
+        match intentar(nombre, extra) {
+            Ok(n) => return n,
+            Err(log) => ultimo = log,
+        }
+    }
+    panic!("puerto ocupado en los {INTENTOS_PUERTO} intentos:\n{ultimo}");
+}
+
+/// Un intento de [`arrancar_con`]: espera a que el nodo escriba su cookie, que va después de
+/// abrir los dos puertos. `Err` (con lo que escribió) solo si un puerto estaba en uso; cualquier
+/// otra forma de no arrancar hace fallar la prueba.
+fn intentar(nombre: &str, extra: &str) -> Result<Nodo, String> {
     let dir = std::env::temp_dir().join(format!("quantic-cartera-{nombre}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -85,18 +80,39 @@ fn arrancar_con(nombre: &str, extra: &str) -> Nodo {
         ),
     )
     .unwrap();
+    let log = dir.join("salida.log");
+    let salida = std::fs::File::create(&log).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_quanticd"))
         .arg("--config")
         .arg(&cfg)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(salida.try_clone().unwrap())
+        .stderr(salida)
         .spawn()
         .unwrap();
-    Nodo {
+    let mut nodo = Nodo {
         child,
         dir,
         rpc_port,
         p2p_port: p2p,
+    };
+    let cookie = nodo.dir.join("datos").join("regtest").join(".cookie");
+    let start = Instant::now();
+    loop {
+        if cookie.exists() {
+            return Ok(nodo);
+        }
+        if let Some(s) = nodo.child.try_wait().unwrap() {
+            let texto = std::fs::read_to_string(&log).unwrap_or_default();
+            if dice_puerto_ocupado(&texto) {
+                return Err(texto); // al soltar `nodo` se borra su carpeta
+            }
+            panic!("el nodo terminó al arrancar: {s}\n{texto}");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "el nodo no arrancó"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -562,50 +578,66 @@ async fn indices_responden_igual_que_el_barrido() {
 /// Con poda, `txindex` o `addrindex` no arrancan: el nodo sale con un error que lo explica.
 #[test]
 fn indices_con_poda_no_arranca() {
+    // Desde #119 el puerto RPC se abre antes de esta comprobación: si estaba en uso, el error
+    // sería ese y no el de los índices. Solo en ese caso se vuelve a intentar con otro puerto.
     for idx in ["txindex = true", "addrindex = true"] {
-        let dir = std::env::temp_dir().join(format!("quantic-poda-idx-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let cfg = dir.join("q.toml");
-        std::fs::write(
-            &cfg,
-            format!(
-                "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
-                 rpc_listen = '127.0.0.1:{}'\ndnsseed = false\nfixedseeds = false\n\
-                 prune_mb = 20000\n{idx}\n",
-                dir.join("datos").display(),
-                puerto_libre(),
-                puerto_libre()
-            ),
-        )
-        .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_quanticd"))
-            .arg("--config")
-            .arg(&cfg)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let start = Instant::now();
-        let status = loop {
-            if let Some(s) = child.try_wait().unwrap() {
-                break s;
+        let mut intentos = 0;
+        let err = loop {
+            intentos += 1;
+            let (estado, err) = poda_con(idx);
+            if dice_puerto_ocupado(&err) && intentos < INTENTOS_PUERTO {
+                continue;
             }
-            if start.elapsed() > Duration::from_secs(30) {
-                let _ = child.kill();
-                panic!("{idx} con poda arrancó");
-            }
-            std::thread::sleep(Duration::from_millis(50));
+            assert!(!estado.success(), "{idx}");
+            break err;
         };
-        let mut err = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
-        assert!(!status.success(), "{idx}");
         assert!(
             err.contains("todos los bloques") && err.contains("prune_mb"),
             "{err}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Arranca un nodo con poda e `idx`, que no debe arrancar, y devuelve cómo terminó y su stderr.
+fn poda_con(idx: &str) -> (std::process::ExitStatus, String) {
+    let dir = std::env::temp_dir().join(format!("quantic-poda-idx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("q.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
+             rpc_listen = '127.0.0.1:{}'\ndnsseed = false\nfixedseeds = false\n\
+             prune_mb = 20000\n{idx}\n",
+            dir.join("datos").display(),
+            puerto_libre(),
+            puerto_libre()
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_quanticd"))
+        .arg("--config")
+        .arg(&cfg)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            panic!("{idx} con poda arrancó");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut err = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (status, err)
 }
 
 /// `blocknotify` con un `quanticd` real: el comando recibe el id de cada punta nueva; uno que
