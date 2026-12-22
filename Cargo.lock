@@ -3287,6 +3287,8 @@ dependencies = [
  "quantic-cli",
  "quantic-consensus",
  "quantic-crypto",
+ "quantic-l2-federada",
+ "quantic-l2-servicio",
  "quantic-primitives",
  "quantic-script",
  "quantic-wallet",

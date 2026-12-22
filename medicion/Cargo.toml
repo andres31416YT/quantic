@@ -18,6 +18,8 @@ quantic-crypto.workspace = true
 quantic-primitives.workspace = true
 quantic-script.workspace = true
 quantic-wallet.workspace = true
+quantic-l2-federada = { path = "../l2-federada", version = "0.1.0" }
+quantic-l2-servicio = { path = "../l2-servicio", version = "0.1.0" }
 anyhow.workspace = true
 clap.workspace = true
 hex.workspace = true
