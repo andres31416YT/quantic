@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- Fuente de capas-workspace.png. Para regenerarla:
+     chrome --headless --hide-scrollbars --window-size=1340,1100 --screenshot=capas-workspace.png capas-workspace.html -->
+<html lang="es"><head><meta charset="utf-8"><title>Capas del workspace</title>
+<style>
+body { margin: 0; padding: 28px 42px; font: 20px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+       color: #1f1f1f; background: #fff; width: 1256px; }
+h1 { font-size: 26px; margin: 0 0 10px; }
+.sub { color: #555; margin: 0 0 24px; }
+.capa { border: 2px dashed #ccc; border-radius: 14px; padding: 12px 20px 18px; margin-bottom: 14px; }
+.capa.consenso { border: 2px solid #ccc; background: #eeeeec; }
+.nombre { color: #444; margin-bottom: 10px; }
+.cajas { display: flex; justify-content: center; gap: 26px; }
+.caja { border: 2px solid #cfcfc8; border-radius: 12px; background: #fff; width: 280px; padding: 14px 4px;
+        text-align: center; }
+.consenso .caja { border-color: #2f7bd9; background: #d6e1ea; border-width: 3px; }
+.ancha { width: 896px; }
+.caja b { display: block; }
+.caja span { color: #555; font-size: 18px; white-space: nowrap; }
+.pie { color: #333; margin-top: 22px; }
+</style></head><body>
+<h1>Cada capa depende solo de las de abajo</h1>
+<p class="sub">20 crates en el workspace; aquí los 13 del nodo. Las capas sombreadas son de consenso (cambiarlas exige QIP)</p>
+<div class="capa"><div class="nombre">Binarios</div><div class="cajas">
+ <div class="caja"><b>quanticd</b><span>nodo completo</span></div>
+ <div class="caja"><b>quantic-cli</b><span>cliente y cartera</span></div></div></div>
+<div class="capa"><div class="nombre">Servicios</div><div class="cajas">
+ <div class="caja"><b>quantic-p2p</b><span>X25519 + ML-KEM-1024</span></div>
+ <div class="caja"><b>quantic-rpc</b><span>JSON-RPC con token</span></div>
+ <div class="caja"><b>quantic-mempool</b><span>orden por propina</span></div>
+ <div class="caja"><b>quantic-wallet</b><span>24 palabras, SLIP-0021/0027</span></div></div></div>
+<div class="capa"><div class="nombre">Estado</div><div class="cajas">
+ <div class="caja"><b>quantic-chainstate</b><span>UTXO y deshacer</span></div>
+ <div class="caja"><b>quantic-storage</b><span>RocksDB, lotes atómicos</span></div></div></div>
+<div class="capa consenso"><div class="nombre">Consenso</div><div class="cajas">
+ <div class="caja ancha"><b>quantic-consensus</b><span>PoW y AuxPoW, ASERT, bloque 4-8 MB, tarifas, reorg ≤ 20, checkpoints</span></div></div></div>
+<div class="capa consenso"><div class="nombre">Base criptográfica</div><div class="cajas">
+ <div class="caja"><b>quantic-script</b><span>hojas y sighash</span></div>
+ <div class="caja"><b>quantic-crypto</b><span>ML-DSA, SLH-DSA, KEM</span></div>
+ <div class="caja"><b>quantic-primitives</b><span>tipos y codificación</span></div></div></div>
+<p class="pie">quantic-testkit (solo pruebas) usa todas las capas. Solo quantic-crypto importa librerías criptográficas.<br>
+Fuera del nodo, sin cambiar el protocolo: quantic-seeder, quantic-ckp, quantic-web, quantic-faucet,
+quantic-cartera-web, quantic-cartera-nucleo y l2-federada.</p>
+</body></html>

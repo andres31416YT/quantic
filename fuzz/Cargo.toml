@@ -17,6 +17,7 @@ quantic-mempool = { path = "../crates/quantic-mempool" }
 quantic-node = { path = "../crates/quantic-node" }
 quantic-crypto = { path = "../crates/quantic-crypto", features = ["dual-verify"] }
 ruint = "1"
+quantic-l2-federada = { path = "../l2-federada" }
 
 [[bin]]
 name = "decode_tx"
@@ -91,5 +92,11 @@ doc = false
 [[bin]]
 name = "decode_policy_leaf"
 path = "fuzz_targets/decode_policy_leaf.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decode_l2"
+path = "fuzz_targets/decode_l2.rs"
 test = false
 doc = false

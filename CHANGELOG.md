@@ -33,6 +33,57 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Explorador: direcciones y compromisos de la L2** ([`docs/explorador.md`](docs/explorador.md)).
+  La página de una dirección muestra saldo, coinbase sin madurar, total recibido e historial de a 25.
+  Necesita `addrindex`; sin él, avisa. La de compromisos L2 lista las raíces publicadas en la
+  extensión 0x0002 y su bloque, de a 20 bloques, y aclara que el explorador solo ve la raíz. El
+  buscador acepta direcciones y dice de qué red es una de otra. El usuario RPC del explorador suma
+  `getaddressbalance` y `getaddresstxids` a su `rpcwhitelist`: con la lista vieja no arranca. Incluye
+  capturas tomadas en regtest.
+- **Explorador de bloques web, de solo lectura** (`explorador/`, [`docs/explorador.md`](docs/explorador.md)).
+  Tiene inicio (altura, dificultad, tarifa base, pendientes, últimos bloques), bloque (encabezado,
+  tamaño, peso, comisiones, minería fusionada y transacciones de a 25), transacción (entradas, salidas,
+  comisión, confirmaciones y bytes de firma Schnorr, ML-DSA-87 y SLH-DSA por separado) y un buscador
+  por altura, hash o txid. Las páginas se arman en el servidor, sin JavaScript, con la CSP
+  `default-src 'none'; style-src 'self'; form-action 'self'`, y todo dato se escapa. Usa un usuario
+  RPC propio con `rpcwhitelist` de siete métodos de consulta, y no arranca si puede llamar a otro.
+  Escucha en 127.0.0.1, limita las peticiones por IP y pone topes de turnos, tiempo y paginación.
+  No funciona en mainnet, como el faucet y la cartera web. No cambia el RPC ni ningún crate del
+  protocolo: lo quemado de un bloque no se muestra porque el RPC no da la tarifa base de un bloque
+  pasado.
+- **Servicio local de la L2, solo regtest** (`l2-servicio/`, `docs/l2/servicio.md`):
+  - recibe transferencias y retiros, registra depósitos y arma lotes con el puente: barre,
+    acredita con 30 confirmaciones, aplica, firma y publica la raíz con la clase `0x0002`;
+  - guarda cada lote en disco antes de publicarlo, más las pendientes y los depósitos, con
+    escrituras atómicas;
+  - al arrancar reconstruye el estado desde los lotes guardados y vuelve a mandar lo que no llegó
+    al nodo;
+  - se niega a arrancar en testnet y mainnet, su API solo escucha en loopback, y tiene topes de
+    tamaño, de peticiones por IP, de peticiones a la vez, de tiempo y de pendientes.
+
+  La prueba de punta a punta en regtest hace un depósito, transferencias, un lote y un retiro, con
+  un corte con pendientes y otro entre guardar y publicar. Al final, alguien sin la carpeta del
+  servicio reconstruye el estado desde los lotes publicados. El objetivo de fuzzing `decode_l2`
+  prueba los decodificadores de lo que el servicio lee de disco y de la API (todavía no está en
+  la matriz de `fuzz.yml`).
+- **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
+  `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
+  - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;
+  - el depósito de cada cuenta es `{ 11 de 15 } O { la cuenta Y older(T_d) }`;
+  - la transacción de lote (versión 2, raíz en `0x0002`) barre depósitos, paga retiros y crea la
+    salida puente nueva;
+  - además, el reembolso y la emergencia.
+
+  Un depósito solo se acredita cuando su barrido tiene 30 confirmaciones, y solo con su cuenta y su
+  monto. La salida puente vale siempre al menos lo que debe la L2: un lote que lo rompería no se
+  arma, y un verificador lo rechaza. La tarifa de la cadena base sale del sobrante de la
+  federación, nunca del saldo de los usuarios.
+
+  Un verificador independiente reconstruye el puente desde lo publicado y exige 21 confirmaciones.
+  En mainnet no hay puente; en testnet solo valen los parámetros decididos. Hay 8 pruebas contra
+  nodos regtest efímeros: doble acreditación, reembolso después del barrido, reorganización, firmas
+  insuficientes, retiro repetido, emergencia antes de tiempo, montos que no cuadran y solvencia. No
+  toca el nodo ni ningún crate del protocolo.
 - **Medición para la tesis, fuera del nodo** (`medicion/`):
   - `quantic-medicion` genera transacciones firmadas de 1 entrada sin mandarlas y vuelve a
     verificar las entradas de un bloque con la función del consenso, en un hilo;
@@ -549,6 +600,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Textos desactualizados (solo documentación).** `parametros-lanzamiento.md` pedía para testnet 3
+  semillas DNS y 6 fijas; el código exige 1 y 3 (ADR 0008). El generador (`tabla-parametros`) ahora
+  lee los mínimos de `lanzamiento::minimos_semillas` en vez de tenerlos escritos, y la tabla se
+  regeneró. La figura de capas y el README de `quantic-wallet` decían que la cartera deriva con
+  KMAC256; usa SLIP-0021 + SLIP-0027 desde #66, y KMAC256 queda solo en el transporte P2P (también
+  corregido en `especificacion-repositorio.md`). La figura decía 13 crates; el workspace tiene 20, y
+  ahora la figura nombra los que van fuera del nodo y tiene su fuente en
+  `docs/img/capas-workspace.html`. Los ADR 0007 y 0008 pasan a aceptados, porque su decisión está en
+  main (#66, #91). El 0009 sigue propuesto: es de operación y no hay código que lo aplique.
 - **El mismo choque de puertos en `cartera_regtest.rs` y `generate_sobre_4mb.rs`.** El listener de
   `generate_sobre_4mb` escucha en un puerto que elige el sistema, y su nodo arranca con
   `Nodo::arrancar_libre`, que reintenta también el P2P. `cartera_regtest` usa el `puerto_libre` del

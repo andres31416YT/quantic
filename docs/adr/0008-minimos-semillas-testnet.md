@@ -1,6 +1,6 @@
 # ADR 0008: mínimos de semillas por red (testnet más bajos, mainnet igual)
 
-- Estado: propuesto (2026-12-18), antes del génesis
+- Estado: aceptado (2026-12-18, #91; propuesto el mismo día), antes del génesis
 - Afecta a: `scripts/semillas-a-rust.py` y `quanticd --verificar-lanzamiento`
   (`lanzamiento::minimos_semillas`). No toca el consenso.
 

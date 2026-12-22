@@ -9,9 +9,11 @@
 //! nodo (decisión D6 del diseño).
 #![forbid(unsafe_code)]
 
+pub mod codigo;
 pub mod estado;
 pub mod lote;
 pub mod merkle;
+pub mod puente;
 pub mod tx;
 
 pub use estado::{

@@ -524,6 +524,7 @@ dependencies = [
  "bitcoin_hashes",
  "serde",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]
@@ -560,6 +561,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -1011,6 +1013,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -2259,6 +2262,7 @@ dependencies = [
  "pkcs8",
  "shake",
  "signature",
+ "zeroize",
 ]
 
 [[package]]
@@ -2285,6 +2289,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -2715,6 +2720,7 @@ dependencies = [
 name = "quantic-consensus"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "quantic-crypto",
  "quantic-primitives",
  "quantic-script",
@@ -2729,6 +2735,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
+ "hmac",
  "k256",
  "libcrux-ml-dsa",
  "ml-dsa",
@@ -2751,12 +2758,26 @@ dependencies = [
  "libfuzzer-sys",
  "quantic-consensus",
  "quantic-crypto",
+ "quantic-l2-federada",
  "quantic-mempool",
  "quantic-node",
  "quantic-p2p",
  "quantic-primitives",
  "quantic-script",
  "ruint",
+]
+
+[[package]]
+name = "quantic-l2-federada"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-primitives",
+ "quantic-script",
+ "quantic-wallet",
+ "thiserror",
 ]
 
 [[package]]
@@ -2790,6 +2811,7 @@ dependencies = [
  "ruint",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "toml",
  "tracing",
@@ -2827,8 +2849,12 @@ name = "quantic-rpc"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
+ "hex",
+ "hmac",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
  "tokio",
  "tracing",
@@ -3460,6 +3486,7 @@ dependencies = [
  "signature",
  "typenum",
  "zerocopy",
+ "zeroize",
 ]
 
 [[package]]
@@ -3493,6 +3520,9 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "stable_deref_trait"
