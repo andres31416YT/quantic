@@ -3228,6 +3228,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantic-l2-servicio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hex",
+ "hmac",
+ "quantic-cli",
+ "quantic-consensus",
+ "quantic-crypto",
+ "quantic-l2-federada",
+ "quantic-primitives",
+ "quantic-script",
+ "quantic-testkit",
+ "quantic-wallet",
+ "quantic-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "quantic-mempool"
 version = "0.1.0"
 dependencies = [

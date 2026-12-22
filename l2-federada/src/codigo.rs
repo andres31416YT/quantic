@@ -358,7 +358,11 @@ mod tests {
         let b = publicacion_a_bytes(&ejemplo());
         // Cortado en cualquier punto, o con un byte de más.
         for n in 0..b.len() {
-            assert_eq!(publicacion_de_bytes(&b[..n]).unwrap_err(), MalFormado, "{n}");
+            assert_eq!(
+                publicacion_de_bytes(&b[..n]).unwrap_err(),
+                MalFormado,
+                "{n}"
+            );
         }
         let mut mas = b.clone();
         mas.push(0);

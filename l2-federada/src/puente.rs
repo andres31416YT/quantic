@@ -60,6 +60,13 @@ pub const MINIMO_SALIDA: u64 = 1_000;
 /// menor que el 1 % de su monto.
 pub const COSTO_MAXIMO_POR_CIEN: u64 = 1;
 
+/// Monto mínimo de un retiro con la tasa `tasa` (quanta/vB): su salida tiene que costar menos
+/// del 1 % (D5), y nunca menos de [`MINIMO_SALIDA`].
+pub fn minimo_retiro(tasa: u64) -> u64 {
+    let bytes = TxOut::pay(Amount(0), Hash48([0; 48])).to_bytes().len() as u64;
+    Puente::minimo(bytes, tasa)
+}
+
 /// Bytes que ocupa en el testigo cada firmante de una hoja 0x03: llaves y firmas Schnorr y
 /// ML-DSA-87.
 const BYTES_FIRMANTE: usize = 32 + 2592 + 64 + 4627;
@@ -647,6 +654,61 @@ impl Puente {
         Ok(siguiente)
     }
 
+    /// ¿Se puede barrer `d` ahora? Tiene que estar sin gastar, en un bloque, en la dirección de
+    /// depósito de su cuenta y con ese valor; con margen para quedar firme antes de que venza
+    /// el reembolso (§ 5.3); y con un costo de barrido de menos del 1 % (D5). No mira si ya se
+    /// barrió o acreditó: eso lo hace [`Self::proponer`].
+    pub fn puede_barrer(
+        &self,
+        d: &Deposito,
+        hechos: &dyn Hechos,
+        tasa: u64,
+    ) -> Result<(), PuenteError> {
+        self.comprobar_barrido(d, hechos, tasa).map(|_| ())
+    }
+
+    fn comprobar_barrido(
+        &self,
+        d: &Deposito,
+        hechos: &dyn Hechos,
+        tasa: u64,
+    ) -> Result<(PolicyLeaf, Vec<Hash48>, TxOut), PuenteError> {
+        let td = Parametros::bloques(self.params.t_d, &self.red);
+        let margen = u64::from(self.params.c_dep) + u64::from(MAX_REORG) + 1;
+        let compromiso = self.params.compromiso_deposito(&d.cuenta);
+        let esperada = TxOut::pay(Amount(d.valor), compromiso);
+        let confs = match hechos.sin_gastar(&d.origen) {
+            Some((o, c)) if o == esperada => c,
+            _ => return Err(PuenteError::DepositoAusente(texto(&d.origen))),
+        };
+        if confs == 0 {
+            return Err(PuenteError::FueraDePlazo(
+                texto(&d.origen),
+                "todavía no está en un bloque".into(),
+            ));
+        }
+        // § 5.3: no se empieza un barrido si faltan menos de C_dep + 21 bloques para que
+        // venza el reembolso.
+        if td.saturating_sub(u64::from(confs)) < margen {
+            return Err(PuenteError::FueraDePlazo(
+                texto(&d.origen),
+                "el reembolso vence antes de que el barrido quede firme".into(),
+            ));
+        }
+        let (hn, hr) = self.params.hojas_deposito(&d.cuenta);
+        let (_, prueba, _) = policy::tree2(&hn, &hr);
+        let w = testigo_de_relleno(&hn, &prueba);
+        let costo = (w.encoded_len().div_ceil(4) + 60) as u64;
+        let minimo = Self::minimo(costo, tasa);
+        if d.valor < minimo {
+            return Err(PuenteError::MontoChico {
+                monto: d.valor,
+                minimo,
+            });
+        }
+        Ok((hn, prueba, esperada))
+    }
+
     /// Propone el lote con las transacciones `txs` que además barre `barrer`, pagando `tasa`
     /// quanta por vbyte. No cambia nada: si se publica, el puente pasa a
     /// [`Propuesta::siguiente`].
@@ -665,8 +727,6 @@ impl Puente {
             Amount(self.vigente.1),
             self.params.compromiso_puente(),
         )];
-        let td = Parametros::bloques(self.params.t_d, &self.red);
-        let margen = u64::from(self.params.c_dep) + u64::from(MAX_REORG) + 1;
         // Repetidos primero: un depósito ya barrido, acreditado o dos veces en este lote.
         for (i, d) in barrer.iter().enumerate() {
             if self.barridos.contains_key(&d.origen)
@@ -677,38 +737,8 @@ impl Puente {
             }
         }
         for d in barrer {
-            let compromiso = self.params.compromiso_deposito(&d.cuenta);
-            let esperada = TxOut::pay(Amount(d.valor), compromiso);
-            let confs = match hechos.sin_gastar(&d.origen) {
-                Some((o, c)) if o == esperada => c,
-                _ => return Err(PuenteError::DepositoAusente(texto(&d.origen))),
-            };
-            if confs == 0 {
-                return Err(PuenteError::FueraDePlazo(
-                    texto(&d.origen),
-                    "todavía no está en un bloque".into(),
-                ));
-            }
-            // § 5.3: no se empieza un barrido si faltan menos de C_dep + 21 bloques para que
-            // venza el reembolso.
-            if td.saturating_sub(u64::from(confs)) < margen {
-                return Err(PuenteError::FueraDePlazo(
-                    texto(&d.origen),
-                    "el reembolso vence antes de que el barrido quede firme".into(),
-                ));
-            }
-            let (hn, hr) = self.params.hojas_deposito(&d.cuenta);
-            let (_, prueba, _) = policy::tree2(&hn, &hr);
-            let w = testigo_de_relleno(&hn, &prueba);
-            let costo = (w.encoded_len().div_ceil(4) + 60) as u64;
-            let minimo = Self::minimo(costo, tasa);
-            if d.valor < minimo {
-                return Err(PuenteError::MontoChico {
-                    monto: d.valor,
-                    minimo,
-                });
-            }
-            hojas.push((hn, prueba));
+            let (hoja, prueba, esperada) = self.comprobar_barrido(d, hechos, tasa)?;
+            hojas.push((hoja, prueba));
             gastadas.push(esperada);
         }
         let mut estado = self.estado.clone();
@@ -717,9 +747,8 @@ impl Puente {
             hechos,
         };
         let lote = Lote::armar(&mut estado, self.ultimo.as_ref(), txs, &vista)?;
-        for (destino, monto) in &lote.retiros {
-            let bytes = TxOut::pay(Amount(*monto), *destino).to_bytes().len() as u64;
-            let minimo = Self::minimo(bytes, tasa);
+        for (_, monto) in &lote.retiros {
+            let minimo = minimo_retiro(tasa);
             if *monto < minimo {
                 return Err(PuenteError::MontoChico {
                     monto: *monto,

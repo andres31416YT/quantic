@@ -21,6 +21,7 @@ members = [
     "cartera-web/nucleo",
     "cartera-web/servidor",
     "l2-federada",
+    "l2-servicio",
 ]
 
 [workspace.package]
