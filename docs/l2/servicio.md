@@ -12,6 +12,10 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
 
 1. **Recibe** transferencias y retiros firmados (`POST /tx`). Solo acepta los que valen sobre el
    estado del último lote más las pendientes, en orden. Los depósitos no se acreditan por la API.
+   Ese estado (el del último lote con las pendientes ya aplicadas) se guarda en memoria: una
+   transacción nueva se prueba solo a ella, con las mismas comprobaciones de firma, nonce y saldo.
+   Se recalcula desde cero al arrancar, al armar un lote y cuando cambia la punta de la cadena
+   (un bloque nuevo o una reorganización; se mira cada 2 s).
 2. **Registra depósitos** (`POST /deposito` con `{origen, cuenta}`): la salida tiene que estar en
    un bloque, en la dirección de depósito de esa cuenta, con margen para barrerla antes de que
    venza su reembolso, y por encima del mínimo de D5.
@@ -21,7 +25,12 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
    - aplica las pendientes (las que ya no valen quedan fuera; un lote nunca salta ninguna);
    - firma la transacción de lote con `k` llaves y la publica, con la raíz en la clase `0x0002`.
 4. **Guarda en disco** cada lote **antes** de mandarlo al nodo, además de las pendientes y los
-   depósitos registrados. Cada archivo se escribe en uno temporal, se sincroniza y se renombra.
+   depósitos registrados. Cada archivo se escribe en uno temporal, se sincroniza y se renombra,
+   salvo las pendientes: cada una se **añade** al registro `pendientes.reg` y se sincroniza antes
+   de responder «aceptada». El registro se reescribe entero al armar un lote y al arrancar. Cada
+   entrada lleva una marca, su largo y una suma de comprobación: si un corte dejó la última a
+   medias, se descarta (todavía no se había respondido); si hay daño antes del final, el servicio
+   no arranca y dice en qué byte. Un `pendientes.bin` de una versión anterior se lee una vez.
 5. **Al arrancar**, vuelve a aplicar los lotes guardados (`Puente::reaplicar`, con todas las
    comprobaciones salvo las 21 confirmaciones) y vuelve a mandar cualquier transacción de lote que
    no esté en un bloque ni en la mempool. Repite esto cada 10 s, por si una reorganización se
@@ -79,7 +88,22 @@ Ver [`l2-servicio/servicio.regtest.toml.example`](../../l2-servicio/servicio.reg
 - **reconstrucción:** un verificador sin la carpeta del servicio baja los 4 lotes por la API, los
   verifica contra su nodo con 21 confirmaciones y obtiene la misma raíz, la misma salida puente y
   la misma deuda;
-- límite de peticiones por IP: con 5 por minuto, la sexta recibe 429.
+- límite de peticiones por IP: con 5 por minuto, la sexta recibe 429;
+- **reorganización** entre 4 nodos (otra prueba del mismo archivo): el lote 2 se confirma en una
+  rama, una rama más larga lo deja fuera, y el servicio ve la punta nueva, recalcula las
+  pendientes y conserva el mismo estado; las reglas siguen igual (repetida y nonce usado, no; el
+  siguiente nonce, sí), el lote 2 vuelve a la mempool y se confirma, y el estado coincide con el
+  que reconstruye cualquiera desde lo publicado.
+
+En `src/pendientes.rs` y `src/disco.rs`:
+
+- en secuencias aleatorias (12 semillas, con lotes, pendientes que se caen, arranques, fallos
+  del disco), el estado en memoria es igual al recalculado desde cero, y acepta exactamente lo
+  mismo que el servicio de antes (aplicar todas las pendientes y después la nueva);
+- un corte a mitad de escritura del registro, en cualquier byte (o con ceros, o con la entrada
+  entera sin sus datos), no pierde ninguna transacción ya aceptada;
+- un daño antes del final (en la marca, el largo, los datos o la suma, o una entrada cortada con
+  otras detrás) detiene la lectura con un error que dice el byte.
 
 ## Lo que no hace
 

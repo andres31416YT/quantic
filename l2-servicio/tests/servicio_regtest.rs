@@ -3,7 +3,8 @@
 //!
 //! Depósito, barrido, acreditación, transferencias, retiro, un corte a mitad de camino (con
 //! transacciones pendientes y con un lote guardado que no llegó al nodo) y la reconstrucción del
-//! estado desde lo publicado.
+//! estado desde lo publicado. Aparte, una reorganización real entre 4 nodos con transacciones
+//! pendientes.
 //!
 //! Necesita `quanticd` ya compilado (`cargo test --workspace` lo hace; si no,
 //! `cargo build -p quantic-node`). Sin él falla: no se salta. Solo Unix: los secretos se leen de
@@ -28,7 +29,7 @@ use quantic_l2_federada::{
 };
 use quantic_l2_servicio::{CSP, MAX_CUERPO, METODOS, PorRpc, llave_de_prueba};
 use quantic_primitives::{Hash48, OutPoint};
-use quantic_testkit::red::{INTENTOS_PUERTO, Nodo, dice_puerto_ocupado, puerto_libre};
+use quantic_testkit::red::{INTENTOS_PUERTO, Nodo, Red, dice_puerto_ocupado, puerto_libre};
 use quantic_wallet::address;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -593,4 +594,136 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
         "{codigos:?}"
     );
     assert_eq!(codigos[6], StatusCode::TOO_MANY_REQUESTS, "{codigos:?}");
+}
+
+/// Una reorganización con transacciones pendientes: el lote 2 se confirma en una rama, otra
+/// rama más larga lo deja fuera, y el servicio (conectado a un nodo que cambia de rama) tiene
+/// que recalcular las pendientes y seguir con el estado correcto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn una_reorganizacion_deja_el_estado_correcto() {
+    let extra = format!(
+        "rpcauth = ['{}']\nrpcwhitelist = ['l2:{}']\ntxindex = true\n",
+        rpcauth("l2"),
+        METODOS.join(",")
+    );
+    let q = quanticd();
+    let red = Red::arrancar(q.to_str().unwrap(), "l2-reorg", &extra).await;
+    let todos = [0, 1, 2, 3];
+    let n = &red.nodos[0];
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cad = Cadena {
+        n,
+        cartera: c,
+        minero: minero.clone(),
+    };
+    red.minar(0, 110, &minero, &todos).await;
+    let p = params();
+    let fed = p.id();
+    let inicial = cad.pagar(p.compromiso_puente(), QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let dir = Carpeta::new("reorg");
+    let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+
+    // Depósito, barrido y acreditación, como en la prueba de punta a punta.
+    let origen = cad.pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let pide = json!({
+        "origen": format!("{}:{}", hex::encode(origen.txid.0), origen.vout),
+        "cuenta": hex::encode(id(201).0),
+    })
+    .to_string();
+    assert_eq!(s.post("/deposito", pide).await.0, StatusCode::OK);
+    assert_eq!(s.armar().await["lote"], 0);
+    red.minar(0, 30, &minero, &todos).await;
+    assert_eq!(s.armar().await["lote"], 1);
+    red.minar(0, 1, &minero, &todos).await;
+    let cuenta = |k: u8| format!("/cuenta/{}", hex::encode(id(k).0));
+    assert_eq!(s.ok(&cuenta(201)).await["saldo"], 3 * QTIC);
+
+    // Dos pendientes, y la red se parte.
+    for (a, nonce) in [(202, 0), (203, 1)] {
+        let (st, v) = s
+            .post("/tx", hx(&pago(201, a, QTIC / 2, nonce, &fed)))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+    }
+    red.partir().await;
+    // Rama de n0 y n1: el lote 2 (con las dos) se confirma, y entra otra pendiente.
+    let l2 = s.armar().await;
+    assert_eq!(l2["lote"], 2);
+    let txid2 = l2["txid"].as_str().unwrap().to_string();
+    red.minar(0, 1, &minero, &[0, 1]).await;
+    let t3 = pago(201, 202, 1_000, 2, &fed);
+    assert_eq!(s.post("/tx", hx(&t3)).await.0, StatusCode::OK);
+    let antes = s.ok("/estado").await;
+    assert_eq!(antes["pendientes"], 1);
+    // Rama de n2 y n3, más larga y sin el lote 2.
+    let ganadora = red.minar(2, 3, &minero, &[2, 3]).await;
+    red.unir().await;
+    red.esperar_punta(&todos, &ganadora).await;
+
+    // El servicio ve la punta nueva y recalcula las pendientes.
+    let log = dir.0.join("servicio.log");
+    let fin = Instant::now() + Duration::from_secs(60);
+    while !std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .contains(&format!("punta nueva {ganadora}"))
+    {
+        assert!(Instant::now() < fin, "el servicio no vio la reorganización");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let despues = s.ok("/estado").await;
+    for k in ["lote", "raiz_estado", "pendientes", "deuda"] {
+        assert_eq!(despues[k], antes[k], "{k}");
+    }
+    assert_eq!(s.ok(&cuenta(202)).await["saldo"], QTIC / 2);
+    // Las reglas siguen igual sobre el estado recalculado: la misma, otra vez, no; otra con
+    // el nonce 2, no; con el 3, sí.
+    assert_eq!(s.post("/tx", hx(&t3)).await.0, StatusCode::BAD_REQUEST);
+    let otra2 = pago(201, 203, 2_000, 2, &fed);
+    assert_eq!(s.post("/tx", hx(&otra2)).await.0, StatusCode::BAD_REQUEST);
+    let t4 = pago(201, 203, 2_000, 3, &fed);
+    assert_eq!(s.post("/tx", hx(&t4)).await.0, StatusCode::OK);
+
+    // El lote 2 volvió a la mempool (lo devuelve el nodo o lo republica el servicio) y se
+    // confirma en la rama nueva; el lote 3 lleva las dos pendientes.
+    let fin = Instant::now() + Duration::from_secs(60);
+    loop {
+        let v = n
+            .rpc("getrawtransaction", vec![json!(txid2), json!(true)])
+            .await;
+        if v["in_mempool"] == json!(true) {
+            break;
+        }
+        assert!(
+            Instant::now() < fin,
+            "el lote 2 no volvió a la mempool: {v}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    red.minar(0, 1, &minero, &todos).await;
+    assert_eq!(s.armar().await["lote"], 3);
+    red.minar(0, 1, &minero, &todos).await;
+    assert_eq!(s.ok(&cuenta(202)).await["saldo"], QTIC / 2 + 1_000);
+    assert_eq!(s.ok(&cuenta(203)).await["saldo"], QTIC / 2 + 2_000);
+    assert_eq!(
+        s.ok(&cuenta(201)).await["saldo"],
+        3 * QTIC - QTIC - 1_000 - 2_000 - 4 * 1_000
+    );
+    assert_eq!(s.ok("/estado").await["pendientes"], 0);
+
+    // Y coincide con lo que reconstruye cualquiera desde lo publicado.
+    let h = PorRpc(&n.rpc);
+    let mut v = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
+    for k in 0..=3 {
+        let l = s.ok(&format!("/lote/{k}")).await;
+        let b = hex::decode(l["hex"].as_str().unwrap()).unwrap();
+        v.reaplicar(&codigo::publicacion_de_bytes(&b).unwrap(), &h)
+            .unwrap();
+    }
+    assert_eq!(
+        s.ok("/estado").await["raiz_estado"],
+        hex::encode(v.estado().raiz().0)
+    );
 }
