@@ -1,0 +1,28 @@
+[package]
+name = "quantic-medicion"
+description = "Carga y medición para la tesis (fuera del nodo): genera transacciones firmadas de 1 entrada y mide la verificación de un bloque"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "quantic-medicion"
+path = "src/main.rs"
+
+[dependencies]
+quantic-cli.workspace = true
+quantic-consensus.workspace = true
+quantic-crypto.workspace = true
+quantic-primitives.workspace = true
+quantic-script.workspace = true
+quantic-wallet.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
