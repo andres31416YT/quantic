@@ -786,6 +786,14 @@ impl Puente {
                 pide: CONFIRMACIONES_MIN,
             });
         }
+        self.reaplicar(p, hechos)
+    }
+
+    /// Lo mismo que [`Self::verificar`], pero sin pedir confirmaciones a la transacción de
+    /// lote: es para que la federación vuelva a cargar sus propias publicaciones (por ejemplo,
+    /// al arrancar después de un corte), aunque la última todavía no esté en un bloque. Todo lo
+    /// demás se comprueba igual.
+    pub fn reaplicar(&mut self, p: &Publicacion, hechos: &dyn Hechos) -> Result<(), PuenteError> {
         self.comprobar_creditos(&p.lote.txs)?;
         let mut estado = self.estado.clone();
         let vista = Vista {
