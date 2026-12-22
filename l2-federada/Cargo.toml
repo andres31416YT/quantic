@@ -1,6 +1,6 @@
 [package]
 name = "quantic-l2-federada"
-description = "Prototipo de la L2 federada (docs/l2/federada.md): estado en memoria, transferencias, lotes y raíces. Sin puente, sin fondos y sin red"
+description = "Prototipo de la L2 federada (docs/l2/federada.md): estado, transferencias, lotes, raíces y el puente con la cadena base (solo regtest y testnet)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,14 +8,20 @@ license.workspace = true
 publish = false
 
 [dependencies]
+quantic-consensus.workspace = true
 quantic-crypto.workspace = true
 quantic-primitives.workspace = true
+quantic-script.workspace = true
+quantic-wallet.workspace = true
+hex.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-quantic-consensus.workspace = true
-hex.workspace = true
+quantic-cli.workspace = true
+quantic-testkit.workspace = true
+anyhow.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

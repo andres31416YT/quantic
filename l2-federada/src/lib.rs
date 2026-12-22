@@ -12,6 +12,7 @@
 pub mod estado;
 pub mod lote;
 pub mod merkle;
+pub mod puente;
 pub mod tx;
 
 pub use estado::{
