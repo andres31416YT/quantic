@@ -3237,12 +3237,18 @@ dependencies = [
 name = "quantic-l2-federada"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "hex",
+ "quantic-cli",
  "quantic-consensus",
  "quantic-crypto",
  "quantic-primitives",
+ "quantic-script",
+ "quantic-testkit",
+ "quantic-wallet",
  "serde_json",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

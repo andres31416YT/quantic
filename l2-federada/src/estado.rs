@@ -136,6 +136,16 @@ impl Estado {
         self.cuentas.values().map(|c| u128::from(c.saldo)).sum()
     }
 
+    /// Cuentas con saldo o nonce, ordenadas por id.
+    pub fn cuentas(&self) -> impl Iterator<Item = (&Hash48, &Cuenta)> {
+        self.cuentas.iter()
+    }
+
+    /// ¿Ya se acreditó el depósito `o`?
+    pub fn acreditado(&self, o: &OutPoint) -> bool {
+        self.depositos.contains(&(o.txid, o.vout))
+    }
+
     /// Raíz del estado: configuración, cuentas por id y depósitos por outpoint. Las cuentas
     /// vacías no están.
     pub fn raiz(&self) -> Hash48 {
