@@ -11,7 +11,7 @@ ip_de_cabecera = false
 peticiones_por_minuto = 120          # por IP; una página hace hasta ~25 consultas al nodo
 
 # Nodo: en esta máquina o por un túnel SSH. Usuario de rpcauth propio, con rpcwhitelist:
-#   rpcwhitelist = ["explorador:getblockchaininfo,getmempoolinfo,getindexinfo,getblockhash,getblockheader,getblock,getrawtransaction"]
+#   rpcwhitelist = ["explorador:getblockchaininfo,getmempoolinfo,getindexinfo,getblockhash,getblockheader,getblock,getrawtransaction,getaddressbalance,getaddresstxids"]
 # Sin esa lista, o con un método de más, el explorador no arranca.
 rpc                    = "http://127.0.0.1:19734"
 rpc_usuario            = "explorador"

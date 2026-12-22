@@ -14,7 +14,11 @@ use axum::{
 };
 use quantic_consensus::{ChainParams, Network, emission::subsidy};
 use quantic_crypto::ids;
-use quantic_primitives::{Block, Decodable, Encodable, Hash48, Transaction};
+use quantic_primitives::{
+    Block, Decodable, Encodable, Hash48, Transaction,
+    tx::{COMPROMISO_L2_BYTES, EXT_COMPROMISO_L2},
+};
+use quantic_wallet::address;
 use quantic_web::Visitantes;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +38,10 @@ pub const ULTIMOS: u64 = 10;
 pub const MAX_PREVIAS: usize = 25;
 /// Entradas o salidas que se listan de una transacción; las demás solo se cuentan.
 pub const MAX_FILAS: usize = 200;
+/// Bloques que se revisan en cada página de compromisos L2 (no hay un índice: se leen enteros).
+pub const BLOQUES_L2: u64 = 20;
+/// Largo máximo de una dirección (las de Quantic miden unos 85 caracteres).
+pub const MAX_DIRECCION: usize = 120;
 /// Largo máximo de lo que se escribe en el buscador.
 pub const MAX_BUSQUEDA: usize = 200;
 /// Plazo de una página entera, con todas sus consultas.
@@ -191,6 +199,34 @@ pub async fn altura(
         ir_a_altura(&s, n).await
     })
     .await
+}
+
+/// `GET /direccion/{dirección}?pagina=N`
+pub async fn direccion(
+    State(s): State<Arc<Estado>>,
+    ConnectInfo(par): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
+    Path(d): Path<String>,
+    Query(p): Query<ParamBloque>,
+) -> Response {
+    s.atender(par, &h, pagina_direccion(&s, &d, p.pagina.as_deref()))
+        .await
+}
+
+/// Parámetros de la página de compromisos L2.
+#[derive(Deserialize)]
+pub struct ParamL2 {
+    hasta: Option<String>,
+}
+
+/// `GET /l2?hasta=altura`
+pub async fn l2(
+    State(s): State<Arc<Estado>>,
+    ConnectInfo(par): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
+    Query(p): Query<ParamL2>,
+) -> Response {
+    s.atender(par, &h, pagina_l2(&s, p.hasta.as_deref())).await
 }
 
 /// Parámetros de la página de una transacción.
@@ -566,23 +602,24 @@ async fn pagina_bloque(s: &Estado, hash: &str, pagina: Option<&str>) -> Salida {
         );
     }
     c += "</tbody>\n</table>\n";
-    c += &navegacion(&hash, pedida, paginas);
+    c += &navegacion(&format!("/bloque/{hash}"), pedida, paginas);
     Ok(Respuesta::Pagina(format!("Bloque {}", miles(altura)), c))
 }
 
-fn navegacion(hash: &str, pedida: usize, paginas: usize) -> String {
+/// Enlaces a la página anterior y a la siguiente de `base` (una ruta de este sitio).
+fn navegacion(base: &str, pedida: usize, paginas: usize) -> String {
     let mut n = String::from("<nav class=\"paginas\">");
     if pedida > 1 {
         n += &format!(
-            "<a href=\"/bloque/{}?pagina={}\">← Anterior</a> ",
-            e(hash),
+            "<a href=\"{}?pagina={}\">← Anterior</a> ",
+            e(base),
             pedida - 1
         );
     }
     if pedida < paginas {
         n += &format!(
-            "<a href=\"/bloque/{}?pagina={}\">Siguiente →</a>",
-            e(hash),
+            "<a href=\"{}?pagina={}\">Siguiente →</a>",
+            e(base),
             pedida + 1
         );
     }
@@ -795,9 +832,10 @@ async fn pagina_tx(s: &Estado, txid: &str, en: Option<&str>) -> Salida {
                 e(&o.commitment.to_string())
             )
         } else {
-            let d = quantic_wallet::address::encode(s.params.hrp, &o.commitment)
-                .unwrap_or_else(|| o.commitment.to_string());
-            format!("<span class=\"h\">{}</span>", e(&d))
+            match address::encode(s.params.hrp, &o.commitment) {
+                Some(d) => html::direccion(&d),
+                None => format!("<span class=\"h\">{}</span>", e(&o.commitment.to_string())),
+            }
         };
         c += &format!(
             "<tr><td>{n}</td><td>{}</td><td>{destino}</td></tr>\n",
@@ -854,8 +892,169 @@ async fn busqueda(s: &Estado, q: &str) -> Salida {
             Err(f) => Err(f.into()),
         };
     }
+    if q.len() <= MAX_DIRECCION && address::decode(s.params.hrp, q).is_some() {
+        return Ok(Respuesta::Ir(format!("/direccion/{q}")));
+    }
+    if let Some(r) = otra_red(s, q) {
+        return Err(Problema::Invalido(format!(
+            "Esa dirección es de {r}, y este explorador es de {}.",
+            s.red()
+        )));
+    }
     Err(Problema::Invalido(format!(
-        "«{q}» no es una altura, un hash de bloque ni un txid. Un hash o un txid tiene 96 \
-         caracteres hexadecimales."
+        "«{q}» no es una altura, un hash de bloque, un txid ni una dirección. Un hash o un txid \
+         tiene 96 caracteres hexadecimales."
     )))
+}
+
+/// Si `d` es una dirección válida de otra red, cuál.
+fn otra_red(s: &Estado, d: &str) -> Option<&'static str> {
+    [Network::Mainnet, Network::Testnet, Network::Regtest]
+        .into_iter()
+        .filter(|n| *n != s.params.network)
+        .find(|n| address::decode(ChainParams::for_network(*n).hrp, d).is_some())
+        .map(Network::name)
+}
+
+async fn pagina_direccion(s: &Estado, d: &str, pagina: Option<&str>) -> Salida {
+    if d.len() > MAX_DIRECCION || address::decode(s.params.hrp, d).is_none() {
+        return Err(Problema::Invalido(match otra_red(s, d) {
+            Some(r) => format!(
+                "Esa dirección es de {r}, y este explorador es de {}.",
+                s.red()
+            ),
+            None => "No es una dirección válida de esta red.".into(),
+        }));
+    }
+    let pedida = match pagina {
+        None => 1,
+        Some(t) => datos::es_altura(t)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| Problema::Invalido("Número de página no válido.".into()))?,
+    };
+    let mut c = String::from("<table class=\"datos\">\n");
+    c += &html::fila("Dirección", &format!("<span class=\"h\">{}</span>", e(d)));
+    let idx = s.nodo.llamar("getindexinfo", vec![]).await?;
+    if idx.get("addrindex").is_none() {
+        c += "</table>\n<p class=\"aviso\" role=\"note\"><strong>Este nodo no tiene índice de \
+              direcciones (addrindex)</strong>, así que no puede dar el saldo ni el historial de \
+              una dirección. Quien administra el explorador puede encenderlo en el nodo con \
+              <code>addrindex = true</code>.</p>\n";
+        return Ok(Respuesta::Pagina("Dirección".into(), c));
+    }
+    let saldo = s.nodo.llamar("getaddressbalance", vec![json!([d])]).await?;
+    let lista = s.nodo.llamar("getaddresstxids", vec![json!([d])]).await?;
+    let mut txids: Vec<String> = lista
+        .as_array()
+        .ok_or(Problema::SinNodo)?
+        .iter()
+        .map(hash_del_nodo)
+        .collect::<Result<_, _>>()?;
+    // Lo más reciente primero.
+    txids.reverse();
+    let (desde, hasta, paginas) = datos::pagina(txids.len(), POR_PAGINA, pedida)
+        .ok_or_else(|| Problema::NoEncontrado("Esa dirección no tiene esa página.".into()))?;
+    let monto = |k: &str| {
+        saldo[k]
+            .as_u64()
+            .map_or_else(|| "—".into(), |q| e(&html::qtic(q)))
+    };
+    c += &html::fila("Saldo confirmado", &monto("balance"));
+    c += &html::fila("De él, coinbase sin madurar", &monto("immature"));
+    c += &html::fila("Total recibido", &monto("received"));
+    c += &html::fila("Transacciones", &miles(txids.len() as u64));
+    c += &html::fila("Hasta la altura", &num(&saldo["height"]));
+    c += "</table>\n<p class=\"nota\">Solo lo confirmado en la cadena activa: lo que está en la \
+          mempool todavía no cuenta.</p>\n";
+    c += &format!(
+        "<h2>Historial</h2>\n<p>Página {pedida} de {paginas}, lo más reciente primero.</p>\n\
+         <table class=\"lista\">\n<thead><tr><th>Txid</th></tr></thead>\n<tbody>\n"
+    );
+    for t in &txids[desde..hasta] {
+        c += &format!("<tr><td>{}</td></tr>\n", html::tx(t, None));
+    }
+    c += "</tbody>\n</table>\n";
+    c += &navegacion(&format!("/direccion/{d}"), pedida, paginas);
+    Ok(Respuesta::Pagina("Dirección".into(), c))
+}
+
+async fn pagina_l2(s: &Estado, hasta: Option<&str>) -> Salida {
+    let info = s.nodo.llamar("getblockchaininfo", vec![]).await?;
+    let Some(punta) = info["blocks"].as_u64() else {
+        return Ok(Respuesta::Pagina(
+            "Compromisos L2".into(),
+            "<p>La red no tiene bloques todavía.</p>\n".into(),
+        ));
+    };
+    let hasta = match hasta {
+        None => punta,
+        Some(t) => datos::es_altura(t)
+            .ok_or_else(|| Problema::Invalido("Una altura es un número entero, sin signo.".into()))?
+            .min(punta),
+    };
+    let desde = hasta.saturating_sub(BLOQUES_L2 - 1);
+    let mut filas = String::new();
+    for h in (desde..=hasta).rev() {
+        // Si una reorganización acorta la cadena en medio, esa altura ya no está.
+        let hash = match s.nodo.llamar("getblockhash", vec![json!(h)]).await {
+            Ok(v) => hash_del_nodo(&v)?,
+            Err(Fallo::Rechazo(_)) => continue,
+            Err(f) => return Err(f.into()),
+        };
+        let crudo = s
+            .nodo
+            .llamar("getblock", vec![json!(hash), json!(0)])
+            .await?;
+        let b = crudo
+            .as_str()
+            .and_then(|x| hex::decode(x).ok())
+            .and_then(|x| Block::from_bytes(&x).ok())
+            .ok_or(Problema::SinNodo)?;
+        for t in &b.txs {
+            for x in t.extensions.iter().filter(|x| x.kind == EXT_COMPROMISO_L2) {
+                let raiz = if x.data.len() == COMPROMISO_L2_BYTES {
+                    format!("<span class=\"h\">{}</span>", e(&hex::encode(&x.data)))
+                } else {
+                    format!(
+                        "largo no estándar ({} bytes): no es un compromiso válido",
+                        x.data.len()
+                    )
+                };
+                filas += &format!(
+                    "<tr><td><a href=\"/altura/{h}\">{}</a></td><td>{raiz}</td><td>{}</td>\
+                     <td>{}</td></tr>\n",
+                    miles(h),
+                    html::bloque(&hash),
+                    html::tx(&ids::txid(t).to_string(), Some(&hash)),
+                );
+            }
+        }
+    }
+    let mut c = String::from(
+        "<p class=\"aviso\" role=\"note\">Una L2 publica aquí la raíz de cada lote, en una \
+         extensión de clase 0x0002 (QIP-0003). <strong>El explorador solo ve esa raíz</strong>: \
+         no ve las transacciones de la L2 ni puede saber si el lote es válido. El consenso de \
+         Quantic tampoco lo comprueba.</p>\n",
+    );
+    c += &format!("<h2>Bloques {} a {}</h2>\n", miles(desde), miles(hasta));
+    if filas.is_empty() {
+        c += "<p>Ningún compromiso L2 en estos bloques.</p>\n";
+    } else {
+        c += "<table class=\"lista\">\n<thead><tr><th>Altura</th><th>Raíz publicada</th>\
+              <th>Bloque</th><th>Transacción</th></tr></thead>\n<tbody>\n";
+        c += &filas;
+        c += "</tbody>\n</table>\n";
+    }
+    c += "<nav class=\"paginas\">";
+    if hasta < punta {
+        c += &format!(
+            "<a href=\"/l2?hasta={}\">← Más recientes</a> ",
+            hasta.saturating_add(BLOQUES_L2).min(punta)
+        );
+    }
+    if desde > 0 {
+        c += &format!("<a href=\"/l2?hasta={}\">Anteriores →</a>", desde - 1);
+    }
+    c += "</nav>\n";
+    Ok(Respuesta::Pagina("Compromisos L2".into(), c))
 }

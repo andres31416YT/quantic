@@ -21,7 +21,9 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 
 pub use nodo::METODOS;
-pub use paginas::{MAX_BUSQUEDA, MAX_FILAS, MAX_PREVIAS, POR_PAGINA, ULTIMOS};
+pub use paginas::{
+    BLOQUES_L2, MAX_BUSQUEDA, MAX_DIRECCION, MAX_FILAS, MAX_PREVIAS, POR_PAGINA, ULTIMOS,
+};
 
 /// Páginas que se arman a la vez; con todas ocupadas, 503 sin esperar.
 const A_LA_VEZ: usize = 8;
@@ -84,6 +86,8 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         .route("/bloque/{hash}", get(paginas::bloque))
         .route("/altura/{n}", get(paginas::altura))
         .route("/tx/{txid}", get(paginas::tx))
+        .route("/direccion/{direccion}", get(paginas::direccion))
+        .route("/l2", get(paginas::l2))
         .route("/buscar", get(paginas::buscar))
         .route("/estilo.css", get(paginas::estilo))
         .fallback(paginas::otra)

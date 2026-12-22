@@ -53,6 +53,11 @@ pub fn tx(txid: &str, en: Option<&str>) -> String {
     }
 }
 
+/// Enlace a una dirección.
+pub fn direccion(d: &str) -> String {
+    format!("<a class=\"h\" href=\"/direccion/{0}\">{0}</a>", e(d))
+}
+
 /// Una fila de una tabla de dos columnas. `valor` ya es HTML.
 pub fn fila(nombre: &str, valor: &str) -> String {
     format!(
@@ -80,6 +85,7 @@ pub fn pagina(red: &str, aviso: bool, titulo: &str, cuerpo: &str) -> String {
          <title>{titulo} · Explorador de Quantic ({red})</title>\n\
          <link rel=\"stylesheet\" href=\"/estilo.css\">\n</head>\n<body>\n<header>\n\
          <a class=\"marca\" href=\"/\">Explorador de Quantic</a> <span class=\"red\">{red}</span>\n\
+         <a href=\"/l2\">Compromisos L2</a>\n\
          <form action=\"/buscar\" method=\"get\" role=\"search\">\n\
          <label for=\"q\">Buscar</label>\n\
          <input id=\"q\" name=\"q\" maxlength=\"200\" autocomplete=\"off\" spellcheck=\"false\" \
@@ -123,6 +129,7 @@ mod tests {
             bloque(MALO),
             tx(MALO, Some(MALO)),
             tx(MALO, None),
+            direccion(MALO),
             fila(MALO, ""),
         ] {
             assert!(!t.contains("<script>") && !t.contains("\"><img"), "{t}");
