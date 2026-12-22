@@ -462,6 +462,15 @@ pub struct Link {
     pub close: Arc<Notify>,
 }
 
+/// Activa `TCP_NODELAY` en una conexión P2P, entrante o saliente: cada trama sale en cuanto se
+/// escribe, sin esperar el ACK de la anterior (Nagle). No cambia lo que se manda. Si el sistema
+/// no lo permite, se sigue con la conexión como estaba y queda en el registro.
+pub fn sin_nagle(s: &tokio::net::TcpStream, addr: SocketAddr) {
+    if let Err(e) = s.set_nodelay(true) {
+        debug!(%addr, "no se pudo activar TCP_NODELAY: {e}");
+    }
+}
+
 /// Ejecuta una conexión hasta que se corte.
 pub async fn run_peer<S>(
     stream: S,
@@ -613,6 +622,23 @@ where
             },
             _ = tick.tick() => pending = fsm.on_tick(origin.elapsed()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_nodelay {
+    #![allow(clippy::unwrap_used)]
+
+    #[tokio::test]
+    async fn sin_nagle_activa_tcp_nodelay() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (saliente, entrante) = tokio::join!(tokio::net::TcpStream::connect(addr), l.accept());
+        let (saliente, (entrante, de)) = (saliente.unwrap(), entrante.unwrap());
+        assert!(!saliente.nodelay().unwrap() && !entrante.nodelay().unwrap());
+        super::sin_nagle(&saliente, addr);
+        super::sin_nagle(&entrante, de);
+        assert!(saliente.nodelay().unwrap() && entrante.nodelay().unwrap());
     }
 }
 

@@ -609,6 +609,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **P2P: `TCP_NODELAY` y una sola escritura por trama.** Las conexiones entrantes y salientes
+  activan `TCP_NODELAY`, y cada trama cifrada sale en una sola escritura: el largo cifrado y el
+  cuerpo, los mismos bytes en el mismo orden y con los mismos nonces. Antes salía en dos, y la
+  segunda podía esperar unos 40 ms al ACK de la primera (Nagle con ACK diferido). No cambian el
+  formato, el cifrado, los nonces ni los límites. Una prueba compara los bytes con los de siempre
+  y falla con las dos escrituras de antes. Lo encontró la medición de #129.
 - **Textos desactualizados (solo documentación).** `parametros-lanzamiento.md` pedía para testnet 3
   semillas DNS y 6 fijas; el código exige 1 y 3 (ADR 0008). El generador (`tabla-parametros`) ahora
   lee los mínimos de `lanzamiento::minimos_semillas` en vez de tenerlos escritos, y la tabla se
