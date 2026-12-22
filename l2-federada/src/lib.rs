@@ -15,7 +15,8 @@ pub mod merkle;
 pub mod tx;
 
 pub use estado::{
-    CONFIRMACIONES_MIN, CadenaBase, ConfigError, Configuracion, Cuenta, Estado, MAX_REORG,
+    CONFIRMACIONES_DEPOSITO, CONFIRMACIONES_MIN, CadenaBase, ConfigError, Configuracion, Cuenta,
+    Estado, MAX_REORG,
 };
 pub use lote::{EncabezadoLote, Lote, LoteError};
 pub use tx::{Firmada, Tx, TxError};

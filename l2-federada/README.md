@@ -10,8 +10,8 @@ Prototipo de la L2 federada de [`docs/l2/federada.md`](../docs/l2/federada.md). 
   comprueba con los vectores de `spec/vectors/lote_l2.json`.
 
 - **Depósitos (D4):** un depósito se acredita solo si su barrido tiene las confirmaciones que pide la
-  configuración, y nunca menos de 21, una más que la reorganización máxima del consenso. Así, un
-  depósito acreditado ya no se puede reembolsar. La vista de la cadena base llega por el trait
+  configuración (lo decidido son 30, D4), y nunca menos de 21, una más que la reorganización
+  máxima del consenso. Así, un depósito acreditado ya no se puede reembolsar. La vista de la cadena base llega por el trait
   `CadenaBase`; en las pruebas es una tabla en memoria.
 
 **Qué no tiene, a propósito:** puente con la cadena base, fondos reales, servicio en red, persistencia

@@ -6,20 +6,20 @@ use std::collections::HashMap;
 
 use quantic_crypto::{hybrid, mldsa, schnorr};
 use quantic_l2_federada::{
-    CONFIRMACIONES_MIN, CadenaBase, ConfigError, Configuracion, Cuenta, EncabezadoLote, Estado,
-    Firmada, Lote, LoteError, MAX_REORG, Tx, TxError, tx::id_de,
+    CONFIRMACIONES_DEPOSITO, CONFIRMACIONES_MIN, CadenaBase, ConfigError, Configuracion, Cuenta,
+    EncabezadoLote, Estado, Firmada, Lote, LoteError, MAX_REORG, Tx, TxError, tx::id_de,
 };
 use quantic_primitives::{Hash48, OutPoint};
 
 const FED: Hash48 = Hash48([0xFE; 48]);
 const TARIFAS: Hash48 = Hash48([0x7A; 48]);
 
-/// Cadena base en la que todo depósito ya está barrido con 30 confirmaciones.
+/// Cadena base en la que todo depósito ya está barrido con las confirmaciones decididas.
 struct Firme;
 
 impl CadenaBase for Firme {
     fn confirmaciones_del_barrido(&self, _: &OutPoint) -> Option<u32> {
-        Some(30)
+        Some(CONFIRMACIONES_DEPOSITO)
     }
 }
 
@@ -49,7 +49,7 @@ fn estado() -> Estado {
         miembros: (100..103).map(id).collect(),
         k: 2,
         cuenta_tarifas: TARIFAS,
-        confirmaciones_deposito: 30,
+        confirmaciones_deposito: CONFIRMACIONES_DEPOSITO,
     })
     .unwrap()
 }
@@ -494,7 +494,7 @@ fn una_transaccion_que_falla_a_medias_no_deja_rastro() {
 /// reembolsar. Sin barrido o con pocas confirmaciones, se rechaza y el estado no cambia.
 #[test]
 fn un_deposito_solo_se_acredita_con_el_barrido_firme() {
-    let base = estado(); // pide 30 confirmaciones
+    let base = estado(); // pide CONFIRMACIONES_DEPOSITO = 30
     let origen = (Hash48([5; 48]), 0);
     for (tiene, vale) in [
         (None, false),
@@ -503,7 +503,7 @@ fn un_deposito_solo_se_acredita_con_el_barrido_firme() {
         (Some(MAX_REORG), false),
         (Some(CONFIRMACIONES_MIN), false), // el mínimo absoluto no alcanza si la config pide 30
         (Some(29), false),
-        (Some(30), true),
+        (Some(CONFIRMACIONES_DEPOSITO), true),
         (Some(500), true),
     ] {
         let cadena = Tabla(tiene.map(|c| (origen, c)).into_iter().collect());
@@ -517,7 +517,7 @@ fn un_deposito_solo_se_acredita_con_el_barrido_firme() {
                 r,
                 Err(TxError::DepositoSinFirmeza {
                     tiene,
-                    necesita: 30
+                    necesita: CONFIRMACIONES_DEPOSITO
                 }),
                 "{tiene:?}"
             );
@@ -575,6 +575,8 @@ fn el_minimo_sigue_a_la_reorganizacion_maxima_del_consenso() {
         assert_eq!(u64::from(MAX_REORG), p.max_reorg_depth);
     }
     assert_eq!(CONFIRMACIONES_MIN, MAX_REORG + 1);
+    // Lo decidido (D4): 30, más que el mínimo.
+    assert_eq!(CONFIRMACIONES_DEPOSITO, 30);
 }
 
 /// Cada verificador mira su propia cadena: si en ella el barrido todavía es reciente (por
@@ -591,7 +593,7 @@ fn el_verificador_comprueba_el_barrido_en_su_cadena() {
             0,
             TxError::DepositoSinFirmeza {
                 tiene: Some(3),
-                necesita: 30
+                necesita: CONFIRMACIONES_DEPOSITO
             }
         ))
     );

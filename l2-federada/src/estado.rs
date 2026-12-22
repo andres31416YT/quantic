@@ -20,6 +20,10 @@ pub const MAX_REORG: u32 = 20;
 /// acepta (`docs/l2/federada.md` § 5.3).
 pub const CONFIRMACIONES_MIN: u32 = MAX_REORG + 1;
 
+/// Confirmaciones de depósito decididas (D4): el mínimo más un margen. Es la que usan las
+/// pruebas; una configuración puede pedir más, nunca menos de [`CONFIRMACIONES_MIN`].
+pub const CONFIRMACIONES_DEPOSITO: u32 = 30;
+
 /// Lo que la L2 necesita saber de la cadena base. Sin puente, en las pruebas es una tabla.
 pub trait CadenaBase {
     /// Confirmaciones de la transacción de lote que gastó (barrió) `origen` hacia el puente, si
@@ -64,7 +68,7 @@ pub struct Configuracion {
     /// Cuenta que cobra las tarifas.
     pub cuenta_tarifas: Hash48,
     /// Confirmaciones que tiene que tener el barrido de un depósito para acreditarlo; al menos
-    /// [`CONFIRMACIONES_MIN`]. El diseño recomienda 30.
+    /// [`CONFIRMACIONES_MIN`]. Lo decidido es [`CONFIRMACIONES_DEPOSITO`].
     pub confirmaciones_deposito: u32,
 }
 
