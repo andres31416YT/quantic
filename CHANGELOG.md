@@ -35,7 +35,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ### Añadido
 - **Borrador del programa de recompensas por fallos de seguridad** (`docs/recompensas.md`).
   **No está activo, no promete pagos y no está publicado en ninguna plataforma**; los montos quedan
-  `PENDIENTE(usuario)`. Tiene alcance, cuatro niveles de gravedad con ejemplos de Quantic, lo que
+  `PENDIENTE(usuario)`. Tiene alcance, cuatro niveles de gravedad con ejemplos de Quantic (robar
+  fondos de la L2 con menos de `k` firmas es Crítica, aunque la L2 sea una herramienta de testnet), lo que
   queda fuera, reglas para investigar solo en regtest sin dañar a nadie y plazos. Coincide con
   `SECURITY.md` (canal privado, 72 h, 90 días), que manda si algo difiere. Solo documentación.
 - **Explorador: direcciones y compromisos de la L2** ([`docs/explorador.md`](docs/explorador.md)).

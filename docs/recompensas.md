@@ -42,7 +42,7 @@ Y el código de este repositorio, en `main`:
 | Cartera y CLI | `crates/quantic-wallet`, `crates/quantic-cli` | Llaves, derivación, firma |
 | Custodios de checkpoints | `crates/quantic-ckp` | Firma sin conexión 5 de 7 |
 | Seeder | `crates/quantic-seeder` | |
-| Herramientas de testnet y regtest | `faucet/`, `cartera-web/`, `explorador/`, `l2-federada/`, `l2-servicio/` | Gravedad máxima **Alta** (§ 4), salvo que el fallo alcance también al nodo o al consenso |
+| Herramientas de testnet y regtest | `faucet/`, `cartera-web/`, `explorador/`, `l2-federada/`, `l2-servicio/` | Gravedad máxima **Alta** (§ 4), con dos excepciones que son **Crítica**: que el fallo alcance también al nodo o al consenso, o que permita robar fondos de la L2 (del puente o de un depósito) con menos de `k` firmas de la federación |
 
 ### 3.2 Queda fuera
 
@@ -78,7 +78,7 @@ marcha y lo que cueste explotarlo.
 
 | Nivel | Qué es | Ejemplos en Quantic | Monto |
 |---|---|---|---|
-| **Crítica** | Robo, inflación o división de consenso; ejecución de código a distancia | Un bloque que unos nodos aceptan y otros no; crear QTIC fuera de la emisión (C17) o quemar menos de lo debido (C10); gastar una hoja 0x01 con una sola de las dos firmas (Schnorr o ML-DSA-87) o una hoja 0x03 con menos de `k` firmas; una firma ML-DSA que acepte una sola de las dos librerías y pase igual; saltarse el commit-reveal (C13), el tope de reorganización de 20 bloques (C16) o los checkpoints 5 de 7 (C15); hacer que un nodo marque inválido para siempre un bloque honesto; ejecutar código en el nodo desde la red o el RPC; sacar llaves de la cartera | `PENDIENTE(usuario)` |
+| **Crítica** | Robo, inflación o división de consenso; ejecución de código a distancia | Un bloque que unos nodos aceptan y otros no; crear QTIC fuera de la emisión (C17) o quemar menos de lo debido (C10); gastar una hoja 0x01 con una sola de las dos firmas (Schnorr o ML-DSA-87) o una hoja 0x03 con menos de `k` firmas; una firma ML-DSA que acepte una sola de las dos librerías y pase igual; saltarse el commit-reveal (C13), el tope de reorganización de 20 bloques (C16) o los checkpoints 5 de 7 (C15); hacer que un nodo marque inválido para siempre un bloque honesto; robar fondos de la L2 federada (del puente o de un depósito, con `l2-federada` o `l2-servicio`) con menos de `k` firmas de la federación, por ejemplo 10 de 15; ejecutar código en el nodo desde la red o el RPC; sacar llaves de la cartera | `PENDIENTE(usuario)` |
 | **Alta** | Tumbar nodos con poco costo, romper el transporte P2P o filtrar secretos | Un mensaje P2P o un bloque que haga entrar en pánico al nodo o le agote la memoria; descifrar o suplantar el transporte (X25519 + ML-KEM-1024); aislar un nodo (eclipse) con pocos recursos pese a los ≥ 10 salientes y la diversidad /16; que el explorador mande sus credenciales del RPC al navegador; que la cartera web saque llaves del navegador; acreditar dos veces un depósito en la L2 | `PENDIENTE(usuario)` |
 | **Media** | Degradar el servicio o saltarse una defensa sin llegar a lo anterior | Saltarse los límites por par de anuncios o de mensajes; llenar el mempool o el disco a un costo menor que la tarifa; que el RPC acepte métodos fuera de `rpcwhitelist`; XSS en el explorador que la CSP no frene | `PENDIENTE(usuario)` |
 | **Baja** | Endurecimiento o fugas menores | Mensajes de error que revelan rutas o versiones; un límite que se puede afinar sin impacto demostrado; registros que guardan más de lo necesario | `PENDIENTE(usuario)` |
