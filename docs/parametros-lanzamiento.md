@@ -59,7 +59,7 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Varias salientes por /16 | no (máx. 2) | solo regtest | fijo |
 | Umbral de checkpoints | 5 de 7, cada 30 bloques, validez 262800 bloques | S4, `checkpoints.md` | fijo |
 | Custodios de checkpoints | 0 de 7 | S4, ceremonia §3.3 | `PENDIENTE(usuario)` |
-| Semillas | 0 DNS, 0 fijas (mín. 3 y 6) | plan de infraestructura | `PENDIENTE(usuario)` |
+| Semillas | 0 DNS, 0 fijas (mín. 1 y 3) | plan de infraestructura | `PENDIENTE(usuario)` |
 | Hora del génesis | — | ceremonia §3.3 | `PENDIENTE(usuario)` |
 | Mensaje del génesis | — | ceremonia §3.3 | `PENDIENTE(usuario)` |
 | Id del génesis | — | calculado en la ceremonia | `PENDIENTE(usuario)` |
