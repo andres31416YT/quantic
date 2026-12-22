@@ -1,0 +1,32 @@
+# Benchmark de firmas para la Tesis 1. Proyecto aparte, fuera del workspace del nodo: sus
+# dependencias no entran en ningún crate del protocolo ni en su Cargo.lock.
+[package]
+name = "bench-firmas"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+# La híbrida se mide con el código del nodo, tal cual.
+quantic-crypto = { path = "../crates/quantic-crypto", version = "0.1.0" }
+# Mismas versiones que el nodo. Las características de k256 son las del nodo más `ecdsa`; sin
+# `precomputed-tables`, como en el nodo.
+k256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "schnorr", "ecdsa"] }
+ml-dsa = { version = "=0.1.2", features = ["zeroize"] }
+slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
+# Falcon-512 (FN-DSA, borrador: FIPS 206 no está publicado). Rust puro, de Thomas Pornin.
+fn-dsa = "=0.4.0"
+getrandom = "0.4"
+
+[profile.release]
+debug = false
+codegen-units = 1
+lto = "thin"
+
+[features]
+# La híbrida con la verificación doble de ML-DSA, como `quanticd --features production`.
+doble = ["quantic-crypto/dual-verify"]

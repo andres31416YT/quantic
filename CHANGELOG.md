@@ -33,6 +33,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Benchmark de firmas** ([`bench-firmas/`](bench-firmas/INFORME.md)) para la Tesis 1: ECDSA, Schnorr,
+  ML-DSA-44/65/87, Falcon-512, SLH-DSA y la híbrida del nodo (también con la verificación doble).
+  Tamaños y tiempos de generar, firmar y verificar, con mediana y cuartiles; un script reproducible, el
+  CSV y un informe con la CPU, las versiones y las limitaciones. Va fuera del workspace: no añade
+  dependencias a ningún crate del protocolo.
 - **Pruebas de los 10 huecos de prioridad media** de la lista de verificación: commits de commit-reveal,
   caducidad de los checkpoints, margen de la rama oculta, topes al decodificar, génesis, marca de los
   bloques inválidos y verificación doble de ML-DSA. Con esto los 26 huecos tienen prueba.
