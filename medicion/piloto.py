@@ -179,6 +179,18 @@ def esperar(que: str, cond, limite=300.0, paso=0.05):
     raise RuntimeError(f"tiempo agotado esperando {que}")
 
 
+def a_b(b: Nodo, txs: list[str]):
+    """Manda también a B las transacciones (sin medir). Los dos nodos limitan los anuncios por
+    par (defensa contra DoS), así que con bloques llenos B no las recibiría todas por la red a
+    tiempo. Con todas en su mempool, la latencia mide solo la propagación del bloque. Una que ya
+    llegó por la red puede dar error: se ignora, y después se comprueba el total."""
+    for t in txs:
+        try:
+            b.rpc.llamar("sendrawtransaction", t)
+        except RuntimeError:
+            pass
+
+
 def carga() -> float:
     return os.getloadavg()[0]
 
@@ -208,7 +220,8 @@ def correr_quantic(binq: Path, binm: Path, tmp: Path, n: int) -> dict:
         for t in txs:
             a.rpc.llamar("sendrawtransaction", t)
         envio = time.perf_counter() - t0
-        esperar("mempool de B", lambda: len(b.rpc.llamar("getrawmempool")) >= len(txs), 600, 0.2)
+        a_b(b, txs)
+        esperar("mempool de B", lambda: len(b.rpc.llamar("getrawmempool")) >= len(txs), 120, 0.2)
         t1 = time.perf_counter()
         bloque = a.rpc.llamar("generatetoaddress", 1, direccion)[0]
         esperar("bloque en B", lambda: b.rpc.llamar("getbestblockhash") == bloque, 300, 0.001)
@@ -238,7 +251,11 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
         c = bitcoind(bin_dir, tmp / "c", a.p2p, ["-blocksonly=1", "-par=1", "-debug=bench"])
         esperar("pares", lambda: a.rpc.llamar("getconnectioncount") >= 2, 60)
         a.rpc.llamar("createwallet", "w")
+        a.rpc.llamar("createwallet", "m")
         w = "/wallet/w"
+        # Las monedas de la carga van a otra cartera («m»): así la cartera que reparte («w») no
+        # las vuelve a gastar para pagar el reparto siguiente.
+        wm = "/wallet/m"
         minero = a.rpc.llamar("getnewaddress", "", "bech32m", ruta=w)
         a.rpc.llamar("generatetoaddress", 101 + max(1, n // 2000), minero)
         # Reparto: salidas de 0.0002 BTC en direcciones taproot de la cartera, de a 1000.
@@ -246,21 +263,25 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
         hechas = 0
         while hechas < n:
             k = min(1000, n - hechas)
-            dirs = [a.rpc.llamar("getnewaddress", "", "bech32m", ruta=w) for _ in range(k)]
+            dirs = [a.rpc.llamar("getnewaddress", "", "bech32m", ruta=wm) for _ in range(k)]
             txid = a.rpc.llamar("sendmany", "", {d: 0.0002 for d in dirs}, ruta=w)
             monedas.append(txid)
             hechas += k
-        a.rpc.llamar("generatetoaddress", 1, minero)
+            # Un bloque por reparto: la cartera encadena el cambio y la mempool de Bitcoin Core
+            # limita el grupo de transacciones sin confirmar.
+            a.rpc.llamar("generatetoaddress", 1, minero)
         nuestras = set(monedas)
-        utxos = [u for u in a.rpc.llamar("listunspent", 1, 9999999, ruta=w)
+        utxos = [u for u in a.rpc.llamar("listunspent", 1, 9999999, ruta=wm)
                  if u["txid"] in nuestras and abs(u["amount"] - 0.0002) < 1e-12][:n]
+        if len(utxos) < n:
+            raise RuntimeError(f"solo {len(utxos)} monedas de {n}")
         destino = a.rpc.llamar("getnewaddress", "", "bech32m", ruta=w)
         cambio = a.rpc.llamar("getrawchangeaddress", "bech32m", ruta=w)
         txs, pesos, vbs = [], [], []
         for u in utxos:
             cruda = a.rpc.llamar("createrawtransaction", [{"txid": u["txid"], "vout": u["vout"]}],
                                  [{destino: 0.0001}, {cambio: 0.0000969}])
-            f = a.rpc.llamar("signrawtransactionwithwallet", cruda, ruta=w)
+            f = a.rpc.llamar("signrawtransactionwithwallet", cruda, ruta=wm)
             assert f["complete"]
             txs.append(f["hex"])
         d = a.rpc.llamar("decoderawtransaction", txs[0])
@@ -268,6 +289,7 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
         # escribe en la base de la cartera, y eso mediría la cartera, no el nodo. Quantic tampoco
         # tiene cartera en el nodo al enviar.
         a.rpc.llamar("unloadwallet", "w")
+        a.rpc.llamar("unloadwallet", "m")
         punta = a.rpc.llamar("getbestblockhash")
         esperar("B y C al día", lambda: b.rpc.llamar("getbestblockhash") == punta
                 and c.rpc.llamar("getbestblockhash") == punta, 120)
@@ -276,7 +298,8 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
         for t in txs:
             a.rpc.llamar("sendrawtransaction", t)
         envio = time.perf_counter() - t0
-        esperar("mempool de B", lambda: b.rpc.llamar("getmempoolinfo")["size"] >= len(txs), 600, 0.2)
+        a_b(b, txs)
+        esperar("mempool de B", lambda: b.rpc.llamar("getmempoolinfo")["size"] >= len(txs), 120, 0.2)
         t1 = time.perf_counter()
         bloque = a.rpc.llamar("generatetoaddress", 1, minero)[0]
         esperar("bloque en B", lambda: b.rpc.llamar("getbestblockhash") == bloque, 300, 0.001)
@@ -342,8 +365,8 @@ def main() -> int:
     ap.add_argument("--bitcoin-bin", type=Path, help="carpeta con bitcoind")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--n-igual", type=int, default=500)
-    ap.add_argument("--n-lleno-quantic", type=int, default=1150)
-    ap.add_argument("--n-lleno-schnorr", type=int, default=24000)
+    ap.add_argument("--n-lleno-quantic", type=int, default=700)
+    ap.add_argument("--n-lleno-schnorr", type=int, default=16000)
     ap.add_argument("--n-lleno-bitcoin", type=int, default=6500)
     ap.add_argument("--margen", type=float, default=0.05)
     ap.add_argument("--semilla", type=int, default=None)

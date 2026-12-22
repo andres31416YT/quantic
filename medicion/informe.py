@@ -1,0 +1,161 @@
+#!/usr/bin/env python3.11
+"""Arma el informe del piloto (Markdown) a partir de corridas.csv y resumen.csv.
+
+Todas las cifras salen de los CSV: este script no inventa ni redondea hacia ningún lado. Es un
+PILOTO: el informe lo dice arriba de todo.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import platform
+import subprocess
+from pathlib import Path
+
+NOMBRES = {
+    "bytes_tx": "bytes por transacción (= por entrada)",
+    "vbytes_tx": "vbytes por transacción",
+    "tx_por_s": "envío: tx/s aceptadas por la mempool",
+    "bytes_por_s": "envío: bytes/s aceptados",
+    "latencia_ms": "latencia de propagación del bloque (ms)",
+    "verif_bloque_ms": "verificación del bloque, 1 hilo (ms)",
+    "verif_entrada_us": "verificación por entrada, 1 hilo (µs)",
+    "n_incluidas": "transacciones en el bloque",
+}
+ORDEN_SIS = ["quantic", "solo-schnorr", "bitcoind"]
+
+
+def fmt(x: float) -> str:
+    if abs(x) >= 1000:
+        return f"{x:,.0f}".replace(",", " ")
+    if abs(x) >= 10:
+        return f"{x:.1f}"
+    return f"{x:.3g}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("carpeta", type=Path)
+    a = ap.parse_args()
+    d = a.carpeta
+    corridas = list(csv.DictReader((d / "corridas.csv").open()))
+    resumen = list(csv.DictReader((d / "resumen.csv").open()))
+    plan = json.loads((d / "plan.json").read_text())
+    fallos = (d / "fallos.txt").read_text().splitlines() if (d / "fallos.txt").exists() else []
+    cpu = ""
+    try:
+        cpu = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+    except (OSError, StopIteration):
+        pass
+    nucleos = subprocess.run(["nproc"], capture_output=True, text=True).stdout.strip()
+    r = {(x["sistema"], x["escenario"], x["metrica"]): x for x in resumen}
+    sis = [s for s in ORDEN_SIS if any(x["sistema"] == s for x in resumen)]
+    o = []
+    o.append("# Piloto de medición: Quantic, control solo con Schnorr y bitcoind\n")
+    o.append("> **ES UN PILOTO, NO EL RESULTADO DE LA TESIS.** Sirve para probar el método y estimar "
+             "cuántas repeticiones hacen falta. Pocas repeticiones, una sola máquina y regtest: las "
+             "cifras de abajo no deben citarse como resultado.\n")
+    o.append("## Condiciones\n")
+    o.append(f"- Máquina: {cpu or 'sin datos'}, {nucleos} núcleos; {platform.platform()}.")
+    o.append(f"- Corridas: {len(corridas)} de {len(plan['plan'])} planeadas "
+             f"({len(fallos)} fallidas), en orden aleatorio (semilla {plan['semilla']}). "
+             "Cada corrida arranca nodos regtest nuevos en 127.0.0.1 y los apaga al terminar.")
+    cargas = [float(c["carga_1min"]) for c in corridas]
+    if cargas:
+        o.append(f"- Carga de 1 minuto al empezar cada corrida: entre {min(cargas):.2f} y {max(cargas):.2f} "
+                 "(el piloto espera a que baje del tope antes de cada una).")
+    o.append("- Binarios en release. bitcoind: Bitcoin Core 32.1 (hash fijado en "
+             "`.github/workflows/intercambio-btc.yml`).")
+    o.append("- Carga: transacciones de 1 entrada y 2 salidas, firmadas antes de medir. Quantic: hoja "
+             "0x01 híbrida (Schnorr + ML-DSA-87). Control: la misma hoja solo con Schnorr (rama "
+             "`experimental/solo-schnorr`, no segura). bitcoind: taproot por la llave (P2TR).")
+    o.append("- Escenarios: **igual** (el mismo número de transacciones en un bloque) y **lleno** "
+             "(más de las que caben; se mide lo que entró).")
+    o.append("- En Quantic «lleno» quiere decir unos 4 MB, no 8: el límite de bloque es adaptativo (C8) "
+             "y en una cadena regtest nueva la mediana es chica, así que el límite y la zona sin "
+             "penalización quedan en el mínimo, 4 MB. En bitcoind regtest el tope es el de siempre, "
+             "4 millones de unidades de peso. Por eso, en Quantic, 500 transacciones ya ocupan casi "
+             "todo el bloque.\n")
+    o.append("## Diferencias de método que hay que tener en cuenta\n")
+    o.append("- **Verificación.** Quantic (y el control) se mide fuera del nodo, repitiendo "
+             "`verify_input` (la función del consenso) sobre todas las entradas del bloque, en un hilo, "
+             "mediana de 3. bitcoind se mide dentro del nodo, con la línea «Verify N txins» de "
+             "`-debug=bench` en un nodo con `-blocksonly=1 -par=1`, que no tiene las transacciones en "
+             "su mempool ni en su caché de firmas. No es exactamente lo mismo: lo de bitcoind incluye "
+             "algo de trabajo además de los scripts.")
+    o.append("- **Latencia.** Tiempo desde que A mina el bloque hasta que B lo tiene como punta, con B "
+             "consultando cada 1 ms por RPC. B ya tiene las transacciones en su mempool: se le mandan también por RPC, sin medir, porque los dos nodos limitan los anuncios de transacciones por par (defensa contra DoS) y con bloques llenos no le llegarían todas por la red. Incluye la "
+             "cadencia con que cada nodo anuncia bloques, que no es la misma en los dos programas.")
+    o.append("- **Envío.** `sendrawtransaction` de a una, por una conexión persistente sin Nagle, al "
+             "nodo A sin cartera cargada. Mide la aceptación en la mempool (incluida la verificación), "
+             "no la capacidad de la red.")
+    o.append("- Con 5 repeticiones, el p95 es casi el máximo: no hay que leerlo como un percentil fino.")
+    o.append("- El envío a bitcoind baja mucho al crecer la mempool (unas mil "
+             "tx/s con 500 transacciones y menos de cien con un bloque lleno, en el piloto y en los "
+             "ensayos previos), mientras que Quantic se mantiene "
+             "parejo. No se investigó la causa: antes del experimento de verdad hay que revisarla, "
+             "porque puede ser un efecto del método de envío y no del nodo.\n")
+    o.append("## Resultados del piloto (media ± desviación; mediana y p95 en la latencia)\n")
+    for esc in ("igual", "lleno"):
+        o.append(f"### Escenario «{esc}»\n")
+        o.append("| Métrica | " + " | ".join(sis) + " |")
+        o.append("|---|" + "---|" * len(sis))
+        for m, nombre in NOMBRES.items():
+            celdas = []
+            for s in sis:
+                x = r.get((s, esc, m))
+                if not x:
+                    celdas.append("—")
+                    continue
+                media, sd = float(x["media"]), float(x["desv"])
+                c = f"{fmt(media)} ± {fmt(sd)}"
+                if m == "latencia_ms":
+                    c += f" (med. {fmt(float(x['mediana']))}, p95 {fmt(float(x['p95']))})"
+                c += f" [n={x['n']}]"
+                celdas.append(c)
+            o.append(f"| {nombre} | " + " | ".join(celdas) + " |")
+        o.append("")
+    o.append("## Cuántas repeticiones harían falta\n")
+    o.append("Para un intervalo de confianza del 95 % con un margen de ±5 % de la media: "
+             "n = ⌈(1,96 · CV / 0,05)²⌉, con el coeficiente de variación (CV) del piloto. Si el CV es "
+             "muy chico, alcanza con las 5 del piloto.\n")
+    o.append("| Sistema | Escenario | Métrica | CV | Repeticiones |")
+    o.append("|---|---|---|---|---|")
+    peor = 0
+    peor_m = ""
+    sin_latencia = 0
+    for x in resumen:
+        if x["metrica"] == "n_incluidas":
+            continue
+        n = int(x["reps_necesarias"])
+        if n > peor:
+            peor, peor_m = n, f"{NOMBRES.get(x['metrica'], x['metrica'])} ({x['sistema']}, «{x['escenario']}»)"
+        if x["metrica"] != "latencia_ms":
+            sin_latencia = max(sin_latencia, n)
+        o.append(f"| {x['sistema']} | {x['escenario']} | {NOMBRES.get(x['metrica'], x['metrica'])} | "
+                 f"{float(x['cv']):.3f} | {n} |")
+    o.append("")
+    o.append(f"**La métrica más variable es la {peor_m}: pide {peor} repeticiones.** Sin contar la "
+             f"latencia, ninguna métrica pide más de {sin_latencia}. Antes de fijar el número para la "
+             "tesis conviene ver de dónde sale la dispersión de la latencia (por ejemplo, con marcas de "
+             "tiempo en los registros de los dos nodos): si es del método de medición y se puede "
+             "reducir, harán falta muchas menos repeticiones; si no, hay que planear al menos ese "
+             "número por escenario, con el orden aleatorio y la máquina sin otra carga.\n")
+    if fallos:
+        o.append("## Corridas que fallaron\n")
+        o.extend(f"- `{f}`" for f in fallos)
+        o.append("")
+    o.append("## Datos\n")
+    o.append("- `corridas.csv`: una fila por corrida, con todas las métricas.")
+    o.append("- `resumen.csv`: media, desviación, CV, mediana, p95, mínimo, máximo y repeticiones "
+             "necesarias por sistema, escenario y métrica.")
+    o.append("- `plan.json`: la semilla y el orden de las corridas.")
+    (d / "informe.md").write_text("\n".join(o) + "\n")
+    print(d / "informe.md")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
