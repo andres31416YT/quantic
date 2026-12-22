@@ -10,7 +10,9 @@
 //!   descargan)`. Si la ventana está trabada por un par lento, se le corta a los 2 s; el plazo
 //!   se duplica en cada corte (hasta 64 s) y baja de a poco cuando la punta avanza.
 //! * **Difusión.** Con una punta nueva y fuera de IBD se anuncia con `headers` (a quien pidió
-//!   `sendheaders`) o con `inv`.
+//!   `sendheaders`) o con `inv`, una sola vez por par. Un bloque propio (`generatetoaddress`,
+//!   `submitauxblock`) se anuncia en cuanto el RPC publica la punta, ya validado y guardado: el
+//!   bucle se despierta con ese aviso y no espera a su `tick`, que queda de respaldo.
 //! * **Bloques compactos (M0-3).** Fuera de IBD, los bloques hasta 2 por encima de la punta se
 //!   piden como `cmpctblock` y se arman con la mempool ([`crate::compact`]); lo que falta se pide
 //!   con `getblocktxn`. Si no se pueden armar (choque de ids cortos), se pide el bloque completo
@@ -1211,6 +1213,11 @@ pub async fn run(
     let mut tick = tokio::time::interval(cfg.tick);
     let mut last_height = None;
     let mut local_open = true;
+    // Puntas publicadas (por el RPC al minar, o por este mismo bucle). La que hay al empezar ya
+    // se conoce.
+    let mut puntas = avisos.subscribe();
+    puntas.mark_unchanged();
+    let mut puntas_open = true;
     loop {
         let mut racts: Vec<RelayAction> = Vec::new();
         let acts = tokio::select! {
@@ -1279,6 +1286,14 @@ pub async fn run(
                 match w {
                     Some(w) => relay.local(w),
                     None => local_open = false,
+                }
+                Vec::new()
+            }
+            r = puntas.changed(), if puntas_open => {
+                // Un bloque propio ya conectado (validado y guardado): nada que procesar acá; al
+                // final de esta vuelta `announce` lo anuncia a cada par que no lo tenga.
+                if r.is_err() {
+                    puntas_open = false;
                 }
                 Vec::new()
             }

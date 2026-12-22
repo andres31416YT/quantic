@@ -64,8 +64,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   La prueba de punta a punta en regtest hace un depósito, transferencias, un lote y un retiro, con
   un corte con pendientes y otro entre guardar y publicar. Al final, alguien sin la carpeta del
   servicio reconstruye el estado desde los lotes publicados. El objetivo de fuzzing `decode_l2`
-  prueba los decodificadores de lo que el servicio lee de disco y de la API (todavía no está en
-  la matriz de `fuzz.yml`).
+  prueba los decodificadores de lo que el servicio lee de disco y de la API. Corre cada noche en
+  `fuzz.yml`, como los demás.
 - **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
   `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
   - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;
@@ -513,6 +513,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **ADR 0009 aceptado** (minería de testnet al principio), por decisión del dueño. Aceptarlo **no
+  autoriza a lanzar testnet ni a levantar ninguna red:** el génesis sigue en pausa. No cambia el
+  código.
+- **`fuzz.yml` corre también `decode_l2`.** Los decodificadores de la L2 entran en el fuzzing de
+  cada noche, 30 min, como los demás objetivos.
+- **Explorador: mejoras futuras anotadas** en `docs/explorador.md`. Son el índice de extensiones, la
+  paginación en el RPC y lo quemado por bloque; ninguna se hace ahora, y el explorador sigue sin
+  abrirse a mainnet. Además, el comentario de `quantic-crypto/src/schnorr.rs` decía KMAC256: ahora
+  dice SLIP-0021 y SLIP-0027. Solo cambia el comentario.
 - **Mínimos de semillas por red** ([ADR 0008](docs/adr/0008-minimos-semillas-testnet.md)).
   Mainnet sigue igual: ≥ 3 semillas DNS, ≥ 6 direcciones fijas y ≥ 4 ASN. Testnet: ≥ 1, ≥ 3 y
   ≥ 2. Los aplican `scripts/semillas-a-rust.py` (`MINIMOS`) y `quanticd
@@ -613,6 +622,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
+  `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
+  `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
+  nueva, después de validar y guardar el bloque, y lo anuncia una sola vez por par, como antes. El
+  `tick` queda de respaldo. No cambian el consenso, el formato de los mensajes ni los límites por
+  par. La prueba `anuncio_bloque_propio` pone el `tick` en una hora: con el código anterior el
+  bloque no llegaba en 30 s, y ahora llega en unos 2 s. Lo encontró la medición de #129.
+- **P2P: `TCP_NODELAY` y una sola escritura por trama.** Las conexiones entrantes y salientes
+  activan `TCP_NODELAY`, y cada trama cifrada sale en una sola escritura: el largo cifrado y el
+  cuerpo, los mismos bytes en el mismo orden y con los mismos nonces. Antes salía en dos, y la
+  segunda podía esperar unos 40 ms al ACK de la primera (Nagle con ACK diferido). No cambian el
+  formato, el cifrado, los nonces ni los límites. Una prueba compara los bytes con los de siempre
+  y falla con las dos escrituras de antes. Lo encontró la medición de #129.
 - **Textos desactualizados (solo documentación).** `parametros-lanzamiento.md` pedía para testnet 3
   semillas DNS y 6 fijas; el código exige 1 y 3 (ADR 0008). El generador (`tabla-parametros`) ahora
   lee los mínimos de `lanzamiento::minimos_semillas` en vez de tenerlos escritos, y la tabla se
@@ -621,7 +643,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   corregido en `especificacion-repositorio.md`). La figura decía 13 crates; el workspace tiene 20, y
   ahora la figura nombra los que van fuera del nodo y tiene su fuente en
   `docs/img/capas-workspace.html`. Los ADR 0007 y 0008 pasan a aceptados, porque su decisión está en
-  main (#66, #91). El 0009 sigue propuesto: es de operación y no hay código que lo aplique.
+  main (#66, #91). El 0009 se aceptó después, por decisión del dueño (ver «Cambiado»).
 - **El mismo choque de puertos en `cartera_regtest.rs` y `generate_sobre_4mb.rs`.** El listener de
   `generate_sobre_4mb` escucha en un puerto que elige el sistema, y su nodo arranca con
   `Nodo::arrancar_libre`, que reintenta también el P2P. `cartera_regtest` usa el `puerto_libre` del
