@@ -128,6 +128,12 @@ impl Nodo {
         reintentar(async || Self::intentar(bin, dir, p2p_port, connect, extra).await).await
     }
 
+    /// Como [`Nodo::arrancar`], pero el puerto P2P también lo elige el arnés: si resulta ocupado,
+    /// vuelve a intentar con otro P2P y otro RPC.
+    pub async fn arrancar_libre(bin: &Path, dir: &Path, connect: u16, extra: &str) -> Self {
+        reintentar(async || Self::intentar(bin, dir, puerto_libre(), connect, extra).await).await
+    }
+
     /// Un intento de [`Nodo::arrancar`]: `Err` solo si un puerto estaba ocupado.
     pub async fn intentar(
         bin: &Path,

@@ -26,7 +26,7 @@ use quantic_primitives::{
 use quantic_storage::MemoryStore;
 use quantic_testkit::{
     coinbase,
-    red::{Nodo, puerto_libre},
+    red::{Nodo, escuchar_libre},
     test_keys,
 };
 use quantic_wallet::builder::{commitment, sign_input};
@@ -66,9 +66,8 @@ fn cadena(to: Hash48) -> (Chain, Transaction) {
 /// Sirve `c` por P2P en 127.0.0.1.
 async fn servir(c: Chain) -> (Arc<ConnMan>, SocketAddr) {
     let chain = Arc::new(Mutex::new(c));
-    let l = tokio::net::TcpListener::bind(("127.0.0.1", puerto_libre()))
-        .await
-        .unwrap();
+    // El sistema elige el puerto al abrirlo: no hay hueco para que otro proceso lo tome.
+    let l = escuchar_libre().await;
     let addr = l.local_addr().unwrap();
     let ctx = PeerContext {
         params: ChainParams::regtest(),
@@ -114,7 +113,7 @@ async fn generatetoaddress_mina_con_el_limite_sobre_4_mb() {
     let dir = std::env::temp_dir().join(format!("quantic-4mb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let bin = Path::new(env!("CARGO_BIN_EXE_quanticd"));
-    let n = Nodo::arrancar(bin, &dir, puerto_libre(), addr.port(), "").await;
+    let n = Nodo::arrancar_libre(bin, &dir, addr.port(), "").await;
     // Son 200 MB de bloques: en una máquina lenta pasa del minuto que da `red::esperar`.
     let inicio = Instant::now();
     while n.punta().await != punta {
