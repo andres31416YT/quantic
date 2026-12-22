@@ -1,0 +1,37 @@
+algoritmo,nivel,llave_publica_B,llave_privada_B,firma_B,operacion,muestras,mediana_us,q1_us,q3_us,min_us,max_us
+"ECDSA secp256k1","clásico (~128 bits); ninguno frente a Shor",33,32,64,generar,51,27.806,27.278,28.203,26.455,35.517
+"ECDSA secp256k1","clásico (~128 bits); ninguno frente a Shor",33,32,64,firmar,51,31.270,30.810,32.439,29.411,46.392
+"ECDSA secp256k1","clásico (~128 bits); ninguno frente a Shor",33,32,64,verificar,51,37.288,36.586,38.198,35.406,47.972
+"Schnorr BIP-340","clásico (~128 bits); ninguno frente a Shor",32,32,64,generar,51,27.748,27.199,28.165,26.566,35.974
+"Schnorr BIP-340","clásico (~128 bits); ninguno frente a Shor",32,32,64,firmar,51,28.114,27.536,28.981,26.761,36.715
+"Schnorr BIP-340","clásico (~128 bits); ninguno frente a Shor",32,32,64,verificar,51,36.510,35.769,36.944,34.341,49.325
+"ML-DSA-44","NIST categoría 2",1312,32,2420,generar,51,124.180,121.720,127.066,118.040,157.202
+"ML-DSA-44","NIST categoría 2",1312,32,2420,firmar,51,308.191,289.904,332.876,258.729,375.704
+"ML-DSA-44","NIST categoría 2",1312,32,2420,verificar,51,71.246,70.129,71.828,66.967,75.644
+"ML-DSA-65","NIST categoría 3",1952,32,3309,generar,51,209.706,206.380,212.065,198.294,267.484
+"ML-DSA-65","NIST categoría 3",1952,32,3309,firmar,51,499.654,465.331,541.078,389.687,696.482
+"ML-DSA-65","NIST categoría 3",1952,32,3309,verificar,51,110.067,109.576,110.672,105.186,113.577
+"ML-DSA-87","NIST categoría 5",2592,32,4627,generar,51,325.021,321.124,329.698,310.863,397.618
+"ML-DSA-87","NIST categoría 5",2592,32,4627,firmar,51,559.401,506.075,589.895,401.438,662.308
+"ML-DSA-87","NIST categoría 5",2592,32,4627,verificar,51,173.399,171.092,175.145,163.872,268.904
+"Falcon-512 (FN-DSA, borrador)","NIST categoría 1",897,1345,666,generar,51,1467.450,1381.087,1565.089,1228.846,1841.287
+"Falcon-512 (FN-DSA, borrador)","NIST categoría 1",897,1345,666,firmar,51,144.944,143.480,145.963,138.114,167.830
+"Falcon-512 (FN-DSA, borrador)","NIST categoría 1",897,1345,666,verificar,51,8.160,8.010,8.341,7.848,10.831
+"SLH-DSA-SHA2-128s","NIST categoría 1",32,64,7856,generar,51,12626.246,12545.159,12965.634,12472.999,16299.588
+"SLH-DSA-SHA2-128s","NIST categoría 1",32,64,7856,firmar,51,98793.866,97454.151,100107.861,95957.055,107219.762
+"SLH-DSA-SHA2-128s","NIST categoría 1",32,64,7856,verificar,51,93.555,92.524,95.909,91.919,121.154
+"SLH-DSA-SHA2-128f","NIST categoría 1",32,64,17088,generar,51,197.787,195.852,202.112,194.155,228.271
+"SLH-DSA-SHA2-128f","NIST categoría 1",32,64,17088,firmar,51,4635.304,4565.400,4743.673,4536.607,6578.816
+"SLH-DSA-SHA2-128f","NIST categoría 1",32,64,17088,verificar,51,284.211,281.360,294.136,279.674,373.246
+"SLH-DSA-SHA2-192s","NIST categoría 3",48,96,16224,generar,51,19113.222,18910.438,19601.436,18775.802,22389.712
+"SLH-DSA-SHA2-192s","NIST categoría 3",48,96,16224,firmar,51,211123.501,207725.674,214100.642,204471.953,223940.964
+"SLH-DSA-SHA2-192s","NIST categoría 3",48,96,16224,verificar,51,185.294,184.447,189.542,183.577,248.852
+"SLH-DSA-SHA2-256s","NIST categoría 5",64,128,29792,generar,51,13697.182,13484.009,14144.431,13330.529,16780.809
+"SLH-DSA-SHA2-256s","NIST categoría 5",64,128,29792,firmar,51,199622.193,197370.793,201752.257,195094.435,208567.817
+"SLH-DSA-SHA2-256s","NIST categoría 5",64,128,29792,verificar,51,277.428,270.051,281.973,261.201,305.842
+"Híbrida Schnorr + ML-DSA-87 (la del nodo)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,generar,51,344.848,339.447,349.761,328.222,394.384
+"Híbrida Schnorr + ML-DSA-87 (la del nodo)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,firmar,51,673.581,595.355,725.776,521.233,833.517
+"Híbrida Schnorr + ML-DSA-87 (la del nodo)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,verificar,51,211.849,206.932,214.212,201.858,276.147
+"Híbrida Schnorr + ML-DSA-87, verificación doble (la del nodo de producción)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,generar,51,343.003,338.134,347.799,328.502,389.715
+"Híbrida Schnorr + ML-DSA-87, verificación doble (la del nodo de producción)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,firmar,51,621.939,580.309,682.044,451.183,793.234
+"Híbrida Schnorr + ML-DSA-87, verificación doble (la del nodo de producción)","ML-DSA-87 (categoría 5) y además Schnorr (clásico)",2624,64,4691,verificar,51,277.084,273.606,281.001,265.736,311.383

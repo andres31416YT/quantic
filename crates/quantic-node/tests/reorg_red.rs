@@ -12,7 +12,7 @@ use std::{
 
 use quantic_cli::cartera::{self, Cartera};
 use quantic_consensus::ChainParams;
-use quantic_testkit::red::{NODOS, Nodo, Red, puerto_libre};
+use quantic_testkit::red::{INTENTOS_PUERTO, NODOS, Nodo, Red, dice_puerto_ocupado, puerto_libre};
 use serde_json::{Value, json};
 
 /// Frases de PRUEBA (vectores públicos de BIP-39): nunca con fondos reales.
@@ -155,23 +155,48 @@ fn metrica(n: &Nodo, nombre: &str) -> String {
     let raiz = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let clave = std::env::temp_dir().join(format!("quantic-red-clave-{}", std::process::id()));
     std::fs::write(&clave, CLAVE).unwrap();
-    let puerto = puerto_libre();
-    let mut e = Exportador(
-        Command::new("python3")
-            .args(["-I", &format!("{raiz}/monitoreo/exportador.py")])
-            .args(["--rpc", &format!("127.0.0.1:{}", n.rpc_port)])
-            .args(["--usuario", "monitoreo", "--contrasena-archivo"])
-            .arg(&clave)
-            .args(["--escuchar", &format!("127.0.0.1:{puerto}")])
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let mut linea = String::new();
-    BufReader::new(e.0.stderr.take().unwrap())
-        .read_line(&mut linea)
-        .unwrap();
-    assert!(linea.contains("/metrics"), "{linea}");
+    // El puerto del exportador se elige antes de que lo abra: si otro proceso lo tomó en el
+    // medio, se vuelve a intentar con otro, solo ante ese error (como en el arnés).
+    let mut ultimo = String::new();
+    let mut arrancado = None;
+    for _ in 0..INTENTOS_PUERTO {
+        let puerto = puerto_libre();
+        let mut e = Exportador(
+            Command::new("python3")
+                .args(["-I", &format!("{raiz}/monitoreo/exportador.py")])
+                .args(["--rpc", &format!("127.0.0.1:{}", n.rpc_port)])
+                .args(["--usuario", "monitoreo", "--contrasena-archivo"])
+                .arg(&clave)
+                .args(["--escuchar", &format!("127.0.0.1:{puerto}")])
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut err = BufReader::new(e.0.stderr.take().unwrap());
+        let mut linea = String::new();
+        err.read_line(&mut linea).unwrap();
+        if linea.contains("/metrics") {
+            arrancado = Some((e, puerto));
+            break;
+        }
+        // No arrancó: lo que escribió hasta terminar dice por qué. Si sigue vivo, se mata.
+        let inicio = std::time::Instant::now();
+        while e.0.try_wait().unwrap().is_none()
+            && inicio.elapsed() < std::time::Duration::from_secs(10)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = e.0.kill();
+        let mut resto = String::new();
+        let _ = err.read_to_string(&mut resto);
+        let todo = linea + &resto;
+        assert!(dice_puerto_ocupado(&todo), "{todo}");
+        ultimo = todo;
+    }
+    // `_e` vive hasta el final: al soltarlo se mata el exportador.
+    let Some((_e, puerto)) = arrancado else {
+        panic!("puerto ocupado en los {INTENTOS_PUERTO} intentos:\n{ultimo}");
+    };
     let mut s = std::net::TcpStream::connect(("127.0.0.1", puerto)).unwrap();
     s.write_all(b"GET /metrics HTTP/1.0\r\n\r\n").unwrap();
     let mut t = String::new();

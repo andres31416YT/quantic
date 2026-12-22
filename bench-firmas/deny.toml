@@ -1,0 +1,19 @@
+# Igual que ../deny.toml, más Unlicense (dominio público, aprobada por OSI) para fn-dsa.
+# Solo vale para este benchmark: no entra en el nodo.
+# cargo-deny: licencias, avisos de seguridad y orígenes permitidos.
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CC0-1.0", "Unlicense"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
