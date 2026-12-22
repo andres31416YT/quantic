@@ -89,7 +89,7 @@ pub fn pagina(red: &str, aviso: bool, titulo: &str, cuerpo: &str) -> String {
          <form action=\"/buscar\" method=\"get\" role=\"search\">\n\
          <label for=\"q\">Buscar</label>\n\
          <input id=\"q\" name=\"q\" maxlength=\"200\" autocomplete=\"off\" spellcheck=\"false\" \
-         placeholder=\"Altura, hash de bloque o txid\">\n\
+         placeholder=\"Altura, hash de bloque, txid o dirección\">\n\
          <button type=\"submit\">Buscar</button>\n</form>\n</header>\n<main>\n{aviso}\
          <h1>{titulo}</h1>\n{cuerpo}</main>\n<footer>Solo lectura. Los datos vienen de un nodo de \
          {red}; el explorador no guarda nada.</footer>\n</body>\n</html>\n",
