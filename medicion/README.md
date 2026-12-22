@@ -4,8 +4,19 @@ Scripts de carga y medición para comparar Quantic con un control solo con Schno
 bitcoind, con el mismo patrón de carga. **No cambian el nodo:** hablan con él por RPC, en nodos
 regtest efímeros en 127.0.0.1 que se apagan al terminar.
 
-> Lo que hay en `resultados/` es un **piloto**: sirve para probar el método y estimar cuántas
-> repeticiones hacen falta. No es el resultado de la tesis.
+> Lo que hay en `resultados/` son **pilotos**: ensayos para probar el método y estimar cuántas
+> repeticiones hacen falta. **No son resultados de la tesis.** Para la tesis quedan fijadas 40
+> repeticiones por sistema y escenario (3 × 2 × 40 = 240 corridas), en una sola sesión y en orden
+> aleatorio. Todavía no se hicieron.
+>
+> - `resultados/piloto/`: el primero.
+> - `resultados/piloto-2/`: con la latencia por etapas y bitcoind con `-checkmempool=0`, antes de
+>   #131 y #132. Sus `hallazgos.md` explican de dónde salían la dispersión de la latencia y la
+>   caída del envío a bitcoind, con la propuesta provisional de repeticiones de ese momento. Su
+>   `informe.md` se regeneró con el `informe.py` actual (mismas cifras).
+> - `resultados/piloto-3/`: el nodo con el anuncio inmediato (#131) y `TCP_NODELAY` con una
+>   escritura por trama (#132), también en `experimental/solo-schnorr`. Compara la latencia por
+>   etapas antes y después, y de ahí salen las 40 repeticiones.
 
 ## Piezas
 
@@ -38,7 +49,11 @@ Por corrida se miden:
 
 - bytes por transacción y por entrada (1 entrada por transacción), y vbytes;
 - transacciones y bytes por segundo aceptados por la mempool del nodo A;
-- latencia de propagación del bloque de A a B;
+- latencia de propagación del bloque de A a B, por etapas: minado, anuncio, pedido, recepción y
+  validación hasta la nueva punta. Se miden con un proxy TCP en 127.0.0.1 entre A y B, que anota
+  hora, sentido y tamaño de cada trozo; el P2P va cifrado, así que no ve los mensajes. En «lleno»
+  se compara la latencia desde el anuncio, porque ahí no se pueden separar bien la recepción y la
+  validación (el informe explica por qué);
 - verificación por bloque y por entrada, en un hilo.
 
 El resumen da media, desviación, CV, mediana, p95 y las repeticiones necesarias para un IC del
@@ -53,6 +68,14 @@ cargo build --release -p quantic-node -p quantic-medicion
 python3.11 medicion/piloto.py \
   --quanticd target/release/quanticd --medicion target/release/quantic-medicion \
   --quanticd-schnorr <otro>/release/quanticd --medicion-schnorr <otro>/release/quantic-medicion \
-  --bitcoin-bin <carpeta con bitcoind> --reps 5 --salida medicion/resultados/piloto
-python3.11 medicion/informe.py medicion/resultados/piloto
+  --bitcoin-bin <carpeta con bitcoind> --reps 5 --salida medicion/resultados/piloto-N
+python3.11 medicion/informe.py medicion/resultados/piloto-N
+```
+
+Sin `--reps` corre las 40 repeticiones de la tesis (240 corridas), en una carpeta nueva: se niega a
+escribir en una que ya tenga `corridas.csv`, para no mezclar sesiones.
+
+```sh
+python3.11 medicion/piloto.py <los mismos binarios> --salida medicion/resultados/tesis
+python3.11 medicion/informe.py medicion/resultados/tesis
 ```

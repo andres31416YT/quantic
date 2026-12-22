@@ -1,8 +1,10 @@
 #!/usr/bin/env python3.11
 """Piloto de medición para la tesis: Quantic, el control solo con Schnorr y bitcoind.
 
-PILOTO: sirve para afinar el método y estimar cuántas repeticiones hacen falta. No es el
-resultado de la tesis.
+Los pilotos (--reps 5) son ensayos: sirven para afinar el método y estimar cuántas repeticiones
+hacen falta, y no son el resultado de la tesis. Para la tesis quedan fijadas REPS_TESIS = 40
+repeticiones por combinación de sistema y escenario (3 × 2 × 40 = 240 corridas), en una sola
+sesión (una sola ejecución de este script, en una carpeta nueva) y en orden aleatorio.
 
 Cada corrida arranca nodos regtest NUEVOS en 127.0.0.1, en una carpeta temporal, y los apaga al
 terminar (también si algo falla). No se conecta a ninguna red pública.
@@ -24,6 +26,8 @@ Métricas por corrida:
 """
 
 from __future__ import annotations
+
+REPS_TESIS = 40
 
 import argparse
 import base64
@@ -48,11 +52,15 @@ CAMPOS = [
     "corrida", "orden", "sistema", "escenario", "rep", "n_generadas", "n_incluidas",
     "bytes_tx", "vbytes_tx", "bytes_entrada", "envio_s", "tx_por_s", "bytes_por_s",
     "latencia_ms", "verif_bloque_ms", "verif_entrada_us", "bytes_bloque", "carga_1min",
+    "minado_ms", "espera_anuncio_ms", "anuncio_a_pedido_ms", "recepcion_ms", "validacion_ms",
+    "ida_vuelta", "bytes_a_b", "latencia_desde_anuncio_ms", "hasta_anuncio_ms",
 ]
 # Métricas que se resumen y para las que se estima el número de repeticiones.
 METRICAS = [
     "bytes_tx", "vbytes_tx", "tx_por_s", "bytes_por_s", "latencia_ms",
     "verif_bloque_ms", "verif_entrada_us", "n_incluidas",
+    "minado_ms", "espera_anuncio_ms", "anuncio_a_pedido_ms", "recepcion_ms", "validacion_ms",
+    "latencia_desde_anuncio_ms", "hasta_anuncio_ms",
 ]
 
 
@@ -163,7 +171,11 @@ def bitcoind(bin_dir: Path, dir_: Path, conecta: int, extra: list[str]) -> Nodo:
          "-fixedseeds=0", "-discover=0", "-listenonion=0", "-natpmp=0", "-printtoconsole=0",
          f"-bind=127.0.0.1:{p2p}", f"-connect=127.0.0.1:{conecta}", "-rpcbind=127.0.0.1",
          "-rpcallowip=127.0.0.1", f"-rpcport={rpcp}", "-fallbackfee=0.0001",
-         "-maxmempool=1000", *extra],
+         "-maxmempool=1000",
+         # En regtest Bitcoin Core revisa toda la mempool después de cada transacción
+         # (-checkmempool=1 por defecto), lo que hace cada envío O(tamaño de la mempool). Es una
+         # comprobación de depuración, no parte de la validación: Quantic no tiene nada parecido.
+         "-checkmempool=0", "-checkblockindex=0", *extra],
         stdout=log.open("w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     cookie = dir_ / "regtest" / ".cookie"
     rpc = esperar_cookie(proc, cookie, lambda t: Rpc(rpcp, t, False), log)
@@ -191,6 +203,109 @@ def a_b(b: Nodo, txs: list[str]):
             pass
 
 
+class Proxy:
+    """Proxy TCP en 127.0.0.1 entre B y A que anota cada trozo que pasa: (hora, sentido, bytes).
+
+    El P2P va cifrado en los dos programas, así que no se ven los mensajes: las etapas se deducen
+    del sentido y del orden del tráfico. No cambia nada de lo que pasa por él."""
+
+    def __init__(self, destino: int):
+        import asyncio
+        import threading
+        self.destino = destino
+        self.eventos: list[tuple[float, str, int]] = []
+        self.bloqueo = threading.Lock()
+        self.loop = asyncio.new_event_loop()
+        listo = threading.Event()
+
+        async def copiar(r, w, sentido):
+            try:
+                while True:
+                    d = await r.read(65536)
+                    if not d:
+                        break
+                    t = time.perf_counter()
+                    with self.bloqueo:
+                        self.eventos.append((t, sentido, len(d)))
+                    w.write(d)
+                    await w.drain()
+            except (ConnectionError, OSError):
+                pass
+            finally:
+                w.close()
+
+        async def atender(r_b, w_b):
+            r_a, w_a = await asyncio.open_connection("127.0.0.1", self.destino)
+            for sk in (w_b.get_extra_info("socket"), w_a.get_extra_info("socket")):
+                sk.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            await asyncio.gather(copiar(r_b, w_a, "B>A"), copiar(r_a, w_b, "A>B"))
+
+        async def iniciar():
+            self.servidor = await asyncio.start_server(atender, "127.0.0.1", 0)
+            self.puerto = self.servidor.sockets[0].getsockname()[1]
+            listo.set()
+
+        def correr():
+            asyncio.set_event_loop(self.loop)
+            self.loop.run_until_complete(iniciar())
+            self.loop.run_forever()
+
+        self.hilo = threading.Thread(target=correr, daemon=True)
+        self.hilo.start()
+        listo.wait(10)
+
+    def ultimo(self) -> float:
+        with self.bloqueo:
+            return self.eventos[-1][0] if self.eventos else 0.0
+
+    def desde(self, t: float) -> list[tuple[float, str, int]]:
+        with self.bloqueo:
+            return [e for e in self.eventos if e[0] >= t]
+
+    def parar(self):
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+def medir_bloque(prx: Proxy, a: "Nodo", b: "Nodo", minar) -> dict:
+    """Mina un bloque en A y mide sus etapas hasta que B lo tiene como punta.
+
+    Antes espera a que el enlace A-B quede en silencio (2 s sin tráfico, hasta 300 s), para que
+    los anuncios de transacciones que todavía circulan no se confundan con el bloque."""
+    esperar("enlace en silencio", lambda: time.perf_counter() - prx.ultimo() >= 2.0, 300, 0.1)
+    t0 = time.perf_counter()
+    bloque = minar()
+    t1 = time.perf_counter()
+    esperar("bloque en B", lambda: b.rpc.llamar("getbestblockhash") == bloque, 300, 0.001)
+    t_punta = time.perf_counter()
+    ev = [e for e in prx.desde(t0) if e[0] <= t_punta]
+    a_b = [e for e in ev if e[1] == "A>B"]
+    b_a = [e for e in ev if e[1] == "B>A"]
+    anuncio = a_b[0][0] if a_b else float("nan")
+    pedidos = [e for e in b_a if e[0] > anuncio]
+    pedido = pedidos[0][0] if pedidos else float("nan")
+    fin_rx = a_b[-1][0] if a_b else float("nan")
+    ms = lambda x, y: (y - x) * 1e3  # noqa: E731
+    return {
+        "bloque": bloque,
+        "latencia_ms": ms(t0, t_punta),
+        "minado_ms": ms(t0, t1),
+        # Desde que empieza la llamada que mina hasta el primer byte de A hacia B (incluye armar
+        # el bloque). Y desde que la llamada vuelve: puede ser negativo, porque A puede anunciar
+        # antes de contestar.
+        "hasta_anuncio_ms": ms(t0, anuncio),
+        "espera_anuncio_ms": ms(t1, anuncio),
+        "anuncio_a_pedido_ms": ms(anuncio, pedido),
+        "recepcion_ms": ms(pedido if pedido == pedido else anuncio, fin_rx),
+        # Desde el último byte de A hasta que B lo tiene como punta: reconstruir y validar.
+        "validacion_ms": ms(fin_rx, t_punta),
+        # Veces que B contestó después de recibir algo de A: pedidos y respuestas en el camino.
+        "ida_vuelta": sum(1 for i in range(1, len(ev))
+                          if ev[i][1] == "B>A" and ev[i - 1][1] == "A>B" and ev[i][0] > anuncio),
+        "bytes_a_b": sum(e[2] for e in a_b),
+        "latencia_desde_anuncio_ms": ms(anuncio, t_punta),
+    }
+
+
 def carga() -> float:
     return os.getloadavg()[0]
 
@@ -199,9 +314,10 @@ def carga() -> float:
 
 def correr_quantic(binq: Path, binm: Path, tmp: Path, n: int) -> dict:
     a = quanticd(binq, tmp / "a", puerto_libre())
-    b = None
+    b = prx = None
     try:
-        b = quanticd(binq, tmp / "b", a.p2p)
+        prx = Proxy(a.p2p)
+        b = quanticd(binq, tmp / "b", prx.puerto)
         esperar("pares", lambda: a.rpc.llamar("getconnectioncount") >= 1, 60)
         url = f"http://127.0.0.1:{a.rpc_puerto}"
         base = [str(binm), "--rpc", url, "--cookie", str(a.cookie)]
@@ -222,21 +338,19 @@ def correr_quantic(binq: Path, binm: Path, tmp: Path, n: int) -> dict:
         envio = time.perf_counter() - t0
         a_b(b, txs)
         esperar("mempool de B", lambda: len(b.rpc.llamar("getrawmempool")) >= len(txs), 120, 0.2)
-        t1 = time.perf_counter()
-        bloque = a.rpc.llamar("generatetoaddress", 1, direccion)[0]
-        esperar("bloque en B", lambda: b.rpc.llamar("getbestblockhash") == bloque, 300, 0.001)
-        latencia = (time.perf_counter() - t1) * 1e3
+        et = medir_bloque(prx, a, b, lambda: a.rpc.llamar("generatetoaddress", 1, direccion)[0])
+        bloque = et.pop("bloque")
         v = json.loads(subprocess.check_output(base + ["verificar", "--bloque", bloque,
                                                        "--repeticiones", "3"], timeout=3600))
         return {
             "n_generadas": len(txs), "n_incluidas": v["txs"],
             "bytes_tx": g["bytes_tx"], "vbytes_tx": g["vbytes_tx"], "bytes_entrada": g["bytes_tx"],
             "envio_s": envio, "tx_por_s": len(txs) / envio, "bytes_por_s": total / envio,
-            "latencia_ms": latencia, "verif_bloque_ms": v["ms_bloque"],
-            "verif_entrada_us": v["us_entrada"], "bytes_bloque": v["bytes_bloque"],
+            "verif_bloque_ms": v["ms_bloque"],
+            "verif_entrada_us": v["us_entrada"], "bytes_bloque": v["bytes_bloque"], **et,
         }
     finally:
-        for x in (b, a):
+        for x in (b, a, prx):
             if x:
                 x.parar()
 
@@ -245,9 +359,10 @@ def correr_quantic(binq: Path, binm: Path, tmp: Path, n: int) -> dict:
 
 def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
     a = bitcoind(bin_dir, tmp / "a", puerto_libre(), [])
-    b = c = None
+    b = c = prx = None
     try:
-        b = bitcoind(bin_dir, tmp / "b", a.p2p, [])
+        prx = Proxy(a.p2p)
+        b = bitcoind(bin_dir, tmp / "b", prx.puerto, [])
         c = bitcoind(bin_dir, tmp / "c", a.p2p, ["-blocksonly=1", "-par=1", "-debug=bench"])
         esperar("pares", lambda: a.rpc.llamar("getconnectioncount") >= 2, 60)
         a.rpc.llamar("createwallet", "w")
@@ -300,10 +415,8 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
         envio = time.perf_counter() - t0
         a_b(b, txs)
         esperar("mempool de B", lambda: b.rpc.llamar("getmempoolinfo")["size"] >= len(txs), 120, 0.2)
-        t1 = time.perf_counter()
-        bloque = a.rpc.llamar("generatetoaddress", 1, minero)[0]
-        esperar("bloque en B", lambda: b.rpc.llamar("getbestblockhash") == bloque, 300, 0.001)
-        latencia = (time.perf_counter() - t1) * 1e3
+        et = medir_bloque(prx, a, b, lambda: a.rpc.llamar("generatetoaddress", 1, minero)[0])
+        bloque = et.pop("bloque")
         esperar("bloque en C", lambda: c.rpc.llamar("getbestblockhash") == bloque, 300, 0.01)
         info = a.rpc.llamar("getblock", bloque, 1)
         incluidas = len(info["tx"]) - 1
@@ -317,11 +430,11 @@ def correr_bitcoind(bin_dir: Path, tmp: Path, n: int) -> dict:
             "n_generadas": len(txs), "n_incluidas": incluidas,
             "bytes_tx": total / len(txs), "vbytes_tx": d["vsize"], "bytes_entrada": total / len(txs),
             "envio_s": envio, "tx_por_s": len(txs) / envio, "bytes_por_s": total / envio,
-            "latencia_ms": latencia, "verif_bloque_ms": ms,
-            "verif_entrada_us": ms * 1e3 / max(incluidas, 1), "bytes_bloque": info["size"],
+            "verif_bloque_ms": ms,
+            "verif_entrada_us": ms * 1e3 / max(incluidas, 1), "bytes_bloque": info["size"], **et,
         }
     finally:
-        for x in (c, b, a):
+        for x in (c, b, a, prx):
             if x:
                 x.parar()
 
@@ -363,7 +476,8 @@ def main() -> int:
     ap.add_argument("--quanticd-schnorr", type=Path, help="quanticd de experimental/solo-schnorr")
     ap.add_argument("--medicion-schnorr", type=Path, help="quantic-medicion de esa rama")
     ap.add_argument("--bitcoin-bin", type=Path, help="carpeta con bitcoind")
-    ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--reps", type=int, default=REPS_TESIS,
+                    help=f"repeticiones por sistema y escenario (tesis: {REPS_TESIS}; piloto: 5)")
     ap.add_argument("--n-igual", type=int, default=500)
     ap.add_argument("--n-lleno-quantic", type=int, default=700)
     ap.add_argument("--n-lleno-schnorr", type=int, default=16000)
@@ -384,8 +498,13 @@ def main() -> int:
     rng = random.Random(semilla)
     plan = [(s, e, r) for s in sistemas for e in ("igual", "lleno") for r in range(1, a.reps + 1)]
     rng.shuffle(plan)
+    # Una sesión por carpeta: no se mezclan corridas de ejecuciones distintas.
+    if (a.salida / "corridas.csv").exists():
+        print(f"{a.salida} ya tiene corridas.csv: usa una carpeta nueva", file=sys.stderr)
+        return 2
     a.salida.mkdir(parents=True, exist_ok=True)
-    (a.salida / "plan.json").write_text(json.dumps({"semilla": semilla, "plan": plan}, indent=1))
+    (a.salida / "plan.json").write_text(
+        json.dumps({"semilla": semilla, "reps": a.reps, "plan": plan}, indent=1))
     csv_path = a.salida / "corridas.csv"
     nuevo = not csv_path.exists()
     filas = []
