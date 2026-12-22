@@ -90,7 +90,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   mempool), y esa era la caída de ~955 a ~86 tx/s. `resultados/piloto-2/` explica la dispersión de
   la latencia de Quantic (el anuncio espera el `tick` de 250 ms del bucle de sincronización, y sin
   `TCP_NODELAY` aparecen esperas de ~40 ms), deja las opciones al dueño sin tocar el nodo y propone
-  el número de repeticiones. Sigue siendo un piloto.
+  el número de repeticiones. `resultados/piloto-3/` repite el piloto con #131 y #132: la
+  latencia de punta a punta de Quantic baja de ~213 a ~122 ms, su CV de 0,27 a 0,07, y se proponen
+  40 repeticiones por escenario. Sigue siendo un piloto.
 - **Medición para la tesis, fuera del nodo** (`medicion/`):
   - `quantic-medicion` genera transacciones firmadas de 1 entrada sin mandarlas y vuelve a
     verificar las entradas de un bloque con la función del consenso, en un hilo;

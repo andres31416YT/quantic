@@ -11,6 +11,9 @@ regtest efímeros en 127.0.0.1 que se apagan al terminar.
 > - `resultados/piloto-2/`: con la latencia por etapas y bitcoind con `-checkmempool=0`. Su
 >   `informe.md` explica de dónde salían la dispersión de la latencia y la caída del envío a
 >   bitcoind, y propone cuántas repeticiones usar.
+> - `resultados/piloto-3/`: lo mismo, con el anuncio inmediato (#131) y `TCP_NODELAY` con una
+>   escritura por trama (#132), aplicados también en `experimental/solo-schnorr`. Compara la
+>   latencia por etapas antes y después, y recalcula las repeticiones.
 
 ## Piezas
 
