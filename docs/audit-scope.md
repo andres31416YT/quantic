@@ -85,7 +85,7 @@ Lo siguiente **se auditará en una segunda ronda**:
 | Herramienta de custodios (`quantic-ckp`) | `crates/quantic-ckp/` |
 | Semillero DNS (`quantic-seeder`) | `crates/quantic-seeder/` |
 | Faucet de testnet | `faucet/` |
-| Prototipo de la L2 federada (sin puente ni red; ningún binario lo usa) | `l2-federada/` |
+| L2 federada: prototipo, puente y servicio local, solo regtest (el nodo no lo usa) | `l2-federada/`, `l2-servicio/` |
 | Monitoreo (exportador, Prometheus y Grafana) | `monitoreo/` |
 | Intercambio atómico con BTC | `scripts/intercambio_btc.py` |
 
@@ -207,6 +207,7 @@ Los marcados con generador Python son implementaciones independientes de la de R
 | `decode_addr` | `addr` con tope de 1 000 | referencia (P2P) |
 | `peer_fsm` | máquina de estados del par | referencia (P2P) |
 | `decode_fee_estimates` | archivo de estimación de tarifas | referencia (nodo) |
+| `decode_l2` | publicaciones y transacciones firmadas de la L2: ida y vuelta canónica, sin pánico | referencia (L2) |
 
 ### 3.3 Pruebas de integración y propiedades relevantes
 

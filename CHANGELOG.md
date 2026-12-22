@@ -51,6 +51,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   No funciona en mainnet, como el faucet y la cartera web. No cambia el RPC ni ningún crate del
   protocolo: lo quemado de un bloque no se muestra porque el RPC no da la tarifa base de un bloque
   pasado.
+- **Servicio local de la L2, solo regtest** (`l2-servicio/`, `docs/l2/servicio.md`):
+  - recibe transferencias y retiros, registra depósitos y arma lotes con el puente: barre,
+    acredita con 30 confirmaciones, aplica, firma y publica la raíz con la clase `0x0002`;
+  - guarda cada lote en disco antes de publicarlo, más las pendientes y los depósitos, con
+    escrituras atómicas;
+  - al arrancar reconstruye el estado desde los lotes guardados y vuelve a mandar lo que no llegó
+    al nodo;
+  - se niega a arrancar en testnet y mainnet, su API solo escucha en loopback, y tiene topes de
+    tamaño, de peticiones por IP, de peticiones a la vez, de tiempo y de pendientes.
+
+  La prueba de punta a punta en regtest hace un depósito, transferencias, un lote y un retiro, con
+  un corte con pendientes y otro entre guardar y publicar. Al final, alguien sin la carpeta del
+  servicio reconstruye el estado desde los lotes publicados. El objetivo de fuzzing `decode_l2`
+  prueba los decodificadores de lo que el servicio lee de disco y de la API (todavía no está en
+  la matriz de `fuzz.yml`).
 - **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
   `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
   - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;
