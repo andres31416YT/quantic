@@ -1,10 +1,11 @@
 ## Piloto 3: con el anuncio inmediato (#131) y `TCP_NODELAY` con una escritura por trama (#132)
 
-Binarios de una rama temporal (main 28f1187 + #131 + #132) y de `experimental/solo-schnorr`
-(790d63d), que tiene los mismos dos cambios. La firma sigue siendo la única diferencia entre
-`quantic` y `solo-schnorr`. bitcoind es el mismo de siempre (32.1, con `-checkmempool=0`). El
+Corresponde al nodo con #131 y #132 ya fusionados en main. Se midió antes de fusionarlos, con
+una rama temporal (main 28f1187 + #131 + #132), cuyo código es el mismo que el de main después de
+las dos fusiones. El control es `experimental/solo-schnorr` (790d63d), que tiene los mismos dos
+cambios: la firma sigue siendo la única diferencia entre `quantic` y `solo-schnorr`. bitcoind es el mismo de siempre (32.1, con `-checkmempool=0`). El
 método es igual al del piloto 2: 30 corridas, 5 por escenario, en orden aleatorio y con la máquina
-sin otra carga. **Sigue siendo un piloto, no el resultado de la tesis.**
+sin otra carga. **Es un ensayo, no un resultado de la tesis.**
 
 ### Latencia por etapas, antes (piloto 2) y después (piloto 3)
 
@@ -40,28 +41,37 @@ Mediana en ms, y entre corchetes el mínimo y el máximo.
   corrieron en sesiones distintas. **Solo se deben comparar sistemas medidos en la misma sesión**,
   con el orden aleatorio, como hace el piloto.
 - En «lleno» del control, una corrida mezcló recepción y validación: la recepción dio 257,6 ms y
-  la validación 50,9. Con un bloque compacto grande, la regla que separa las etapas por el último
-  byte de A no siempre acierta, y por eso el CV de la validación sale alto (0,44). La latencia
-  desde el anuncio, que no depende de esa separación, tiene un CV de 0,052.
+  la validación 50,9. Por eso el CV de la validación sale alto (0,44). La sección de método del
+  informe explica por qué en «lleno» no se pueden separar.
 
-### Repeticiones propuestas para la tesis (recalculadas)
+### Escenario «lleno»: latencia desde el anuncio hasta la punta en B
 
-Con un IC del 95 % y un margen de ±5 %, ahora casi todo pide 5–10 repeticiones (antes, la latencia
-de Quantic pedía 109–145). Lo que sigue pidiendo más:
+En «lleno» esta es la latencia que se compara, en los tres sistemas. Mediana en ms, entre
+corchetes el mínimo y el máximo, y el CV.
+
+| Sistema | Antes (piloto 2) | Después (piloto 3) | CV después |
+|---|---|---|---|
+| quantic | 157,0 [110,0–158,2] | 72,3 [70,0–76,8] | 0,036 |
+| solo-schnorr | 332,7 [272,4–391,4] | 307,9 [285,1–325,2] | 0,052 |
+| bitcoind | 21,8 [20,8–23,6] | 26,0 [23,6–27,7] | 0,068 |
+
+Las etapas por separado quedan en el informe y en `corridas.csv`.
+
+### Repeticiones para la tesis
+
+Con un IC del 95 % y un margen de ±5 %, casi todo pide ahora entre 5 y 10 repeticiones (antes, la
+latencia de Quantic pedía entre 109 y 145). Lo que más pide:
 
 | Sistema y escenario | Métrica | Media | CV | Repeticiones (±5 %) |
 |---|---|---|---|---|
 | solo-schnorr «igual» | latencia de punta a punta | 31,5 ms | 0,165 | 43 |
 | bitcoind «igual» | latencia de punta a punta | 4,1 ms | 0,165 | 42 |
 | bitcoind «igual» | verificación por entrada | 24,5 µs | 0,149 | 35 |
-| solo-schnorr «lleno» | validación (separada por etapas) | 236 ms | 0,443 | 302, por el problema del método descrito arriba |
 
-Propuesta: **40 repeticiones por escenario para todas las métricas**, que cubren los tres primeros
-casos con ±5 %.
+En «lleno», la validación separada por etapas no se usa para comparar, así que su CV (0,44 en el
+control) no cuenta.
 
-- Si se acepta un margen **absoluto** para lo que mide pocos milisegundos (por ejemplo, ±0,5 ms en
-  la latencia de bitcoind «igual»), alcanza con menos.
-- Para la validación en «lleno» del control conviene informar la latencia desde el anuncio, o
-  mejorar la regla que separa las etapas, en vez de subir las repeticiones.
-- Esto reemplaza la propuesta provisional de 20 y 40. Vale con #131 y #132 en el nodo: si no se
-  fusionan, vuelve a valer lo del piloto 2.
+**Quedan fijadas 40 repeticiones por combinación: 3 sistemas × 2 escenarios × 40 = 240 corridas**,
+en una sola sesión y en orden aleatorio. Con ±5 %, 40 cubren casi todo. Las dos latencias de «igual»
+que piden 42 y 43 son de pocos milisegundos: con 40, su margen queda en ±5,1 %. Las 240 corridas
+todavía no se hicieron.

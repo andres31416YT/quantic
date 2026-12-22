@@ -1,8 +1,10 @@
 #!/usr/bin/env python3.11
 """Piloto de medición para la tesis: Quantic, el control solo con Schnorr y bitcoind.
 
-PILOTO: sirve para afinar el método y estimar cuántas repeticiones hacen falta. No es el
-resultado de la tesis.
+Los pilotos (--reps 5) son ensayos: sirven para afinar el método y estimar cuántas repeticiones
+hacen falta, y no son el resultado de la tesis. Para la tesis quedan fijadas REPS_TESIS = 40
+repeticiones por combinación de sistema y escenario (3 × 2 × 40 = 240 corridas), en una sola
+sesión (una sola ejecución de este script, en una carpeta nueva) y en orden aleatorio.
 
 Cada corrida arranca nodos regtest NUEVOS en 127.0.0.1, en una carpeta temporal, y los apaga al
 terminar (también si algo falla). No se conecta a ninguna red pública.
@@ -24,6 +26,8 @@ Métricas por corrida:
 """
 
 from __future__ import annotations
+
+REPS_TESIS = 40
 
 import argparse
 import base64
@@ -472,7 +476,8 @@ def main() -> int:
     ap.add_argument("--quanticd-schnorr", type=Path, help="quanticd de experimental/solo-schnorr")
     ap.add_argument("--medicion-schnorr", type=Path, help="quantic-medicion de esa rama")
     ap.add_argument("--bitcoin-bin", type=Path, help="carpeta con bitcoind")
-    ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--reps", type=int, default=REPS_TESIS,
+                    help=f"repeticiones por sistema y escenario (tesis: {REPS_TESIS}; piloto: 5)")
     ap.add_argument("--n-igual", type=int, default=500)
     ap.add_argument("--n-lleno-quantic", type=int, default=700)
     ap.add_argument("--n-lleno-schnorr", type=int, default=16000)
@@ -493,8 +498,13 @@ def main() -> int:
     rng = random.Random(semilla)
     plan = [(s, e, r) for s in sistemas for e in ("igual", "lleno") for r in range(1, a.reps + 1)]
     rng.shuffle(plan)
+    # Una sesión por carpeta: no se mezclan corridas de ejecuciones distintas.
+    if (a.salida / "corridas.csv").exists():
+        print(f"{a.salida} ya tiene corridas.csv: usa una carpeta nueva", file=sys.stderr)
+        return 2
     a.salida.mkdir(parents=True, exist_ok=True)
-    (a.salida / "plan.json").write_text(json.dumps({"semilla": semilla, "plan": plan}, indent=1))
+    (a.salida / "plan.json").write_text(
+        json.dumps({"semilla": semilla, "reps": a.reps, "plan": plan}, indent=1))
     csv_path = a.salida / "corridas.csv"
     nuevo = not csv_path.exists()
     filas = []

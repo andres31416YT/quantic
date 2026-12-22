@@ -19,7 +19,8 @@ NOMBRES = {
     "vbytes_tx": "vbytes por transacción",
     "tx_por_s": "envío: tx/s aceptadas por la mempool",
     "bytes_por_s": "envío: bytes/s aceptados",
-    "latencia_ms": "latencia de propagación del bloque (ms)",
+    "latencia_ms": "latencia de propagación del bloque, de punta a punta (ms)",
+    "latencia_desde_anuncio_ms": "latencia desde el anuncio hasta la punta en B (ms)",
     "verif_bloque_ms": "verificación del bloque, 1 hilo (ms)",
     "verif_entrada_us": "verificación por entrada, 1 hilo (µs)",
     "n_incluidas": "transacciones en el bloque",
@@ -28,6 +29,7 @@ NOMBRES = {
 ETAPAS = {
     "minado_ms": "llamada que mina (armar y conectar el bloque en A)",
     "hasta_anuncio_ms": "desde que empieza a minar hasta el primer byte de A a B",
+    "espera_anuncio_ms": "desde que vuelve la llamada que mina hasta ese primer byte",
     "anuncio_a_pedido_ms": "del anuncio al pedido de B",
     "recepcion_ms": "del pedido al último byte de A",
     "validacion_ms": "del último byte a la nueva punta en B (reconstruir y validar)",
@@ -111,6 +113,19 @@ def main() -> int:
              "no la capacidad de la red.")
     o.append("- Con 5 repeticiones, el p95 es casi el máximo: no hay que leerlo como un percentil fino.")
     if etapas:
+        o.append("- **En «lleno», la latencia que se compara es la que va desde el anuncio**, en los tres "
+                 "sistemas. Las etapas se conservan, pero ahí la recepción y la validación no se pueden "
+                 "separar bien. El proxy no ve los mensajes, porque el P2P va cifrado en Quantic y "
+                 "en bitcoind (transporte v2, el de Bitcoin Core 32 por defecto). Por eso la "
+                 "frontera se pone en el último trozo de A a B antes de la nueva punta. Cualquier otro "
+                 "mensaje de A que llegue mientras B valida (un ping, un anuncio, la respuesta a un "
+                 "pedido de transacciones que faltaban) corre esa frontera hacia adelante, y parte de "
+                 "la validación queda contada como recepción. Con un bloque chico la validación dura "
+                 "pocos milisegundos y casi no pasa; con uno lleno dura cientos y pasa a veces. "
+                 "Separarlas bien exigiría descifrar el tráfico o marcas de tiempo dentro de los "
+                 "nodos, que hoy no hay. La latencia desde el anuncio es la suma de las dos y no "
+                 "depende de esa frontera.")
+    if etapas:
         o.append("- bitcoind corre con `-checkmempool=0 -checkblockindex=0`. En regtest Bitcoin Core "
                  "revisa por defecto toda la mempool después de cada transacción, una comprobación de "
                  "depuración que hace cada envío O(tamaño de la mempool). Quantic no tiene nada "
@@ -135,7 +150,7 @@ def main() -> int:
                     continue
                 media, sd = float(x["media"]), float(x["desv"])
                 c = f"{fmt(media)} ± {fmt(sd)}"
-                if m == "latencia_ms":
+                if m in ("latencia_ms", "latencia_desde_anuncio_ms"):
                     c += f" (med. {fmt(float(x['mediana']))}, p95 {fmt(float(x['p95']))})"
                 c += f" [n={x['n']}]"
                 celdas.append(c)
@@ -167,29 +182,40 @@ def main() -> int:
     o.append("## Cuántas repeticiones harían falta\n")
     o.append("Para un intervalo de confianza del 95 % con un margen de ±5 % de la media: "
              "n = ⌈(1,96 · CV / 0,05)²⌉, con el coeficiente de variación (CV) del piloto. Si el CV es "
-             "muy chico, alcanza con las 5 del piloto.\n")
-    o.append("| Sistema | Escenario | Métrica | CV | Repeticiones |")
-    o.append("|---|---|---|---|---|")
+             "muy chico, alcanza con las 5 del piloto. Solo cuentan las métricas que se comparan; "
+             "las etapas de la latencia son informativas. La espera desde que vuelve la llamada que "
+             "mina tiene una media cerca de 0 (puede ser negativa), así que su CV no dice nada.\n")
+    o.append("| Sistema | Escenario | Métrica | CV | Repeticiones | ¿Cuenta? |")
+    o.append("|---|---|---|---|---|---|")
     peor = 0
     peor_m = ""
     sin_latencia = 0
     for x in resumen:
-        if x["metrica"] == "n_incluidas":
+        m = x["metrica"]
+        if m == "n_incluidas":
             continue
+        cuenta = m in NOMBRES
         n = int(x["reps_necesarias"])
-        if n > peor:
-            peor, peor_m = n, f"{NOMBRES.get(x['metrica'], x['metrica'])} ({x['sistema']}, «{x['escenario']}»)"
-        if x["metrica"] != "latencia_ms":
+        if cuenta and n > peor:
+            peor, peor_m = n, f"{NOMBRES[m]} ({x['sistema']}, «{x['escenario']}»)"
+        if cuenta and m not in ("latencia_ms", "latencia_desde_anuncio_ms"):
             sin_latencia = max(sin_latencia, n)
-        o.append(f"| {x['sistema']} | {x['escenario']} | {NOMBRES.get(x['metrica'], x['metrica'])} | "
-                 f"{float(x['cv']):.3f} | {n} |")
+        nombre = NOMBRES.get(m) or ETAPAS.get(m) or m
+        reps_c = "—" if m == "espera_anuncio_ms" else str(n)
+        o.append(f"| {x['sistema']} | {x['escenario']} | {nombre} | {float(x['cv']):.3f} | {reps_c} | "
+                 f"{'sí' if cuenta else 'no (etapa)'} |")
     o.append("")
-    o.append(f"**La métrica más variable es la {peor_m}: pide {peor} repeticiones.** Sin contar la "
-             f"latencia, ninguna métrica pide más de {sin_latencia}. Antes de fijar el número para la "
-             "tesis conviene ver de dónde sale la dispersión de la latencia (por ejemplo, con marcas de "
-             "tiempo en los registros de los dos nodos): si es del método de medición y se puede "
-             "reducir, harán falta muchas menos repeticiones; si no, hay que planear al menos ese "
-             "número por escenario, con el orden aleatorio y la máquina sin otra carga.\n")
+    o.append(f"En este ensayo, de las métricas que se comparan, la más variable es la {peor_m}: pide "
+             f"{peor} repeticiones. Sin contar la latencia, ninguna pide más de {sin_latencia}.\n")
+    o.append("**Para la tesis quedan fijadas 40 repeticiones por combinación de sistema y escenario: "
+             "3 × 2 × 40 = 240 corridas, en una sola sesión y en orden aleatorio, con la máquina sin "
+             "otra carga** (`piloto.py` sin `--reps`, en una carpeta nueva). La validación separada por "
+             "etapas en «lleno» no se usa para comparar, por lo que explica la sección de método, así "
+             "que su CV no cuenta para este número.\n")
+    reps = plan.get("reps") or max((int(p[2]) for p in plan["plan"]), default=0)
+    if reps < 40:
+        o.append(f"Este informe es de un ensayo con {reps} repeticiones por combinación, no de las 240 "
+                 "corridas de la tesis.\n")
     if fallos:
         o.append("## Corridas que fallaron\n")
         o.extend(f"- `{f}`" for f in fallos)
