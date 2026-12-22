@@ -36,8 +36,10 @@ pub struct PuertoOcupado(pub String);
 ///
 /// `quanticd` termina con ese error si es el puerto P2P, y lo anota sin terminar
 /// («RPC detenido: …») si es el del RPC. `bitcoind` lo anota en su `debug.log`. Solo cuenta
-/// este error: cualquier otro sigue haciendo fallar la prueba.
-fn dice_puerto_ocupado(log: &str) -> bool {
+/// este error: cualquier otro sigue haciendo fallar la prueba. También sirve para otros
+/// procesos del arnés, como el exportador de métricas (Python escribe
+/// `OSError: [Errno 98] Address already in use`).
+pub fn dice_puerto_ocupado(log: &str) -> bool {
     log.contains("Address already in use")
         || log.contains("os error 98")
         || log.contains("os error 48")

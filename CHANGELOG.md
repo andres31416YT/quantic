@@ -533,7 +533,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   sin hueco entre elegirlo y usarlo. Los puertos de los nodos no se pueden reservar desde fuera del
   proceso: si un nodo dice que su puerto P2P o RPC ya está en uso, el arnés vuelve a arrancarlo con
   otro puerto, hasta 20 veces. Ante cualquier otro error, la prueba sigue fallando como antes y
-  ahora muestra lo que escribió el nodo. Lo que comprueban las pruebas no cambia. Pruebas nuevas en
+  ahora muestra lo que escribió el nodo. Lo mismo para el exportador de métricas que arranca
+  `reorg_red.rs`. Lo que comprueban las pruebas no cambia. Pruebas nuevas en
   `crates/quantic-node/tests/arnes_puertos.rs`.
 - **Paquete de auditoría sin SBOM:** si faltaba `cargo cyclonedx`, el script armaba el paquete completo
   sin SBOM y solo lo decía en el manifiesto. Ahora se niega antes de empezar, salvo con `--sin-sbom`. La
