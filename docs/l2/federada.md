@@ -8,7 +8,7 @@
 
 **Estado: diseño, sin implementar en el nodo.** No cambia el consenso, ni la hoja 0x03, ni el
 encabezado de lote (`QTC-L2-BATCH-v1`), ni la clase `0x0002`. Todo lo que hace falta ya existe en
-la cadena base; lo demás vive fuera del nodo. Al final hay una [lista de decisiones](#decisiones-pendientes).
+la cadena base; lo demás vive fuera del nodo. Al final están las [decisiones](#decisiones), ya tomadas.
 
 ## 1. En una frase
 
@@ -152,7 +152,7 @@ reorganización máxima que acepta un nodo (`max_reorg_depth` = 20):
    depositado. Un verificador acepta ese depósito solo si en **su** cadena el outpoint está gastado
    por una transacción de lote con `C_dep` confirmaciones o más. Si no, rechaza el lote entero.
 
-Recomiendo `C_dep = 30` (unos 60 minutos), es decir, 21 más un margen.
+Decidido: `C_dep = 30` (unos 60 minutos), es decir, 21 más un margen (D4).
 
 - **Si una reorganización deshace el barrido** (menos de 21 bloques), el depósito vuelve a estar
   sin gastar y su hoja de reembolso vuelve a contar. No pasa nada malo, porque todavía no se
@@ -179,7 +179,7 @@ repartir el QTIC según el **último estado publicado**.
 
 - `older` se reinicia solo: cada lote crea una salida puente nueva, con su reloj a cero. Mientras
   la federación funcione, el consejo nunca puede gastar.
-- Tope de `T_r`: 65 535 × 512 s, unos 388 días. Recomiendo 90 días (D3).
+- Tope de `T_r`: 65 535 × 512 s, unos 388 días. Decidido: 90 días (D3).
 - **El consejo no puede obligarse a repartir bien.** Sin covenants, la hoja de emergencia solo
   dice *quién* puede gastar, no *a dónde*. Es otra confianza, más chica (solo actúa si la
   federación se cae) pero real.
@@ -194,7 +194,7 @@ repartir el QTIC según el **último estado publicado**.
 La cadena base solo guarda 32 B por lote. Los datos (las transacciones con sus firmas) los
 publica la federación fuera de la cadena.
 
-- Cada miembro guarda y sirve todos los lotes. Recomiendo, además, espejos independientes (D7).
+- Cada miembro guarda y sirve todos los lotes, y hay al menos dos espejos independientes (D7).
 - Un verificador no acepta un lote sin sus datos. Si faltan, para él la L2 se detiene.
 - Cada usuario debería guardar la prueba de Merkle de su cuenta en cada lote que le importa: es lo
   que el consejo necesitaría para repartir.
@@ -241,7 +241,7 @@ la L2 más de lo que confía a esa federación.**
 | Detener la L2 | `n − k + 1` miembros que no firman | no hay lotes ni retiros | salida de emergencia tras `T_r`; reembolso de depósitos tras `T_d` |
 | Censurar a un usuario | `k` miembros | su retiro no entra | ninguna en la cadena base; se ve si publica su retiro firmado |
 | Retener datos | la federación | nadie puede verificar | espejos; los verificadores no aceptan el lote |
-| Robo por el consejo | `k_r` de recuperación | solo tras `T_r` sin lotes | `T_r` largo, llaves en frío, consejo distinto de la federación |
+| Robo por el consejo | 5 de los 7 del consejo | todo el puente, pero solo tras `T_r` = 90 días sin lotes | ver § 9.4 |
 | Repetir una transacción | cualquiera | — | nonce por cuenta e id de la federación en la firma |
 | Raíz publicada por otro | cualquiera | — | solo cuenta la de la transacción que gasta el puente |
 | Reorganización | mineros | se pierde un lote reciente | 21 confirmaciones; la misma transacción se vuelve a publicar |
@@ -258,6 +258,24 @@ mostrarle una historia en la que el barrido no existe, y en esa historia la hoja
 vuelve a contar. Eso exige reescribir más de 21 bloques, un ataque del 51 % sostenido, que afecta
 a toda la cadena base y no solo a la L2. Los checkpoints del nodo lo acotan.
 
+### 9.4 Si el consejo se pone de acuerdo para robar
+
+**Pasado `T_r` sin ningún lote, 5 de los 7 miembros del consejo pueden llevarse todo el puente.**
+Sin covenants, la hoja de emergencia solo dice quién puede gastar, no a dónde, así que nada obliga
+al consejo a repartir según el último estado.
+
+- **Antes de `T_r` no puede hacer nada:** cada lote crea una salida puente nueva y su reloj vuelve
+  a cero. Mientras la federación publique, aunque sea un lote vacío cada pocos días, el consejo
+  nunca llega a poder gastar.
+- **Para robar sin esperar, haría falta además detener a la federación** por 90 días: 5 miembros
+  de la federación que dejan de firmar, o los 11 que se ponen de acuerdo, y en ese caso ya pueden
+  robar ellos (§ 9.1).
+- **Lo que reduce el riesgo:** que el consejo no comparta ningún miembro ni llave con la
+  federación (D2), llaves en frío y un plazo largo que deja ver la caída y avisar antes de que
+  venza.
+- **Lo que no se puede evitar con las hojas actuales:** que, una vez vencido `T_r`, el consejo
+  reparta mal o se quede con todo. Es el mismo límite de § 10.
+
 ## 10. Límites con las hojas actuales
 
 - No hay salida unilateral para el saldo de la L2: haría falta un covenant.
@@ -266,64 +284,62 @@ a toda la cadena base y no solo a la L2. Los checkpoints del nodo lo acotan.
 - Cada gasto del puente o barrido cuesta unos 80 KB de firmas con `k = 11`.
 - La raíz del lote tiene 128 bits frente a colisiones (SHA3-256), como dice su diseño.
 
-## Decisiones pendientes
+## Decisiones
 
-Todas son reversibles porque nada de esto es consenso. Un prototipo fuera del nodo solo necesita
-D4, D6, D9 y D10; las demás importan cuando haya puente.
+Todas fueron tomadas por el usuario el 2026-12-21 y se pueden revertir, porque nada de esto es
+consenso. Un prototipo fuera del nodo solo necesita D4, D6, D9 y D10.
 
-**Decididas por el usuario (2026-12-21):**
+### D1. Federación: 11-de-15
 
-- **D4 (aceptada con una condición):** `T_d` = 14 días, siempre que un depósito acreditado ya no
-  se pueda reembolsar. Lo garantiza § 5.3: barrido, `C_dep ≥ 21` confirmaciones (se recomienda 30)
-  y solo después la acreditación.
-- **D5–D10:** aceptadas tal como se recomiendan en la tabla de abajo.
+Para robar hay que comprometer a 11 miembros, y la L2 sigue funcionando con 4 caídos. Cada
+barrido o lote lleva 11 firmas híbridas, unos 80 KB de testigo.
 
-**Pendientes: D1, D2 y D3.**
+Alternativas descartadas:
+- **7-de-10:** unos 51 KB por gasto, pero alcanza con comprometer a 7 y la L2 se detiene con 4
+  caídos.
+- **12-de-16,** el tope de la hoja 0x03: unos 88 KB por gasto y sin margen para crecer.
 
-### D1. `k` y `n` de la federación
+### D2. Consejo de recuperación: 5-de-7, con condiciones
 
-- **Recomendación: 11-de-15.** Para robar hay que comprometer a 11 miembros, y la L2 sigue
-  funcionando con 4 caídos. Cada barrido o lote lleva 11 firmas híbridas, unos 80 KB de testigo.
-- **Alternativa A: 7-de-10.** Las transacciones son más baratas (unos 51 KB), pero alcanza con
-  comprometer a 7 y la L2 se detiene con 4 caídos.
-- **Alternativa B: 12-de-16,** el tope de la hoja 0x03. Es lo más difícil de comprometer (12), pero
-  no deja margen para crecer sin cambiar de esquema, y cuesta unos 88 KB por gasto.
-- **Qué pesa:** más `k` encarece el robo y cada gasto. Con `n − k` más grande, la federación
-  aguanta más caídas, pero bajar `k` abarata el robo.
+El usuario aceptó el consejo con cuatro condiciones, y todas se cumplen:
 
-### D2. Consejo de recuperación
+| Condición | Cómo se cumple |
+|---|---|
+| Ningún miembro ni llave en común con la federación | Son 7 personas que no están entre los 15 miembros, y ninguna de sus llaves es de un miembro. Antes de crear el puente se comprueba que ningún `key_hash` del consejo esté en la lista de la federación |
+| Firma híbrida completa | La hoja de emergencia es una hoja 0x03, y en ella cada llave es híbrida (Schnorr + ML-DSA-87, C22) y firma con las dos partes |
+| Umbral de mayoría amplia | 5 de 7 (71 %, más de dos tercios) |
+| Solo después de `T_r` | La misma hoja exige `older(T_r)` con **Y**: sin ese plazo, las 5 firmas no valen. Cada lote crea una salida puente nueva y reinicia el plazo |
 
-- **Recomendación: 5-de-7, con miembros distintos de los de la federación** y llaves en frío.
-  Solo puede actuar después de `T_r` sin lotes (§ 6).
-- **Alternativa A: sin consejo.** El puente solo tiene la hoja k-de-n. Se quita una confianza más,
-  pero si la federación pierde sus llaves o desaparece, los fondos quedan trabados para siempre.
-- **Alternativa B: los mismos miembros de la federación,** con un umbral más bajo (por ejemplo,
-  5-de-15) después de `T_r`. Es más simple de operar, pero no protege si la federación entera
-  desaparece, y le da a un grupo más chico de la misma federación una vía para llevarse los fondos.
-- **Qué pesa:** el consejo protege contra la caída de la federación, no contra su robo, y añade su
-  propio riesgo de robo después de `T_r`.
+**El consejo también puede robar.** Pasado `T_r` sin lotes, si 5 de sus 7 miembros se ponen de
+acuerdo, pueden llevarse todo el puente, porque la hoja dice quién gasta pero no a dónde (§ 6). Se
+detalla en § 9.4.
 
-### D3. `T_r`, plazo de la emergencia
+Alternativas descartadas: sin consejo (si la federación pierde sus llaves, los fondos quedan
+trabados para siempre) y un consejo hecho con los mismos miembros de la federación (no protege si
+desaparece entera).
 
-- **Recomendación: 90 días**, con `older` por tiempo (en unidades de 512 s, unos 15 188 unidades).
-- **Alternativa A: 30 días.** Los fondos quedan trabados menos tiempo si la federación cae, pero
-  el consejo podría actuar después de una caída larga pero recuperable de la federación.
-- **Alternativa B: 365 días,** cerca del tope de unos 388 días. El consejo casi nunca podrá actuar,
-  pero una caída real deja los fondos trabados un año.
-- **Qué pesa:** cualquier lote reinicia el plazo, porque crea una salida puente nueva. Un `T_r`
-  corto solo es un riesgo si la federación puede estar parada más tiempo que eso sin haber caído.
+### D3. `T_r` = 90 días
 
-### Tabla
+`older` por tiempo: 15 188 unidades de 512 s (7 776 256 s, 90 días y 4 minutos), muy por debajo
+del tope de 65 535 unidades.
 
-| | Decisión | Recomendación | Estado |
-|---|---|---|---|
-| D1 | `k` y `n` de la federación | **11-de-15** (arriba) | pendiente |
-| D2 | Consejo de recuperación | **5-de-7, distinto de la federación** (arriba) | pendiente |
-| D3 | `T_r`, plazo de la emergencia | **90 días** (arriba) | pendiente |
-| D4 | `T_d`, plazo de reembolso de un depósito | **14 días**, con la acreditación de § 5.3 (`C_dep ≥ 21`, recomendado 30) | aceptada |
-| D5 | Depósito y retiro mínimos | Fijarlos para que el barrido (unos 80 KB de firmas) cueste menos del 1 % del monto. Cuánto es depende de la tarifa base real: hay que medirla en testnet | aceptada |
-| D6 | Etiquetas `QTC-L2-*` nuevas | **Dejarlas en el código de la L2**, fuera del registro del nodo, hasta que la L2 exista de verdad. Registrarlas después es solo documentación | aceptada |
-| D7 | Disponibilidad de datos | Cada miembro sirve todo, y **al menos dos espejos independientes** de la federación | aceptada |
-| D8 | Distribución prefirmada como salida de emergencia | **No por ahora.** La federación firmaría en cada lote una tx con `lock_time` futuro que reparte el puente según el estado; con miles de cuentas no cabe en una tx y sigue dependiendo de la federación | aceptada |
-| D9 | Firma de las transacciones de la L2 | **Híbrida completa**, como en la cadena base, aunque cueste 4,7 KB por transacción. Solo ML-DSA-87 ahorra 64 B y pierde la defensa contra un fallo de ML-DSA | aceptada |
-| D10 | Modelo de estado | **Cuentas con nonce**: es lo más simple de verificar y de probar. UTXO en la L2 se puede estudiar después | aceptada |
+Alternativas descartadas: 30 días (el consejo podría actuar tras una caída de la que la federación
+se habría recuperado) y 365 días (una caída real deja los fondos trabados un año).
+
+### D4. `T_d` = 14 días y `C_dep` = 30 confirmaciones
+
+El usuario aceptó 14 días con la condición de que un depósito acreditado ya no se pueda
+reembolsar. Lo garantiza § 5.3: primero el barrido, después 30 confirmaciones (más que la
+reorganización máxima de 20) y solo entonces la acreditación. El prototipo usa 30 y rechaza
+cualquier configuración con menos de 21.
+
+### D5 a D10
+
+| | Decisión | Lo decidido |
+|---|---|---|
+| D5 | Depósito y retiro mínimos | Fijarlos para que el barrido (unos 80 KB de firmas) cueste menos del 1 % del monto. Cuánto es depende de la tarifa base real: hay que medirla en testnet |
+| D6 | Etiquetas `QTC-L2-*` nuevas | **Dejarlas en el código de la L2**, fuera del registro del nodo, hasta que la L2 exista de verdad. Registrarlas después es solo documentación |
+| D7 | Disponibilidad de datos | Cada miembro sirve todo, y **al menos dos espejos independientes** de la federación |
+| D8 | Distribución prefirmada como salida de emergencia | **No por ahora.** La federación firmaría en cada lote una tx con `lock_time` futuro que reparte el puente según el estado; con miles de cuentas no cabe en una tx y sigue dependiendo de la federación |
+| D9 | Firma de las transacciones de la L2 | **Híbrida completa**, como en la cadena base, aunque cueste 4,7 KB por transacción. Solo ML-DSA-87 ahorra 64 B y pierde la defensa contra un fallo de ML-DSA |
+| D10 | Modelo de estado | **Cuentas con nonce**: es lo más simple de verificar y de probar. UTXO en la L2 se puede estudiar después |
