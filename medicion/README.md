@@ -4,8 +4,13 @@ Scripts de carga y medición para comparar Quantic con un control solo con Schno
 bitcoind, con el mismo patrón de carga. **No cambian el nodo:** hablan con él por RPC, en nodos
 regtest efímeros en 127.0.0.1 que se apagan al terminar.
 
-> Lo que hay en `resultados/` es un **piloto**: sirve para probar el método y estimar cuántas
-> repeticiones hacen falta. No es el resultado de la tesis.
+> Lo que hay en `resultados/` son **pilotos**: sirven para probar el método y estimar cuántas
+> repeticiones hacen falta. No son el resultado de la tesis.
+>
+> - `resultados/piloto/`: el primero.
+> - `resultados/piloto-2/`: con la latencia por etapas y bitcoind con `-checkmempool=0`. Su
+>   `informe.md` explica de dónde salían la dispersión de la latencia y la caída del envío a
+>   bitcoind, y propone cuántas repeticiones usar.
 
 ## Piezas
 
@@ -38,7 +43,9 @@ Por corrida se miden:
 
 - bytes por transacción y por entrada (1 entrada por transacción), y vbytes;
 - transacciones y bytes por segundo aceptados por la mempool del nodo A;
-- latencia de propagación del bloque de A a B;
+- latencia de propagación del bloque de A a B, por etapas: minado, anuncio, pedido, recepción y
+  validación hasta la nueva punta. Se miden con un proxy TCP en 127.0.0.1 entre A y B, que anota
+  hora, sentido y tamaño de cada trozo; el P2P va cifrado, así que no ve los mensajes;
 - verificación por bloque y por entrada, en un hilo.
 
 El resumen da media, desviación, CV, mediana, p95 y las repeticiones necesarias para un IC del

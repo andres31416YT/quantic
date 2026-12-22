@@ -33,6 +33,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Medición: latencia por etapas y segundo piloto** (`medicion/`). Un proxy TCP en 127.0.0.1
+  entre A y B separa la latencia en minado, anuncio, pedido, recepción y validación. bitcoind corre
+  con `-checkmempool=0`: la comprobación de depuración de regtest hacía cada envío O(tamaño de la
+  mempool), y esa era la caída de ~955 a ~86 tx/s. `resultados/piloto-2/` explica la dispersión de
+  la latencia de Quantic (el anuncio espera el `tick` de 250 ms del bucle de sincronización, y sin
+  `TCP_NODELAY` aparecen esperas de ~40 ms), deja las opciones al dueño sin tocar el nodo y propone
+  el número de repeticiones. Sigue siendo un piloto.
 - **Medición para la tesis, fuera del nodo** (`medicion/`):
   - `quantic-medicion` genera transacciones firmadas de 1 entrada sin mandarlas y vuelve a
     verificar las entradas de un bloque con la función del consenso, en un hilo;

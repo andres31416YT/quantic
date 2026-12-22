@@ -24,6 +24,16 @@ NOMBRES = {
     "verif_entrada_us": "verificación por entrada, 1 hilo (µs)",
     "n_incluidas": "transacciones en el bloque",
 }
+# Etapas de la latencia (desde que existen en el CSV).
+ETAPAS = {
+    "minado_ms": "llamada que mina (armar y conectar el bloque en A)",
+    "hasta_anuncio_ms": "desde que empieza a minar hasta el primer byte de A a B",
+    "anuncio_a_pedido_ms": "del anuncio al pedido de B",
+    "recepcion_ms": "del pedido al último byte de A",
+    "validacion_ms": "del último byte a la nueva punta en B (reconstruir y validar)",
+    "latencia_desde_anuncio_ms": "del anuncio a la nueva punta",
+    "latencia_ms": "de punta a punta",
+}
 ORDEN_SIS = ["quantic", "solo-schnorr", "bitcoind"]
 
 
@@ -85,18 +95,32 @@ def main() -> int:
              "`-debug=bench` en un nodo con `-blocksonly=1 -par=1`, que no tiene las transacciones en "
              "su mempool ni en su caché de firmas. No es exactamente lo mismo: lo de bitcoind incluye "
              "algo de trabajo además de los scripts.")
-    o.append("- **Latencia.** Tiempo desde que A mina el bloque hasta que B lo tiene como punta, con B "
-             "consultando cada 1 ms por RPC. B ya tiene las transacciones en su mempool: se le mandan también por RPC, sin medir, porque los dos nodos limitan los anuncios de transacciones por par (defensa contra DoS) y con bloques llenos no le llegarían todas por la red. Incluye la "
-             "cadencia con que cada nodo anuncia bloques, que no es la misma en los dos programas.")
+    o.append("- **Latencia.** Tiempo desde que A empieza a minar el bloque hasta que B lo tiene como "
+             "punta, con B consultando cada 1 ms por RPC. B ya tiene las transacciones en su mempool: "
+             "se le mandan también por RPC, sin medir, porque los dos nodos limitan los anuncios de "
+             "transacciones por par (defensa contra DoS) y con bloques llenos no le llegarían todas "
+             "por la red.")
+    etapas = bool(corridas) and "validacion_ms" in corridas[0]
+    if etapas:
+        o.append("- **Etapas.** B se conecta a A a través de un proxy TCP en 127.0.0.1 que anota la hora, "
+                 "el sentido y el tamaño de cada trozo. El P2P va cifrado en los dos programas, así que "
+                 "las etapas se deducen del sentido y del orden del tráfico. Antes de minar se espera "
+                 "a que el enlace pase 2 s sin tráfico.")
     o.append("- **Envío.** `sendrawtransaction` de a una, por una conexión persistente sin Nagle, al "
              "nodo A sin cartera cargada. Mide la aceptación en la mempool (incluida la verificación), "
              "no la capacidad de la red.")
     o.append("- Con 5 repeticiones, el p95 es casi el máximo: no hay que leerlo como un percentil fino.")
-    o.append("- El envío a bitcoind baja mucho al crecer la mempool (unas mil "
-             "tx/s con 500 transacciones y menos de cien con un bloque lleno, en el piloto y en los "
-             "ensayos previos), mientras que Quantic se mantiene "
-             "parejo. No se investigó la causa: antes del experimento de verdad hay que revisarla, "
-             "porque puede ser un efecto del método de envío y no del nodo.\n")
+    if etapas:
+        o.append("- bitcoind corre con `-checkmempool=0 -checkblockindex=0`. En regtest Bitcoin Core "
+                 "revisa por defecto toda la mempool después de cada transacción, una comprobación de "
+                 "depuración que hace cada envío O(tamaño de la mempool). Quantic no tiene nada "
+                 "parecido.\n")
+    else:
+        o.append("- El envío a bitcoind baja mucho al crecer la mempool (unas mil "
+                 "tx/s con 500 transacciones y menos de cien con un bloque lleno, en el piloto y en los "
+                 "ensayos previos), mientras que Quantic se mantiene "
+                 "parejo. No se investigó la causa: antes del experimento de verdad hay que revisarla, "
+                 "porque puede ser un efecto del método de envío y no del nodo.\n")
     o.append("## Resultados del piloto (media ± desviación; mediana y p95 en la latencia)\n")
     for esc in ("igual", "lleno"):
         o.append(f"### Escenario «{esc}»\n")
@@ -117,6 +141,29 @@ def main() -> int:
                 celdas.append(c)
             o.append(f"| {nombre} | " + " | ".join(celdas) + " |")
         o.append("")
+    if etapas:
+        o.append("## Etapas de la latencia (mediana; entre corchetes, mínimo y máximo), en ms\n")
+        for esc in ("igual", "lleno"):
+            o.append(f"### Escenario «{esc}»\n")
+            o.append("| Etapa | " + " | ".join(sis) + " |")
+            o.append("|---|" + "---|" * len(sis))
+            for m, nombre in ETAPAS.items():
+                celdas = []
+                for s in sis:
+                    xs = [float(c[m]) for c in corridas
+                          if c["sistema"] == s and c["escenario"] == esc and c.get(m) not in ("", None)]
+                    xs = [x for x in xs if x == x]
+                    if not xs:
+                        celdas.append("—")
+                        continue
+                    xs.sort()
+                    med = xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
+                    celdas.append(f"{fmt(med)} [{fmt(xs[0])}–{fmt(xs[-1])}]")
+                o.append(f"| {nombre} | " + " | ".join(celdas) + " |")
+            o.append("")
+    hallazgos = d / "hallazgos.md"
+    if hallazgos.exists():
+        o.append(hallazgos.read_text().rstrip() + "\n")
     o.append("## Cuántas repeticiones harían falta\n")
     o.append("Para un intervalo de confianza del 95 % con un margen de ±5 % de la media: "
              "n = ⌈(1,96 · CV / 0,05)²⌉, con el coeficiente de variación (CV) del piloto. Si el CV es "
