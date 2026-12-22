@@ -1008,6 +1008,58 @@ mod tests {
         }
     }
 
+    /// Una cadena inventada: todo depósito está sin gastar con `confs` confirmaciones.
+    struct Fija {
+        salida: TxOut,
+        confs: u32,
+    }
+
+    impl Hechos for Fija {
+        fn confirmaciones(&self, _: &Hash48) -> Option<u32> {
+            None
+        }
+        fn sin_gastar(&self, _: &OutPoint) -> Option<(TxOut, u32)> {
+            Some((self.salida.clone(), self.confs))
+        }
+        fn salida(&self, _: &OutPoint) -> Option<TxOut> {
+            Some(self.salida.clone())
+        }
+    }
+
+    #[test]
+    fn un_deposito_sin_bloque_no_se_barre() {
+        let p = Parametros {
+            t_d: 60,
+            ..decididos()
+        };
+        let cuenta = Hash48([1; 48]);
+        let salida = TxOut::pay(Amount(10 * 100_000_000), p.compromiso_deposito(&cuenta));
+        let origen = OutPoint {
+            txid: Hash48([2; 48]),
+            vout: 0,
+        };
+        let vigente = OutPoint {
+            txid: Hash48([3; 48]),
+            vout: 0,
+        };
+        let puente = Puente::nuevo(p, ChainParams::regtest(), (vigente, 100_000_000)).unwrap();
+        let d = Deposito {
+            origen,
+            valor: salida.value.0,
+            cuenta,
+        };
+        let sin_bloque = Fija {
+            salida: salida.clone(),
+            confs: 0,
+        };
+        assert!(matches!(
+            puente.proponer(vec![], &[d], &sin_bloque, 1),
+            Err(PuenteError::FueraDePlazo(..))
+        ));
+        let en_bloque = Fija { salida, confs: 1 };
+        puente.proponer(vec![], &[d], &en_bloque, 1).unwrap();
+    }
+
     #[test]
     fn direcciones_distintas_y_sin_reembolso_en_el_puente() {
         let p = decididos();

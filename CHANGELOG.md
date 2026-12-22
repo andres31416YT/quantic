@@ -33,6 +33,24 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
+  `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
+  - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;
+  - el depósito de cada cuenta es `{ 11 de 15 } O { la cuenta Y older(T_d) }`;
+  - la transacción de lote (versión 2, raíz en `0x0002`) barre depósitos, paga retiros y crea la
+    salida puente nueva;
+  - además, el reembolso y la emergencia.
+
+  Un depósito solo se acredita cuando su barrido tiene 30 confirmaciones, y solo con su cuenta y su
+  monto. La salida puente vale siempre al menos lo que debe la L2: un lote que lo rompería no se
+  arma, y un verificador lo rechaza. La tarifa de la cadena base sale del sobrante de la
+  federación, nunca del saldo de los usuarios.
+
+  Un verificador independiente reconstruye el puente desde lo publicado y exige 21 confirmaciones.
+  En mainnet no hay puente; en testnet solo valen los parámetros decididos. Hay 8 pruebas contra
+  nodos regtest efímeros: doble acreditación, reembolso después del barrido, reorganización, firmas
+  insuficientes, retiro repetido, emergencia antes de tiempo, montos que no cuadran y solvencia. No
+  toca el nodo ni ningún crate del protocolo.
 - **Prototipo de la L2 federada** ([`l2-federada/`](l2-federada/README.md)): estado en memoria,
   transferencias, retiros y depósitos con la firma híbrida del nodo, armado y verificación de lotes
   sobre el encabezado `QTC-L2-BATCH-v1` y raíces de Merkle, con pruebas de los casos inválidos. Un

@@ -508,6 +508,22 @@ async fn doble_acreditacion_y_montos_que_no_cuadran() {
     // Un verificador rechaza una publicación cuya transacción no cuadra con el lote.
     e.minar(21).await;
     let mut v = inicio.clone();
+    // El barrido publicado con otra cuenta (o con otro monto) para el mismo depósito.
+    for mala in [
+        Deposito {
+            cuenta: id(203),
+            ..dep
+        },
+        Deposito {
+            valor: dep.valor - 1,
+            ..dep
+        },
+    ] {
+        let mut x = b.clone();
+        x.barridos[0] = mala;
+        let r = v.clone().verificar(&x, &h).unwrap_err();
+        assert!(matches!(r, PuenteError::DepositoAusente(_)), "{r:?}");
+    }
     v.verificar(&b, &h).unwrap();
     let mut mala = c.clone();
     mala.tx.outputs[0].value = Amount(mala.tx.outputs[0].value.0 + 1);
