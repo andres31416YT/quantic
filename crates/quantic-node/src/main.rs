@@ -316,6 +316,14 @@ async fn main() -> anyhow::Result<()> {
     // rpcauth y rpcwhitelist mal escritos se detectan antes de tocar nada.
     quantic_rpc::Auth::new(String::new(), &cfg.rpcauth, &cfg.rpcwhitelist)
         .map_err(|e| anyhow::anyhow!(e))?;
+    // El puerto RPC se abre antes de tocar la carpeta de datos: si no se puede, el nodo termina
+    // con error y sin haber abierto la base de datos. Antes seguía encendido sin RPC (#119).
+    let rpc_listener = TcpListener::bind(endpoints.rpc).await.map_err(|e| {
+        anyhow::anyhow!(
+            "no se pudo abrir el puerto RPC {}: {e} (¿otro nodo usa ese puerto? cambie rpc_listen)",
+            endpoints.rpc
+        )
+    })?;
     create_private_dir(&cfg.datadir)?;
     config::check_index_mode(cfg.prune_mb, cfg.txindex, cfg.addrindex)?;
     let mut chain = Chain::open(open_store(&cfg)?, params.clone())?;
@@ -467,9 +475,8 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let rpc_node: Arc<dyn quantic_rpc::RpcBackend> = node.clone();
-    let rpc_addr = endpoints.rpc;
     tokio::spawn(async move {
-        if let Err(e) = quantic_rpc::serve(rpc_addr, rpc_node, auth).await {
+        if let Err(e) = quantic_rpc::serve_on(rpc_listener, rpc_node, auth).await {
             error!("RPC detenido: {e}");
         }
     });

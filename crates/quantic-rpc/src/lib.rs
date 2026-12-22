@@ -373,10 +373,20 @@ pub async fn serve(
     backend: Arc<dyn RpcBackend>,
     auth: Auth,
 ) -> std::io::Result<()> {
+    serve_on(tokio::net::TcpListener::bind(addr).await?, backend, auth).await
+}
+
+/// Sirve en un puerto ya abierto. Así quien arranca el RPC puede abrir el puerto antes y
+/// detenerse si no puede, en vez de enterarse después (`quanticd`, #119).
+pub async fn serve_on(
+    listener: tokio::net::TcpListener,
+    backend: Arc<dyn RpcBackend>,
+    auth: Auth,
+) -> std::io::Result<()> {
+    let addr = listener.local_addr()?;
     if !addr.ip().is_loopback() {
         tracing::warn!(%addr, "RPC expuesto fuera de localhost: use un proxy TLS");
     }
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router(backend, auth)).await
 }
 

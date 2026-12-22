@@ -47,14 +47,16 @@ async fn puerto_p2p_ocupado_da_puerto_ocupado() {
     }
 }
 
-/// Lo que el arnés supone de `quanticd`: con el puerto RPC ocupado no termina, pero lo anota en
-/// su salida. Por eso el arnés mira la salida y no solo si el proceso terminó.
+/// Con el puerto RPC ocupado, `quanticd` termina con error (código distinto de cero), dice qué
+/// puerto y por qué, y no llega a abrir la carpeta de datos ni la base de datos (#119). Antes
+/// seguía encendido sin RPC.
 #[tokio::test]
-async fn puerto_rpc_ocupado_se_anota_sin_terminar() {
+async fn puerto_rpc_ocupado_termina_con_error() {
     let dir = Carpeta::nueva("rpc");
     std::fs::create_dir_all(&dir.0).unwrap();
     let ocupado = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let rpc = ocupado.local_addr().unwrap().port();
+    let datos = dir.0.join("datos");
     let cfg = dir.0.join("q.toml");
     std::fs::write(
         &cfg,
@@ -62,7 +64,7 @@ async fn puerto_rpc_ocupado_se_anota_sin_terminar() {
             "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{}'\n\
              rpc_listen = '127.0.0.1:{rpc}'\nconnect = ['127.0.0.1:{}']\n\
              dnsseed = false\nfixedseeds = false\n",
-            dir.0.join("datos").display(),
+            datos.display(),
             puerto_libre(),
             puerto_libre()
         ),
@@ -78,25 +80,32 @@ async fn puerto_rpc_ocupado_se_anota_sin_terminar() {
         .spawn()
         .unwrap();
     let inicio = Instant::now();
-    let texto = loop {
-        let t = std::fs::read_to_string(&log).unwrap_or_default();
-        if t.contains("Address already in use")
-            || t.contains("os error 48")
-            || t.contains("os error 10048")
-        {
-            break t;
+    let estado = loop {
+        if let Some(s) = hijo.try_wait().unwrap() {
+            break s;
         }
         if inicio.elapsed() > Duration::from_secs(30) {
             let _ = hijo.kill();
-            panic!("no anotó el puerto RPC ocupado:\n{t}");
+            let _ = hijo.wait();
+            let t = std::fs::read_to_string(&log).unwrap_or_default();
+            panic!("sigue encendido con el puerto RPC ocupado:\n{t}");
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let sigue = hijo.try_wait().unwrap().is_none();
-    let _ = hijo.kill();
-    let _ = hijo.wait();
-    assert!(texto.contains("RPC"), "{texto}");
-    assert!(sigue, "terminó: el arnés ya lo vería sin leer la salida");
+    let texto = std::fs::read_to_string(&log).unwrap();
+    assert!(!estado.success(), "terminó con éxito: {estado}\n{texto}");
+    assert!(
+        texto.contains(&format!("no se pudo abrir el puerto RPC 127.0.0.1:{rpc}")),
+        "{texto}"
+    );
+    assert!(
+        texto.contains("Address already in use")
+            || texto.contains("os error 48")
+            || texto.contains("os error 10048"),
+        "{texto}"
+    );
+    // No tocó la carpeta de la red: ni base de datos, ni cookie.
+    assert!(!datos.join("regtest").exists(), "abrió la carpeta de datos");
 }
 
 /// Cualquier otro error al arrancar no se reintenta: la prueba falla con lo que escribió el nodo.
