@@ -84,6 +84,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   nodos regtest efímeros: doble acreditación, reembolso después del barrido, reorganización, firmas
   insuficientes, retiro repetido, emergencia antes de tiempo, montos que no cuadran y solvencia. No
   toca el nodo ni ningún crate del protocolo.
+- **Medición para la tesis, fuera del nodo** (`medicion/`):
+  - `quantic-medicion` genera transacciones firmadas de 1 entrada sin mandarlas y vuelve a
+    verificar las entradas de un bloque con la función del consenso, en un hilo;
+  - `piloto.py` corre Quantic, el control solo con Schnorr (rama `experimental/solo-schnorr`, que
+    no es segura, no tiene PR y nunca se fusiona) y bitcoind, con el mismo patrón de carga, en
+    nodos regtest efímeros y en orden aleatorio, y guarda los datos en CSV;
+  - `informe.py` arma el informe.
+
+  Mide bytes por transacción y por entrada, verificación por entrada y por bloque, tx/s, bytes/s
+  y latencia de propagación (mediana y p95), con igual número de transacciones y con bloques
+  llenos. `medicion/resultados/piloto/` es un **piloto** de 5 repeticiones por escenario, con la
+  estimación de cuántas harán falta: no es el resultado de la tesis. No toca el nodo.
 - **Prototipo de la L2 federada** ([`l2-federada/`](l2-federada/README.md)): estado en memoria,
   transferencias, retiros y depósitos con la firma híbrida del nodo, armado y verificación de lotes
   sobre el encabezado `QTC-L2-BATCH-v1` y raíces de Merkle, con pruebas de los casos inválidos. Un
