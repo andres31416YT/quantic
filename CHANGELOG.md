@@ -609,6 +609,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
+  `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
+  `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
+  nueva, después de validar y guardar el bloque, y lo anuncia una sola vez por par, como antes. El
+  `tick` queda de respaldo. No cambian el consenso, el formato de los mensajes ni los límites por
+  par. La prueba `anuncio_bloque_propio` pone el `tick` en una hora: con el código anterior el
+  bloque no llegaba en 30 s, y ahora llega en unos 2 s. Lo encontró la medición de #129.
 - **Textos desactualizados (solo documentación).** `parametros-lanzamiento.md` pedía para testnet 3
   semillas DNS y 6 fijas; el código exige 1 y 3 (ADR 0008). El generador (`tabla-parametros`) ahora
   lee los mínimos de `lanzamiento::minimos_semillas` en vez de tenerlos escritos, y la tabla se
