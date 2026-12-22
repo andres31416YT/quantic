@@ -531,6 +531,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Paquete de auditoría sin SBOM:** si faltaba `cargo cyclonedx`, el script armaba el paquete completo
+  sin SBOM y solo lo decía en el manifiesto. Ahora se niega antes de empezar, salvo con `--sin-sbom`. La
+  comprobación rápida (`--sin-pruebas`, la del CI) avisa y sigue.
 - **Prueba de carga:** espera hasta 5 s a que el nodo quite de su cuenta al atacante que ya cortó, en
   vez de mirar una sola vez (#109). Exige lo mismo: que quede solo con sus 2 pares.
 - **Falta el registro de deshacer de un bloque** (#107): con la base dañada, `undo_block` seguía como

@@ -46,7 +46,8 @@ cargo deny check                               # avisos de seguridad, licencias 
 
 - **Regtest a mano:** [`regtest.md`](../regtest.md).
 
-El paquete que reciben lo arma `scripts/paquete-auditoria.sh <commit>`. Su manifiesto explica cómo
+El paquete que reciben lo arma `scripts/paquete-auditoria.sh <commit>`, que necesita `cargo-cyclonedx`
+para el SBOM y se niega a armarlo sin él. Su manifiesto explica cómo
 comprobar los hashes y cómo volver a generar las mismas fuentes desde el repositorio.
 
 ## 3. Cómo reportar

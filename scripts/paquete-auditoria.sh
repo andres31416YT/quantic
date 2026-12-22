@@ -7,7 +7,7 @@
 #     arbol-git.txt          commit y hash del árbol git
 #     SHA256SUMS, SHA3-384SUMS
 #   registros/         salida de check.sh y verificar-generadores.sh; cambia en cada corrida
-#   sbom-cyclonedx/    solo si está `cargo cyclonedx`; lleva fecha, así que tampoco es reproducible
+#   sbom-cyclonedx/    con `cargo cyclonedx`; lleva fecha, así que tampoco es reproducible
 #   MANIFIESTO.md      fecha, commit, toolchain y cómo verificar los hashes
 #   SHA256SUMS, SHA3-384SUMS   de todo lo anterior
 #
@@ -15,9 +15,12 @@
 # Se niega a correr si el árbol tiene cambios sin confirmar o si el commit lleva algo que parezca
 # un secreto. Las rutas de la máquina se borran de los metadatos y de los registros.
 #
-# Uso: bash scripts/paquete-auditoria.sh <commit> [--sin-pruebas]
-#   --sin-pruebas   no corre check.sh ni los generadores (el CI ya los corre aparte); el
-#                   manifiesto lo dice.
+# Uso: bash scripts/paquete-auditoria.sh <commit> [--sin-pruebas] [--sin-sbom]
+#   --sin-pruebas   no corre check.sh ni los generadores (el CI ya los corre aparte). Es una
+#                   comprobación rápida, no el paquete para entregar: sin `cargo cyclonedx` avisa
+#                   y sigue sin SBOM. El manifiesto lo dice.
+#   --sin-sbom      arma el paquete completo sin SBOM, a propósito. Sin esta opción, el paquete
+#                   completo se niega a armarse si falta `cargo cyclonedx`.
 set -euo pipefail
 export LC_ALL=C
 
@@ -25,17 +28,29 @@ error() { echo "error: $*" >&2; exit 1; }
 
 commit_pedido=""
 pruebas=si
+sin_sbom=no
 for a in "$@"; do
   case "$a" in
     --sin-pruebas) pruebas=no ;;
+    --sin-sbom) sin_sbom=si ;;
     -*) error "opción desconocida: $a" ;;
     *) [ -z "$commit_pedido" ] || error "sobra un argumento: $a"; commit_pedido=$a ;;
   esac
 done
-[ -n "$commit_pedido" ] || error "uso: bash scripts/paquete-auditoria.sh <commit> [--sin-pruebas]"
+[ -n "$commit_pedido" ] || error "uso: bash scripts/paquete-auditoria.sh <commit> [--sin-pruebas] [--sin-sbom]"
 
 cd "$(git rev-parse --show-toplevel)"
 raiz=$PWD
+
+# El SBOM se decide antes de nada: el paquete completo tarda minutos.
+hay_cyclonedx=no
+cargo cyclonedx --version > /dev/null 2>&1 && hay_cyclonedx=si
+if [ "$hay_cyclonedx" = no ] && [ "$sin_sbom" = no ]; then
+  [ "$pruebas" = no ] || error "falta \`cargo cyclonedx\` y sin él no hay SBOM.
+  Instálelo (cargo install cargo-cyclonedx --version 0.5.10 --locked) o, si de verdad quiere el
+  paquete sin SBOM, pase --sin-sbom."
+  echo "aviso: falta \`cargo cyclonedx\`: este paquete de comprobación sale sin SBOM" >&2
+fi
 [ -z "$(git status --porcelain)" ] \
   || error "el árbol tiene cambios sin confirmar: confírmelos o apártelos antes de armar el paquete"
 commit=$(git rev-parse --verify --quiet --end-of-options "$commit_pedido^{commit}") \
@@ -127,9 +142,13 @@ for b in bloques:
 PY
 sumas "$paquete/fuentes"
 
-sbom="No se generó: \`cargo cyclonedx\` no está instalado. La lista de crates con versión y hash está en
-  \`fuentes/crates.tsv\`."
-if cargo cyclonedx --version > /dev/null 2>&1; then
+if [ "$sin_sbom" = si ]; then
+  motivo="se pidió \`--sin-sbom\`"
+else
+  motivo="\`cargo cyclonedx\` no está instalado"
+fi
+sbom="**No se generó:** $motivo. La lista de crates con versión y hash está en \`fuentes/crates.tsv\`."
+if [ "$hay_cyclonedx" = si ] && [ "$sin_sbom" = no ]; then
   echo "== SBOM CycloneDX"
   (cd "$copia" && cargo cyclonedx --format json -q)
   mkdir "$paquete/sbom-cyclonedx"
