@@ -34,8 +34,8 @@ pub struct PuertoOcupado(pub String);
 
 /// Si lo que escribió un nodo dice que no pudo escuchar porque el puerto estaba en uso.
 ///
-/// `quanticd` termina con ese error si es el puerto P2P, y lo anota sin terminar
-/// («RPC detenido: …») si es el del RPC. `bitcoind` lo anota en su `debug.log`. Solo cuenta
+/// `quanticd` termina con ese error, sea el puerto P2P o el del RPC (#119). `bitcoind` lo
+/// anota en su `debug.log`. Por eso se mira la salida y no solo si el proceso terminó. Solo cuenta
 /// este error: cualquier otro sigue haciendo fallar la prueba. También sirve para otros
 /// procesos del arnés, como el exportador de métricas (Python escribe
 /// `OSError: [Errno 98] Address already in use`).

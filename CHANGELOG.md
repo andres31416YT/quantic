@@ -527,6 +527,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **`quanticd` ya no sigue encendido sin RPC** si no puede abrir su puerto RPC (#119). Ahora abre el
+  puerto RPC antes de tocar la carpeta de datos y, si no puede, termina con código 1 y el mensaje
+  `no se pudo abrir el puerto RPC <dirección>: <motivo>`, igual que con el puerto P2P. Como no llegó
+  a abrir la base de datos, no queda nada a medias. Un fallo del servidor RPC después del arranque
+  se sigue anotando como antes.
 - **Choque de puertos en el arnés de red** (`quantic-testkit/src/red.rs`). El trabajo `pruebas-red`
   podía fallar con `AddrInUse` sin que hubiera ningún fallo en el código probado. Ahora los
   sockets del propio arnés (los puentes entre nodos) escuchan en un puerto que elige el sistema,
