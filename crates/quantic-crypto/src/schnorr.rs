@@ -16,7 +16,7 @@ pub struct SecretKey(SigningKey);
 impl zeroize::ZeroizeOnDrop for SecretKey {}
 
 impl SecretKey {
-    /// Desde 32 bytes (derivados con KMAC256 en la cartera).
+    /// Desde 32 bytes (en la cartera, derivados con SLIP-0021 y SLIP-0027; ADR 0007).
     pub fn from_bytes(b: &[u8; 32]) -> Result<Self, CryptoError> {
         SigningKey::from_slice(b)
             .map(Self)
