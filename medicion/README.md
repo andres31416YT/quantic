@@ -26,6 +26,8 @@ regtest efímeros en 127.0.0.1 que se apagan al terminar.
     `N` transacciones firmadas de 1 entrada y 2 salidas **sin mandarlas**.
   - `verificar --bloque H`: vuelve a verificar todas las entradas del bloque con
     `quantic_script::verify::verify_input`, en un hilo, y da el tiempo por bloque y por entrada.
+  - `l2-preparar`, `l2-firmar`, `l2-motor` y `costo`: lo que necesita la comparación L1 / L2
+    (`src/l2.rs`, más abajo).
   - Solo acepta un nodo regtest en `http://127.0.0.1:<puerto>`.
 - `piloto.py` (Python 3.11): arma el plan (sistema × escenario × repetición) en **orden aleatorio**,
   espera a que la máquina esté sin carga antes de cada corrida, arranca nodos nuevos, mide y guarda
@@ -79,3 +81,61 @@ escribir en una que ya tenga `corridas.csv`, para no mezclar sesiones.
 python3.11 medicion/piloto.py <los mismos binarios> --salida medicion/resultados/tesis
 python3.11 medicion/informe.py medicion/resultados/tesis
 ```
+
+## Comparación L1 / L2 (ensayo)
+
+> **Es un ensayo, no un resultado de la tesis.** La L2 es **federada, 11 de 15**: si 11 miembros
+> se ponen de acuerdo, pueden robar los fondos, y **no tiene salida unilateral** para el saldo de
+> la L2 ([`docs/l2/federada.md`](../docs/l2/federada.md)). Aquí la federación entera corre en una
+> sola máquina, con llaves de PRUEBA. No tiene la misma seguridad que la L1.
+
+Compara la misma transferencia en la cadena base y en la L2, con el servicio real
+`quantic-l2-servicio` y sin cambiar el protocolo ni las reglas del puente.
+
+- `l1l2.py` arma el plan (L1 y lotes de 1, 10, 100 y 1 000, 5 repeticiones por omisión) en orden
+  aleatorio y en una sola sesión. Por corrida arranca un nodo regtest nuevo (y, en la L2, el
+  servicio), mide y los apaga. Se niega a escribir en una carpeta que ya tenga `corridas.csv`.
+- `informe_l1l2.py` arma `informe.md` con lo **medido** y lo **calculado** en secciones separadas.
+- `quantic-medicion`:
+  - `l2-preparar` crea la salida puente y un depósito con la cartera de PRUEBA, y escribe la
+    configuración del servicio (los parámetros de su prueba de punta a punta);
+  - `l2-firmar` firma transferencias y un retiro;
+  - `l2-motor` mide el motor (`quantic-l2-federada`) en el proceso, sin HTTP;
+  - `costo` da bytes, vbytes, firmas ML-DSA y costo (C23) de transacciones.
+
+Qué se mide y qué se calcula:
+
+| Medido en regtest | Calculado |
+|---|---|
+| Bytes, vB, costo y tarifa de la transferencia de la L1, del depósito y de cada lote (barrido, base, el de N transferencias, el del retiro) | Bytes y tarifa de la L1 por transferencia de la L2 (lote ÷ N) |
+| tx/s por la API **con el tope** de 1 000 peticiones por minuto por IP (mide el tope, no la capacidad) | Capacidad por espacio en bloques de 4 y 8 MB |
+| tx/s del motor, sin HTTP | Tiempos con bloques de 120 s (confirmación, 21 confirmaciones, depósito con 30) |
+| Latencia de `POST /tx` y `POST /armar`, y hasta que el lote está en un bloque minado a pedido | Cuándo compensa usar la L2, para cada tamaño de lote |
+
+El tope del servicio no se cambia ni se esquiva: el cliente espacia las peticiones, esa espera no
+cuenta como latencia y cada rechazo 429 se anota.
+
+<!-- tabla-l1l2: inicio (la escribe informe_l1l2.py) -->
+Del ensayo en `medicion/resultados/l1l2-piloto` (semilla 2285053276, 25 corridas):
+
+Por transferencia. Tiempos con bloques de 120 s. «M» es medido y «C» es calculado.
+
+| Sistema | tx/s (M) | Bytes en la L1 (M en la L1; C en la L2) | vB en la L1 | Tarifa de la L1 en quanta | Aceptación (M) | Primera confirmación (C) | Definitiva, 21 conf. (C) |
+|---|---|---|---|---|---|---|---|
+| L1 | 1 524 aceptadas en la mempool, **no confirmadas**; capacidad por bloque (C): **4.41 tx/s con 4 MB y 8.82 con 8 MB** | 7 550 | 2 021 | 4 042 | 0.64 ms | ~2 min | ~42 min |
+| L2, lote de 1 | API 133.8 (una sola petición, no es un ritmo); motor 4 363 | 81 437 | 20 478 | 40 956 | 7.26 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
+| L2, lote de 10 | API 18.0 (mide el tope); motor 4 289 | 8 144 | 2 048 | 4 096 | 9.67 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
+| L2, lote de 100 | API 16.5 (mide el tope); motor 4 120 | 814.4 | 204.8 | 409.6 | 21.4 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
+| L2, lote de 1000 | API 7.56 (lo limita la latencia del servicio, por debajo del tope); motor 4 295 | 81.4 | 20.5 | 41.0 | 127.9 ms (la federación) | ~2 min + espera del lote | ~42 min + espera del lote |
+
+Las 1 524 tx/s de la L1 son transacciones que la mempool acepta por segundo, no confirmaciones. Lo que la L1 puede confirmar lo limita el espacio: 4.41 tx/s con bloques de 4 MB y 8.82 con 8 MB (sección «Capacidad por espacio en la L1» del informe).
+<!-- tabla-l1l2: fin -->
+
+```sh
+cargo build --release -p quantic-node -p quantic-medicion -p quantic-l2-servicio
+python3.11 medicion/l1l2.py --quanticd target/release/quanticd \
+  --medicion target/release/quantic-medicion --servicio target/release/quantic-l2-servicio \
+  --salida medicion/resultados/l1l2-piloto
+python3.11 medicion/informe_l1l2.py medicion/resultados/l1l2-piloto --readme medicion/README.md
+```
+
