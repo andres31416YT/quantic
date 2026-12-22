@@ -10,8 +10,10 @@
 encabezado de lote (`QTC-L2-BATCH-v1`), ni la clase `0x0002`. Todo lo que hace falta ya existe en
 la cadena base; lo demás vive fuera del nodo. Al final están las [decisiones](#decisiones), ya tomadas.
 
-> Hay un prototipo de la parte fuera de la cadena (estado, transacciones y lotes, sin puente) en
-> [`l2-federada/`](../../l2-federada/README.md).
+> Hay un prototipo fuera del nodo en [`l2-federada/`](../../l2-federada/README.md): estado,
+> transacciones y lotes, y el puente con la cadena base (§ 5 y § 6), probado solo en regtest. Lo
+> que decidí al implementarlo, y que puede cambiarse, está en
+> [Al implementar el puente](#al-implementar-el-puente).
 
 ## 1. En una frase
 
@@ -346,3 +348,18 @@ cualquier configuración con menos de 21.
 | D8 | Distribución prefirmada como salida de emergencia | **No por ahora.** La federación firmaría en cada lote una tx con `lock_time` futuro que reparte el puente según el estado; con miles de cuentas no cabe en una tx y sigue dependiendo de la federación |
 | D9 | Firma de las transacciones de la L2 | **Híbrida completa**, como en la cadena base, aunque cueste 4,7 KB por transacción. Solo ML-DSA-87 ahorra 64 B y pierde la defensa contra un fallo de ML-DSA |
 | D10 | Modelo de estado | **Cuentas con nonce**: es lo más simple de verificar y de probar. UTXO en la L2 se puede estudiar después |
+
+## Al implementar el puente
+
+El puente del prototipo (`l2-federada/src/puente.rs`) sigue las secciones 5 y 6 con D1 a D4. Al
+implementarlo hubo que decidir algunas cosas que el diseño no fijaba. Todas son reversibles, porque
+nada de esto es consenso:
+
+| | Decisión | Por qué |
+|---|---|---|
+| P1 | **La tarifa de la cadena base sale del sobrante del puente**, es decir, lo que la federación aporta al crearlo por encima de la deuda. La `tarifa` de cada transacción de la L2 se acredita a la cuenta de tarifas, como dice § 3.2. Si el sobrante no alcanza, no hay lote | § 5.4 dice que la tarifa del retiro cubre la de la cadena base, pero esa tarifa queda como saldo en la L2. Pagarla además desde el puente lo dejaría debiendo más de lo que tiene. Así, la invariante (el puente vale al menos la deuda) se cumple siempre, y el costo nunca sale del saldo de los usuarios |
+| P2 | **D5 como regla, sin un monto fijo:** un depósito se barre, y un retiro se paga, solo si su costo en la cadena base con la tasa de ese momento es menos del 1 % del monto (y nunca por debajo de 1 000 quanta) | D5 pedía medir la tarifa en testnet antes de fijar un monto. Con la regla no hace falta adivinarlo |
+| P3 | **Id de la federación = compromiso de la salida puente** | Cambia si cambia cualquier llave, umbral o plazo, así que una firma de la L2 no vale en otra federación ni con otros parámetros |
+| P4 | **La emergencia paga a cada cuenta en una salida 1-de-1 de su llave**, sin plazos. Los depósitos barridos sin acreditar vuelven a su depositante | La cuenta es el `key_hash` de una llave híbrida, y esa salida solo la gasta esa llave |
+| P5 | **Parámetros por red:** mainnet, ninguno; testnet, solo los decididos; regtest, plazos en bloques (las pruebas usan `T_r` = 40 y `T_d` = 60) | Para probar la emergencia y el reembolso sin esperar 90 y 14 días. Las reglas que protegen (`C_dep` ≥ 21, consejo sin llaves de la federación, margen de `T_d`) valen igual en regtest |
+| P6 | **Un verificador pide los datos del barrido** (salida, valor y cuenta de cada depósito barrido) además del lote, y comprueba en su cadena que la salida gastada era la dirección de depósito de esa cuenta, con ese valor | Sin eso, un verificador no puede saber de quién es un barrido pendiente, ni repartirlo en una emergencia |

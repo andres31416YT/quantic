@@ -234,11 +234,16 @@ fn red(out: &mut String, p: &ChainParams) {
             "S4, ceremonia §3.3",
             if listo { FIJO } else { PENDIENTE },
         );
-        let listas = dns >= 3 && fijas >= 6;
+        // Los mínimos de cada red, tal como los exige `--verificar-lanzamiento`.
+        let min = lanzamiento::minimos_semillas(n).unwrap_or(lanzamiento::MINIMOS_SEMILLAS_MAINNET);
+        let listas = dns >= min.dns && fijas >= min.fijas;
         fila(
             out,
             "Semillas",
-            format!("{dns} DNS, {fijas} fijas (mín. 3 y 6)"),
+            format!(
+                "{dns} DNS, {fijas} fijas (mín. {} y {})",
+                min.dns, min.fijas
+            ),
             "plan de infraestructura",
             if listas { FIJO } else { PENDIENTE },
         );

@@ -21,6 +21,8 @@ members = [
     "cartera-web/nucleo",
     "cartera-web/servidor",
     "l2-federada",
+    "explorador",
+    "l2-servicio",
     "medicion",
 ]
 
