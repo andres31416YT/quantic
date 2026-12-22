@@ -284,6 +284,12 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
     avisar_red(&params);
+    // EXPERIMENTAL solo-schnorr: esta rama no es segura y solo arranca en regtest.
+    if params.network != quantic_consensus::Network::Regtest {
+        anyhow::bail!(
+            "rama experimental/solo-schnorr: NO ES SEGURA (sin ML-DSA) y solo arranca en regtest"
+        );
+    }
     // Desde aquí `cfg.datadir` es la carpeta de la red (`<datadir>/testnet`, …).
     let endpoints = cfg.for_network(&params)?;
     if params.network == quantic_consensus::Network::Mainnet && !cfg!(feature = "production") {

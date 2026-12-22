@@ -44,7 +44,8 @@ pub struct SecretKey {
 impl zeroize::ZeroizeOnDrop for SecretKey {}
 
 fn digest(pk: &PublicKey, msg: &[u8]) -> [u8; 48] {
-    tagged(TAG, &[&pk.schnorr, &pk.mldsa, msg]).0
+    // EXPERIMENTAL solo-schnorr: el resumen solo cubre la llave Schnorr.
+    tagged(TAG, &[&pk.schnorr, msg]).0
 }
 
 impl SecretKey {
@@ -62,10 +63,10 @@ impl SecretKey {
         let mut d32 = [0u8; 32];
         d32.copy_from_slice(d.get(..32).ok_or(CryptoError::InvalidSignature)?);
         let s = self.schnorr.sign(&d32)?;
-        let m = self.mldsa.sign(&[&d[..], &s[..]].concat(), CTX)?;
+        // EXPERIMENTAL solo-schnorr: sin firma ML-DSA.
         Ok(HybridSignature {
             schnorr: s,
-            mldsa: m,
+            mldsa: Vec::new(),
         })
     }
 }
@@ -76,13 +77,11 @@ pub fn verify(pk: &PublicKey, msg: &[u8], sig: &HybridSignature) -> Result<(), C
     let d = digest(pk, msg);
     let mut d32 = [0u8; 32];
     d32.copy_from_slice(d.get(..32).ok_or(CryptoError::InvalidSignature)?);
-    schnorr::verify(&pk.schnorr, &d32, &sig.schnorr)?;
-    mldsa::verify(
-        &pk.mldsa,
-        &[&d[..], &sig.schnorr[..]].concat(),
-        CTX,
-        &sig.mldsa,
-    )
+    // EXPERIMENTAL solo-schnorr: solo Schnorr. NO ES SEGURO frente a una computadora cuántica.
+    if !sig.mldsa.is_empty() {
+        return Err(CryptoError::InvalidSignature);
+    }
+    schnorr::verify(&pk.schnorr, &d32, &sig.schnorr)
 }
 
 #[cfg(test)]

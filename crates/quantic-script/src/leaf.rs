@@ -51,7 +51,8 @@ impl Leaf {
     /// Serializa: versión ‖ datos.
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Leaf::Hybrid(pk) => [&[LeafVersion::Hybrid as u8][..], &pk.schnorr, &pk.mldsa].concat(),
+            // EXPERIMENTAL solo-schnorr: la hoja 0x01 lleva solo la llave Schnorr.
+            Leaf::Hybrid(pk) => [&[LeafVersion::Hybrid as u8][..], &pk.schnorr].concat(),
             Leaf::Recovery { params, pk } => {
                 [&[LeafVersion::Recovery as u8, params.id()][..], pk].concat()
             }
@@ -65,13 +66,13 @@ impl Leaf {
         let (&v, rest) = b.split_first()?;
         match v {
             0x01 => {
-                if rest.len() != schnorr::PK_LEN + mldsa::PK_LEN {
+                // EXPERIMENTAL solo-schnorr: sin llave ML-DSA.
+                if rest.len() != schnorr::PK_LEN {
                     return None;
                 }
-                let (s, m) = rest.split_at(schnorr::PK_LEN);
                 Some(Leaf::Hybrid(hybrid::PublicKey {
-                    schnorr: s.try_into().ok()?,
-                    mldsa: m.to_vec(),
+                    schnorr: rest.try_into().ok()?,
+                    mldsa: Vec::new(),
                 }))
             }
             0x02 => {
@@ -297,7 +298,8 @@ impl PolicyLeaf {
 /// Es la base de la regla de costo por firma (C23).
 pub fn mldsa_sig_count(leaf: Option<&[u8]>) -> u64 {
     match leaf {
-        Some([0x01, ..]) => 1,
+        // EXPERIMENTAL solo-schnorr: la hoja 0x01 no lleva firma ML-DSA.
+        Some([0x01, ..]) => 0,
         Some([0x03, _, k, ..]) => u64::from(*k),
         _ => 0,
     }

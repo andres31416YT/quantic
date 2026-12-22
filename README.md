@@ -1,3 +1,5 @@
+> ⚠️ **RAMA EXPERIMENTAL `experimental/solo-schnorr`: NO ES SEGURA, solo regtest, nunca se fusiona.** Ver [README-SOLO-SCHNORR.md](README-SOLO-SCHNORR.md).
+
 # Quantic
 
 Blockchain de capa 1 resistente a computadoras cuánticas en **todas** sus capas: firmas,

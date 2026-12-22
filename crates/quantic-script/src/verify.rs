@@ -123,7 +123,8 @@ pub fn verify_input(
 
     match leaf {
         Leaf::Hybrid(pk) => {
-            if sig_b.len() != schnorr::SIG_LEN + mldsa::SIG_LEN {
+            // EXPERIMENTAL solo-schnorr: la firma es solo Schnorr (64 bytes).
+            if sig_b.len() != schnorr::SIG_LEN {
                 return Err(ScriptError::BadWitness);
             }
             let (s, m) = sig_b.split_at(schnorr::SIG_LEN);
