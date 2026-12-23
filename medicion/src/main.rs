@@ -129,6 +129,9 @@ enum Orden {
         /// La salida puente inicial, `txid:vout`.
         #[arg(long)]
         puente_inicial: String,
+        /// Su valor, en quanta: el mismo que se dio a `l2-preparar --puente-quanta`.
+        #[arg(long, default_value_t = l2::PUENTE_INICIAL)]
+        puente_quanta: u64,
     },
 }
 
@@ -186,7 +189,12 @@ fn firmar(
     Ok(())
 }
 
-async fn generar(r: &Rpc, n: usize, salida: &PathBuf, pedida: Option<u64>) -> anyhow::Result<Value> {
+async fn generar(
+    r: &Rpc,
+    n: usize,
+    salida: &PathBuf,
+    pedida: Option<u64>,
+) -> anyhow::Result<Value> {
     let mut c = cartera_de_prueba()?;
     let minero = c.texto(&c.direcciones()[0])?;
     let (sk, la, lb) = llaves()?;
@@ -368,7 +376,16 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let r = rpc(&a).await?;
             let montos = (*puente_quanta, *deposito_quanta);
-            l2::preparar(&r, &a.rpc, dir, *web, clave, montos, &mut cartera_de_prueba()?).await?
+            l2::preparar(
+                &r,
+                &a.rpc,
+                dir,
+                *web,
+                clave,
+                montos,
+                &mut cartera_de_prueba()?,
+            )
+            .await?
         }
         Orden::L2Firmar {
             n,
@@ -381,7 +398,8 @@ async fn main() -> anyhow::Result<()> {
         Orden::L2Reconstruir {
             lotes,
             puente_inicial,
-        } => l2::reconstruir(&rpc(&a).await?, lotes, puente_inicial)?,
+            puente_quanta,
+        } => l2::reconstruir(&rpc(&a).await?, lotes, puente_inicial, *puente_quanta)?,
     };
     println!("{v}");
     Ok(())

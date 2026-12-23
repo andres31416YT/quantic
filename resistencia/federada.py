@@ -114,6 +114,8 @@ class Federada(r.Prueba):
                         "--deposito-quanta", str(int(a.deposito_qtic * COIN)),
                         "--puente-quanta", str(int(a.puente_qtic * COIN)))
         self.puente_inicial = prep["puente_inicial"]
+        # La reconstrucción tiene que partir del mismo valor del puente que `l2-preparar`.
+        self.reconstruir_extra = ("--puente-quanta", str(int(a.puente_qtic * COIN)))
         base = Path(prep["config"]).read_text()
         # Los parámetros comunes, tal cual los escribió l2-preparar.
         comunes = "".join(l + "\n" for l in base.splitlines()

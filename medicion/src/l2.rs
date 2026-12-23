@@ -167,8 +167,14 @@ pub async fn preparar(
     let cuenta = id(CUENTA)?;
     let minero = c.texto(&c.direcciones()[0])?;
     let (inicial, _) = pagar(r, c, &minero, p.compromiso_puente(), puente).await?;
-    let (deposito, envio) =
-        pagar(r, c, &minero, p.compromiso_deposito(&cuenta), deposito_monto).await?;
+    let (deposito, envio) = pagar(
+        r,
+        c,
+        &minero,
+        p.compromiso_deposito(&cuenta),
+        deposito_monto,
+    )
+    .await?;
 
     std::fs::create_dir_all(dir)?;
     privado(&dir.join("clave-rpc"), clave)?;
@@ -399,14 +405,12 @@ pub fn costo(archivo: &Path) -> anyhow::Result<Value> {
 }
 
 /// Reconstruye el estado desde las publicaciones `0.hex`, `1.hex`… de `lotes`, comprobando
-/// cada una contra el nodo (todo salvo las 21 confirmaciones de la última).
-pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str) -> anyhow::Result<Value> {
+/// cada una contra el nodo (todo salvo las 21 confirmaciones de la última). `valor` es el de la
+/// salida puente inicial.
+pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str, valor: u64) -> anyhow::Result<Value> {
     let o = quantic_l2_servicio::outpoint(inicial).context("--puente-inicial: txid:vout")?;
-    let mut p = quantic_l2_federada::puente::Puente::nuevo(
-        params()?,
-        ChainParams::regtest(),
-        (o, PUENTE_INICIAL),
-    )?;
+    let mut p =
+        quantic_l2_federada::puente::Puente::nuevo(params()?, ChainParams::regtest(), (o, valor))?;
     let h = quantic_l2_servicio::PorRpc(r);
     let mut txids = Vec::new();
     let mut n = 0u64;

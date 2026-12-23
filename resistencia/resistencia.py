@@ -610,7 +610,8 @@ class Prueba:
             for k in range(e["lote"] + 1):
                 (d / f"{k}.hex").write_text(self.ok("GET", f"/lote/{k}")["hex"])
         rec = medicion(self.a.medicion, self.nodos[0], "l2-reconstruir", "--lotes", str(d),
-                       "--puente-inicial", self.puente_inicial)
+                       "--puente-inicial", self.puente_inicial,
+                       *getattr(self, "reconstruir_extra", ()))
         incluidas = set(rec["txids"])
         faltan = [t for t in self.aceptadas if t not in incluidas]
         raiz_ok = rec["raiz_estado"] == e["raiz_estado"]
