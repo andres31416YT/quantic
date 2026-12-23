@@ -19,6 +19,10 @@ path = "src/bin_miembro.rs"
 name = "quantic-l2-espejo"
 path = "src/bin_espejo.rs"
 
+[features]
+# Puntos de entrada para `cargo fuzz` (`fuzz/`): no los usa nada más.
+fuzzing = []
+
 [dependencies]
 quantic-l2-federada = { path = "../l2-federada", version = "0.1.0" }
 quantic-cli.workspace = true

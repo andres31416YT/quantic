@@ -758,6 +758,81 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     Ok(())
 }
 
+/// Puntos de entrada para `cargo fuzz` (feature `fuzzing`), ver [`crate::fuzz`].
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+    use super::*;
+
+    /// Un pedido de firma, decodificado como en [`Miembro::firmar`] antes de mirar el nodo.
+    pub fn pide_firma(data: &[u8]) {
+        let Ok(p) = serde_json::from_slice::<PideFirma>(data) else {
+            return;
+        };
+        for t in &p.txs {
+            if let Some(f) = hex::decode(t)
+                .ok()
+                .and_then(|b| codigo::firmada_de_bytes(&b).ok())
+            {
+                assert_eq!(hex::encode(codigo::firmada_a_bytes(&f)), t.to_ascii_lowercase());
+            }
+        }
+        for d in &p.barrer {
+            if let Some(x) = d.deposito() {
+                assert_eq!(DepositoJson::de(&x).valor, d.valor);
+            }
+        }
+        if let Some(t) = hex::decode(&p.tx)
+            .ok()
+            .and_then(|b| Transaction::from_bytes(&b).ok())
+        {
+            assert!(t.to_bytes().len() <= data.len());
+        }
+    }
+
+    /// `firmados.reg` arbitrario (el primer byte es el número del lote siguiente). Si se abre:
+    /// - un número anotado no se firma con otra transacción, y uno dudoso con ninguna;
+    /// - se puede volver a firmar lo mismo que se anotó (no se anota dos veces);
+    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
+    pub fn firmados(dir: &Path, data: &[u8]) {
+        let Some((&sig, contenido)) = data.split_first() else {
+            return;
+        };
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(FIRMADOS), contenido).unwrap();
+        let sig = u64::from(sig);
+        let Ok(mut f) = Firmados::abrir(dir, false, sig, false) else {
+            return;
+        };
+        let antes = f.mapa.clone();
+        assert!(antes.len() <= contenido.len());
+        for (n, h) in &antes {
+            let mut otra = *h;
+            otra.0[0] ^= 1;
+            assert!(f.reservar(*n, otra).is_err(), "firmó otro lote {n}");
+            if *h == DUDOSO {
+                assert!(f.reservar(*n, *h).is_err(), "firmó el lote dudoso {n}");
+            } else {
+                assert!(f.reservar(*n, *h).is_ok(), "no repite la firma del lote {n}");
+            }
+        }
+        assert_eq!(f.mapa, antes);
+        let nuevo = antes.keys().next_back().map_or(sig, |m| m.saturating_add(1));
+        let h = Hash48([0x42; 48]);
+        if antes.contains_key(&nuevo) {
+            return;
+        }
+        f.reservar(nuevo, h).unwrap();
+        let f = Firmados::abrir(dir, false, sig, false).unwrap();
+        let mut esperado = antes;
+        esperado.insert(nuevo, h);
+        assert_eq!(f.mapa, esperado);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

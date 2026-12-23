@@ -33,6 +33,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Fuzzing de la L2.** Cinco objetivos nuevos en `fuzz/`, también en el fuzzing nocturno
+  (`fuzz.yml`, 30 min cada uno):
+  - `l2_mensajes`: la autenticación de pedidos y respuestas entre coordinador y miembro, el
+    pedido de firma, la respuesta con firma y el aviso de lote publicado;
+  - `l2_espejo`: la respuesta de una fuente a un espejo;
+  - `l2_propuesta`: `propuesta.json`;
+  - `l2_firmados`: `firmados.reg`;
+  - `l2_pendientes`: `pendientes.reg`.
+
+  Comprueban que nada entra en pánico ni reserva más de lo que traen los datos, que una MAC
+  solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
+  otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
+  detrás de la feature `fuzzing`, que solo usa `fuzz/`.
 - **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
   `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
   sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,

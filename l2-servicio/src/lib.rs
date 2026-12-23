@@ -13,6 +13,9 @@
 pub mod autenticacion;
 pub mod disco;
 pub mod espejo;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz;
 pub mod miembro;
 pub mod pendientes;
 
