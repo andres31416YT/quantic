@@ -37,6 +37,8 @@ use quantic_primitives::{Hash48, OutPoint};
 
 /// Tope de un archivo que se lee: nada de lo que guarda el servicio se acerca a esto.
 const MAX_ARCHIVO: u64 = 64 * 1024 * 1024;
+/// Propuesta de lote que espera firmas (con miembros separados).
+const PROPUESTA: &str = "propuesta.json";
 /// Registro de pendientes.
 const REGISTRO: &str = "pendientes.reg";
 /// El archivo de pendientes de antes, que se reescribía entero.
@@ -419,6 +421,24 @@ impl Disco {
             abierto.roto = !deshecho;
         }
         r.with_context(|| format!("no se pudo guardar en {REGISTRO}"))
+    }
+
+    /// La propuesta de lote que espera firmas de los miembros, si hay.
+    pub fn propuesta(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        leer(&self.dir.join(PROPUESTA))
+    }
+
+    /// Guarda la propuesta de lote que se va a pedir firmar.
+    pub fn guardar_propuesta(&self, b: &[u8]) -> anyhow::Result<()> {
+        escribir(&self.dir.join(PROPUESTA), b)
+    }
+
+    /// Borra la propuesta: ya se publicó, o ya no corresponde.
+    pub fn borrar_propuesta(&self) -> anyhow::Result<()> {
+        match fs::remove_file(self.dir.join(PROPUESTA)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     /// Depósitos registrados sin barrer.
