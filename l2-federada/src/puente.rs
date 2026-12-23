@@ -1215,11 +1215,15 @@ mod tests {
         let mut t = a.gasto.tx.clone();
         t.inputs[0].witness = Witness(vec![vec![1, 2, 3]]);
         assert_eq!(ha, huella_lote(0, &t).unwrap());
-        // Una tasa cuya tarifa pasa del sobrante (1 QTIC) no arma el lote.
-        assert!(matches!(
-            puente.proponer(vec![], &[d(2)], &h, 1_000_000),
-            Err(PuenteError::Insolvente { .. })
-        ));
+        // Con una tasa enorme no hay lote: aquí el depósito queda por debajo del mínimo de D5
+        // antes de que la tarifa pase del sobrante. Es el caso en que la propuesta deja de valer
+        // por otra causa, y el coordinador no la reemplaza.
+        let r = puente.proponer(vec![], &[d(2)], &h, 1_000_000);
+        assert!(
+            matches!(r, Err(PuenteError::MontoChico { .. })),
+            "{:?}",
+            r.err()
+        );
         assert!(
             huella_lote(
                 0,
