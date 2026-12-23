@@ -472,7 +472,12 @@ fn comienzo_de_linea(t: &str) -> bool {
         [n] => digitos(n),
         [n, h] => !n.is_empty() && digitos(n) && h.len() <= 96 && es_hex(h),
         [n, h, s] => {
-            !n.is_empty() && digitos(n) && h.len() == 96 && es_hex(h) && s.len() < SUMA_HEX && es_hex(s)
+            !n.is_empty()
+                && digitos(n)
+                && h.len() == 96
+                && es_hex(h)
+                && s.len() < SUMA_HEX
+                && es_hex(s)
         }
         _ => false,
     }
@@ -501,11 +506,25 @@ fn migrar_firmados(dir: &Path) -> anyhow::Result<usize> {
     let mut nuevo = String::new();
     let mut cadena = [0; MARCA_BYTES];
     for (i, l) in t.lines().enumerate() {
-        let mala = || format!("{FIRMADOS}: la línea {} no es del formato anterior: no se migra", i + 1);
+        let mala = || {
+            format!(
+                "{FIRMADOS}: la línea {} no es del formato anterior: no se migra",
+                i + 1
+            )
+        };
         let (n, h) = l.split_once(' ').with_context(mala)?;
-        let n = n.parse::<u64>().ok().filter(|v| v.to_string() == n).with_context(mala)?;
-        let h = h48(h).filter(|x| hex::encode(x.0) == h).with_context(mala)?;
-        ensure!(vistos.insert(n), "{FIRMADOS}: el lote {n} aparece dos veces: no se migra");
+        let n = n
+            .parse::<u64>()
+            .ok()
+            .filter(|v| v.to_string() == n)
+            .with_context(mala)?;
+        let h = h48(h)
+            .filter(|x| hex::encode(x.0) == h)
+            .with_context(mala)?;
+        ensure!(
+            vistos.insert(n),
+            "{FIRMADOS}: el lote {n} aparece dos veces: no se migra"
+        );
         nuevo.push_str(&linea_con_marca(&cadena, n, &h));
         cadena = marca(&cadena, n, &h);
     }
