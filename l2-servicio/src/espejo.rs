@@ -179,13 +179,9 @@ impl Espejo {
         if !r.status().is_success() {
             return Copia::Falla(format!("respondió {}", r.status()));
         }
-        if r.content_length().is_some_and(|l| l > MAX_LOTE as u64) {
-            return Copia::Falla("lote demasiado grande".into());
-        }
-        let b = match r.bytes().await {
-            Ok(b) if b.len() <= MAX_LOTE => b,
-            Ok(_) => return Copia::Falla("lote demasiado grande".into()),
-            Err(e) => return Copia::Falla(format!("{e}")),
+        let b = match crate::autenticacion::leer_limitado(r, MAX_LOTE).await {
+            Ok(b) => b,
+            Err(e) => return Copia::Falla(format!("{e:#}")),
         };
         let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
         match v["hex"].as_str().and_then(|h| hex::decode(h).ok()) {
