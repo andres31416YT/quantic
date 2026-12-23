@@ -382,6 +382,12 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     std::fs::write(&firmantes, buenas).unwrap();
 
     let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+    // Una segunda instancia sobre la misma carpeta de datos no arranca.
+    let e = intentar(&dir.0, n.rpc_port, &inicial, "regtest", "", "segunda")
+        .await
+        .err()
+        .unwrap();
+    assert!(e.contains("otra instancia ya usa la carpeta"), "{e}");
     let e = s.ok("/estado").await;
     assert_eq!(e["red"], "regtest");
     assert!(e["aviso"].as_str().unwrap().contains("no tienen valor"));

@@ -195,4 +195,6 @@ el miembro no avanza con un lote que su nodo no conoce.
   cada miembro tiene la suya (ver «Miembros separados»), pero en esta prueba todos corren en la
   misma máquina.
 - No sirve los datos a espejos independientes (D7): solo los guarda y los da por `GET /lote/<n>`.
-- No hay que correr dos instancias sobre la misma carpeta de datos: no se bloquea a sí misma.
+- Dos instancias no pueden usar la misma carpeta de datos: la primera la bloquea (un bloqueo
+  exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar el proceso, también si
+  se corta), y la segunda no arranca y lo dice.
