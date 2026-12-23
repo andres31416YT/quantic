@@ -366,6 +366,43 @@ impl Gasto {
         Ok((indice.ok_or(PuenteError::NoFirmante)?, partes))
     }
 
+    /// Comprueba la firma de un miembro, tal como la da [`Gasto::firmar`] con la llave de `pk`:
+    /// el índice es el de esa llave en cada hoja, y cada parte es su firma de esa entrada. Sirve
+    /// para que quien junta firmas descarte una mala antes de armar la transacción.
+    pub fn comprobar_firma(
+        &self,
+        pk: &hybrid::PublicKey,
+        firma: &(usize, Vec<Vec<u8>>),
+    ) -> Result<(), PuenteError> {
+        use quantic_crypto::{mldsa, schnorr};
+        let (indice, partes) = firma;
+        if partes.len() != self.hojas.len() {
+            return Err(PuenteError::NoFirmante);
+        }
+        let kh = policy_key_hash(pk);
+        let prefijo = [&pk.schnorr[..], &pk.mldsa].concat();
+        for (i, ((hoja, _), parte)) in self.hojas.iter().zip(partes).enumerate() {
+            if hoja.keys.get(*indice) != Some(&kh) {
+                return Err(PuenteError::NoFirmante);
+            }
+            let f = parte
+                .strip_prefix(&prefijo[..])
+                .filter(|f| f.len() == schnorr::SIG_LEN + mldsa::SIG_LEN)
+                .ok_or(PuenteError::NoFirmante)?;
+            let mut s = [0u8; schnorr::SIG_LEN];
+            s.copy_from_slice(&f[..schnorr::SIG_LEN]);
+            let sig = hybrid::HybridSignature {
+                schnorr: s,
+                mldsa: f[schnorr::SIG_LEN..].to_vec(),
+            };
+            let idx = u32::try_from(i).map_err(|_| PuenteError::NoFirmante)?;
+            let lh = Leaf::Policy(hoja.clone()).hash();
+            let msg = quantic_script::sighash::sighash(&self.tx, idx, &self.gastadas, &lh);
+            hybrid::verify(pk, &msg.0, &sig).map_err(|_| PuenteError::NoFirmante)?;
+        }
+        Ok(())
+    }
+
     /// Arma la transacción con las firmas `(índice, partes)`. Hacen falta `k` firmantes
     /// distintos de la hoja; con menos no hay transacción.
     pub fn completar(&self, firmas: &[(usize, Vec<Vec<u8>>)]) -> Result<Transaction, PuenteError> {
@@ -1087,6 +1124,77 @@ mod tests {
         ));
         let en_bloque = Fija { salida, confs: 1 };
         puente.proponer(vec![], &[d], &en_bloque, 1).unwrap();
+    }
+
+    #[test]
+    fn comprobar_firma_acepta_la_de_cada_miembro_y_rechaza_las_malas() {
+        let sk = |n: u8| hybrid::SecretKey {
+            schnorr: schnorr::SecretKey::from_bytes(&[n; 32]).unwrap(),
+            mldsa: mldsa::SecretKey::from_seed(&[n; 32]),
+        };
+        let p = Parametros {
+            t_d: 60,
+            ..decididos()
+        };
+        let cuenta = Hash48([1; 48]);
+        let salida = TxOut::pay(Amount(10 * 100_000_000), p.compromiso_deposito(&cuenta));
+        let vigente = OutPoint {
+            txid: Hash48([3; 48]),
+            vout: 0,
+        };
+        let puente = Puente::nuevo(p, ChainParams::regtest(), (vigente, 100_000_000)).unwrap();
+        let d = Deposito {
+            origen: OutPoint {
+                txid: Hash48([2; 48]),
+                vout: 0,
+            },
+            valor: salida.value.0,
+            cuenta,
+        };
+        // Dos entradas (puente y depósito): dos hojas, dos partes por firma.
+        let prop = puente
+            .proponer(vec![], &[d], &Fija { salida, confs: 1 }, 1)
+            .unwrap();
+        let g = &prop.gasto;
+        let f3 = g.firmar(&sk(3)).unwrap();
+        assert_eq!(f3.1.len(), 2);
+        g.comprobar_firma(&llave(3), &f3).unwrap();
+        // Con la llave de otro miembro, con otro índice, una parte cambiada o de menos: no.
+        assert!(g.comprobar_firma(&llave(4), &f3).is_err());
+        assert!(
+            g.comprobar_firma(&llave(3), &(f3.0 + 1, f3.1.clone()))
+                .is_err()
+        );
+        let mut mala = f3.clone();
+        let ultimo = mala.1[1].len() - 1;
+        mala.1[1][ultimo] ^= 1;
+        assert!(g.comprobar_firma(&llave(3), &mala).is_err());
+        assert!(
+            g.comprobar_firma(&llave(3), &(f3.0, vec![f3.1[0].clone()]))
+                .is_err()
+        );
+        // La firma de otro gasto no vale para este.
+        let otra = puente
+            .proponer(
+                vec![],
+                &[],
+                &Fija {
+                    salida: TxOut::pay(Amount(1), Hash48([0; 48])),
+                    confs: 1,
+                },
+                1,
+            )
+            .unwrap();
+        let f3_otra = otra.gasto.firmar(&sk(3)).unwrap();
+        assert!(
+            g.comprobar_firma(
+                &llave(3),
+                &(f3_otra.0, vec![f3_otra.1[0].clone(), f3.1[1].clone()])
+            )
+            .is_err()
+        );
+        // Y un no miembro no tiene firma.
+        assert!(g.firmar(&sk(200)).is_err());
     }
 
     #[test]

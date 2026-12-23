@@ -13,7 +13,9 @@ la cadena base; lo demás vive fuera del nodo. Al final están las [decisiones](
 > Hay un prototipo fuera del nodo en [`l2-federada/`](../../l2-federada/README.md): estado,
 > transacciones y lotes, y el puente con la cadena base (§ 5 y § 6), probado solo en regtest. Lo
 > que decidí al implementarlo, y que puede cambiarse, está en
-> [Al implementar el puente](#al-implementar-el-puente).
+> [Al implementar el puente](#al-implementar-el-puente). Encima hay un servicio local, solo para
+> regtest, que recibe transacciones, arma y publica lotes y guarda el estado en disco:
+> [servicio.md](servicio.md).
 
 ## 1. En una frase
 

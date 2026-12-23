@@ -382,6 +382,12 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     std::fs::write(&firmantes, buenas).unwrap();
 
     let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+    // Una segunda instancia sobre la misma carpeta de datos no arranca.
+    let e = intentar(&dir.0, n.rpc_port, &inicial, "regtest", "", "segunda")
+        .await
+        .err()
+        .unwrap();
+    assert!(e.contains("otra instancia ya usa la carpeta"), "{e}");
     let e = s.ok("/estado").await;
     assert_eq!(e["red"], "regtest");
     assert!(e["aviso"].as_str().unwrap().contains("no tienen valor"));
@@ -536,7 +542,9 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     .unwrap();
     assert_eq!(h.confirmaciones(&ids::txid(&tx3)), None);
     let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
-    assert_eq!(s.ok("/estado").await["lote"], 3);
+    let e = s.ok("/estado").await;
+    assert_eq!(e["lote"], 3);
+    assert!(e["lotes_en_vuelo"].as_u64().unwrap() >= 1, "{e}");
     let v = n
         .rpc(
             "getrawtransaction",
@@ -550,8 +558,17 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     cad.minar(1).await;
     assert_eq!(s.ok(&cuenta(203)).await["saldo"], QTIC / 4);
 
+    // Con 20 confirmaciones una reorganización de MAX_REORG bloques todavía puede sacar el lote
+    // 3: el servicio lo sigue vigilando.
+    cad.minar(19).await;
+    drop(s);
+    let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+    assert_eq!(h.confirmaciones(&ids::txid(&tx3)), Some(20));
+    let e = s.ok("/estado").await;
+    assert!(e["lotes_en_vuelo"].as_u64().unwrap() >= 1, "{e}");
+
     // Reconstrucción desde lo publicado, por alguien que no tiene la carpeta del servicio.
-    cad.minar(20).await;
+    cad.minar(1).await;
     let mut v = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
     for k in 0..=3 {
         let l = s.ok(&format!("/lote/{k}")).await;
@@ -571,6 +588,23 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
         u128::from(3 * QTIC - QTIC / 2),
         "lo depositado menos lo retirado"
     );
+
+    // El lote 3 ya tiene 21 confirmaciones, más que MAX_REORG: al arrancar, el servicio olvida
+    // todos los lotes (son firmes), pero los sigue sirviendo desde el disco.
+    drop(s);
+    let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+    let e = s.ok("/estado").await;
+    assert_eq!(
+        (e["lote"].clone(), e["lotes_en_vuelo"].clone()),
+        (json!(3), json!(0))
+    );
+    assert_eq!(e["raiz_estado"], hex::encode(v.estado().raiz().0));
+    for k in 0..=3 {
+        assert_eq!(
+            s.ok(&format!("/lote/{k}")).await["hex"],
+            hex::encode(std::fs::read(datos.join("lotes").join(format!("{k:08}.bin"))).unwrap())
+        );
+    }
 
     // Límite de peticiones por IP: otra instancia de solo lectura con un límite de 5.
     drop(s);

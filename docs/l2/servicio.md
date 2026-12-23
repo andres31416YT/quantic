@@ -38,10 +38,13 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
 5. **Al arrancar**, vuelve a aplicar los lotes guardados (`Puente::reaplicar`, con todas las
    comprobaciones salvo las 21 confirmaciones) y vuelve a mandar cualquier transacción de lote que
    no esté en un bloque ni en la mempool. Repite esto cada 10 s, por si una reorganización se
-   llevó alguna.
+   llevó alguna. Solo vigila los lotes que todavía se pueden deshacer: los que tienen más de
+   `MAX_REORG` (20) confirmaciones son firmes y salen de la memoria. Siguen en disco y se sirven
+   por `GET /lote/<n>`. Así, la memoria y las consultas al nodo de cada vuelta no crecen con toda
+   la historia de la L2. `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 
 Consultas: `GET /estado` (red y aviso, último lote, raíz del estado, salida puente y su valor,
-deuda, pendientes), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
+deuda, pendientes, lotes en vuelo), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
 hexadecimal, para que cualquiera reconstruya el estado).
 
 ## Topes
@@ -112,10 +115,86 @@ En `src/pendientes.rs` y `src/disco.rs`:
   exactos (otra lectura hace otra copia, sin pisar la primera); si la copia no se puede guardar,
   no arranca; los mensajes no llevan tiras de espacios en medio de la frase.
 
+## Miembros separados
+
+Con `[[l2.miembros]]` en lugar de `firmantes_archivo`, el servicio **no tiene llaves**: arma la
+propuesta y les pide la firma a los miembros. Cada miembro es un proceso
+`quantic-l2-miembro` ([ejemplo](../../l2-servicio/miembro.regtest.toml.example)) con **una sola
+llave** de PRUEBA y su propia conexión RPC (su propio usuario, o su propio nodo). Tampoco funciona
+fuera de regtest ni escucha fuera de loopback. Sigue el § 9.1 y la D7 del
+[diseño](federada.md): sus reglas no cambian.
+
+Antes de firmar, el miembro rehace el lote **por su cuenta**, con su estado (los lotes que él
+mismo verificó) y su nodo:
+
+- aplica cada transacción con las reglas de `l2-federada`: firma, nonce y saldo;
+- comprueba que cada depósito que se barre existe en su nodo, paga a la cuenta que dice y está
+  en un bloque, y acredita solo los barridos con `c_dep` confirmaciones;
+- arma él mismo la transacción de lote, con retiros, sobrante y solvencia;
+- firma solo si esa transacción es **byte a byte** la que le mandaron, el número es el siguiente
+  al último que verificó y la tasa está entre la mínima de su nodo y el doble.
+
+Nunca firma dos lotes distintos con el mismo número. Anota cada firma (número y hash de la
+transacción) en `firmados.reg` y la sincroniza antes de darla, así que tampoco lo hace después de
+reiniciarse. Si el corte llega a mitad de una línea, esa firma no se había dado y la línea se
+descarta. Cualquier otra duda sobre el registro detiene al miembro, en lugar de tomarse como
+«no firmé nada»:
+- **Al arrancar.** No arranca si no puede leer `firmados.reg` (permisos o disco), si el archivo
+  no es texto o si tiene una línea dañada en medio. Que no exista solo vale en una carpeta nueva:
+  entonces lo crea vacío y sincronizado antes de nada.
+- **Si falta en una carpeta ya usada**, el miembro pudo haber firmado el lote siguiente al
+  último que guardó sin verlo publicado, y no arranca. La salida es explícita:
+  `quantic-l2-miembro --rehacer-firmados` crea el registro con ese número marcado como
+  **dudoso**. El miembro no firmará nunca ese lote, y los demás pueden publicarlo sin él si
+  quedan `k`. La opción no vale si el registro existe. Si además se perdieron lotes, el número
+  marcado puede no ser el bueno: en ese caso hay que vaciar la carpeta y empezar de nuevo, con
+  otra llave.
+- **Al anotar.** Si una anotación falla a mitad, se corta lo escrito y esa firma no se da. Si
+  ni eso se puede, no firma nada más hasta reiniciar. Al arrancar, una línea a medias se
+  descarta. Si el archivo desaparece con el miembro en marcha, no se vuelve a crear vacío y
+  no se firma.
+
+Avanza solo con una publicación que **su nodo ya conoce**, en la mempool o en un bloque (es
+decir, que ya juntó `k` firmas), y que vuelve a verificar con `Puente::reaplicar`. Guarda todos
+los lotes y los sirve por `GET /lote/<n>` (D7). `GET /estado` da su número de lote, su raíz de
+estado y cuántas firmas lleva anotadas.
+
+El coordinador pide las firmas a todos a la vez y espera como mucho 20 s. Comprueba cada una con
+la llave pública de ese miembro (`Gasto::comprobar_firma`) y descarta las malas. Sin `k` firmas
+válidas no guarda ni publica nada. A un miembro atrasado (409 con `falta_desde`) le manda antes
+los lotes que le faltan. Guarda la propuesta en `propuesta.json` antes de pedir firmas, y hasta
+publicarla vuelve a pedir **la misma**. Ningún miembro que ya la firmó firmaría otra con ese
+número, así que cambiarla solo atascaría la federación. Si la propuesta deja de valer, por
+ejemplo porque una reorganización se llevó un depósito o porque la tasa mínima subió más del
+doble, el servicio se queda sin publicar y lo dice en su registro. Se elige seguridad sobre
+continuidad: destrabarlo es decisión de los miembros.
+
+Los `POST` (`/firmar` y `/publicado`) van autenticados con una clave por miembro (archivo 0600,
+al menos 16 bytes en hexadecimal). La autenticación es HMAC-SHA256 sobre método, ruta, hora y
+cuerpo, con ±60 s de margen. La respuesta va autenticada también y queda atada a la petición.
+Repetir una petición dentro del margen da el mismo resultado: se vuelve a dar la misma firma, o
+el mismo lote se acepta otra vez. El cuerpo tiene un tope de 24 MiB, cada petición dura como
+mucho 60 s y se atienden 4 a la vez.
+
+La autenticación es una defensa más, no la principal: un coordinador con la clave de un miembro
+(o el propio miembro comprometido) **no consigue** que ese miembro firme un lote inválido ni dos
+con el mismo número.
+
+`tests/miembros_regtest.rs` lo prueba con 11 miembros de verdad y 4 que fallan (uno caído, uno
+que tarda más de lo que se espera, uno que firma mal y uno que responde sin la autenticación
+correcta): se publica con 11. Con 10 no se publica nada, y al volver el que faltaba se publica el
+mismo lote propuesto. Además, un coordinador malicioso no consigue firma para un lote con una
+transacción sin saldo o con firma ajena, para una transacción que no sale del lote, para una
+tasa de más ni para un segundo lote con el mismo número (tampoco tras reiniciar al miembro), y
+el miembro no avanza con un lote que su nodo no conoce.
+
 ## Lo que no hace
 
 - No funciona en testnet ni en mainnet.
-- No reparte las llaves: un servicio de verdad tendría a cada miembro firmando por su cuenta (§ 9.1
-  del diseño). Aquí una sola máquina tiene `k` llaves de PRUEBA.
+- Con `firmantes_archivo`, una sola máquina tiene `k` llaves de PRUEBA. Con `[[l2.miembros]]`
+  cada miembro tiene la suya (ver «Miembros separados»), pero en esta prueba todos corren en la
+  misma máquina.
 - No sirve los datos a espejos independientes (D7): solo los guarda y los da por `GET /lote/<n>`.
-- No hay que correr dos instancias sobre la misma carpeta de datos: no se bloquea a sí misma.
+- Dos instancias no pueden usar la misma carpeta de datos: la primera la bloquea (un bloqueo
+  exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar el proceso, también si
+  se corta), y la segunda no arranca y lo dice.
