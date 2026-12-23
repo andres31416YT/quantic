@@ -377,8 +377,7 @@ async fn main() -> anyhow::Result<()> {
             let r = rpc(&a).await?;
             let montos = (*puente_quanta, *deposito_quanta);
             l2::preparar(
-                &r,
-                &a.rpc,
+                (&r, &a.rpc),
                 dir,
                 *web,
                 clave,

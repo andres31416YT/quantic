@@ -143,9 +143,9 @@ async fn pagar(
 }
 
 /// Crea la salida puente y el depósito, y escribe la configuración del servicio en `dir`.
+/// `(r, rpc_url)`: el RPC del nodo y su URL, que va a la configuración.
 pub async fn preparar(
-    r: &Rpc,
-    rpc_url: &str,
+    (r, rpc_url): (&Rpc, &str),
     dir: &Path,
     web: u16,
     clave: &str,
