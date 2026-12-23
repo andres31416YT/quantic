@@ -37,7 +37,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
   conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,
   retiros y la transacción completa, byte a byte). Nunca firma dos lotes con el mismo número,
-  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Avanza solo con
+  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Si no puede leer
+  ese registro, si no es texto o si falta en una carpeta ya usada, no arranca. Para el último
+  caso, `--rehacer-firmados` lo crea con el lote siguiente marcado como dudoso, y ese lote no lo
+  firma nunca. Una anotación que falla se deshace; si no se puede deshacer, no firma nada más
+  hasta reiniciar. Avanza solo con
   lotes que su nodo conoce, y los guarda y sirve todos (D7). Con `[[l2.miembros]]`, el servicio
   no tiene llaves: pide las firmas, comprueba cada una con la llave pública del miembro
   (`Gasto::comprobar_firma`, nuevo en `l2-federada`) y sin `k` válidas no publica nada. Los
