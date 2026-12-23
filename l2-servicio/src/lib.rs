@@ -884,6 +884,7 @@ impl Servicio {
         let firmas = self
             .juntar(remotos, serde_json::to_vec(&p)?, &prop, i)
             .await?;
+        punto_de_prueba("firmas");
         self.publicar(i, prop, firmas, &barrer, publicado)
             .await
             .map(|r| r.unwrap_or_else(|| unreachable!()))

@@ -1440,10 +1440,7 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     assert_eq!(e["raiz_estado"], json!(hex::encode(v.estado().raiz().0)));
     assert!(v.vigente().1 >= v.deuda(), "el puente cubre la deuda");
 
-    // 9. Con A firme, sigue el lote 2.
-    let t = pago(201, 203, QTIC / 4, 0, &fed);
-    let (st, r) = post(&format!("{}/tx", s.url), hx(&t)).await;
-    assert_eq!(st, StatusCode::OK, "{r}");
+    // 9. Con A firme, sigue el lote 2 (acredita el primer depósito).
     red.minar(0, 21, &minero, &todos).await;
     let (st, r) = post(&format!("{}/armar", s.url), String::new()).await;
     assert_eq!((st, r["lote"].clone()), (StatusCode::OK, json!(2)), "{r}");
