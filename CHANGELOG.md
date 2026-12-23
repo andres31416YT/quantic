@@ -46,6 +46,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
   otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
   detrás de la feature `fuzzing`, que solo usa `fuzz/`.
+- **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
+  horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
+  hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
+  emisión, que no se pierda ninguna transacción aceptada por la L2 y que su estado coincida con
+  el reconstruido (`quantic-medicion l2-reconstruir`, nuevo). Registra memoria, disco y
+  descriptores. Tiene tope de tiempo y de disco, y una semilla para repetirla. El informe de la
+  primera corrida de 3 h está en `resistencia/resultados/`. Solo 127.0.0.1 y carpetas
+  temporales: no levanta ninguna red.
 - **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
   `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
   sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
