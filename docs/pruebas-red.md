@@ -137,5 +137,6 @@ Cada minuto anota la memoria, los descriptores y el disco de cada proceso. `resi
 dice si algo crece sin parar.
 
 La corrida de 3 h, con su semilla, su informe y sus notas, está en `resistencia/resultados/`. No
-encontró fallos de la cadena ni de la L2. Cómo repetirla está en
+encontró fallos de la cadena ni de la L2. Su `informe.md` cuenta 878 «fallos», y `notas.md` explica
+por qué no lo son. Cómo repetirla está en
 [`resistencia/README.md`](../resistencia/README.md).
