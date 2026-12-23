@@ -204,8 +204,37 @@ pub struct Firma {
 struct Firmados {
     ruta: PathBuf,
     mapa: BTreeMap<u64, Hash48>,
+    /// Marca de integridad de la última línea (ceros si no hay ninguna con marca).
+    cadena: [u8; MARCA_BYTES],
     /// Una anotación falló y no se pudo deshacer: no se firma nada más hasta reiniciar.
     roto: bool,
+}
+
+/// Bytes de la marca de integridad de cada línea de `firmados.reg`.
+const MARCA_BYTES: usize = 16;
+
+/// Marca de integridad de la línea `n hash`: encadena la de la línea anterior, así que cambiar un
+/// byte de cualquier línea, o quitar una que no sea la última, se nota al abrir. Las líneas de
+/// antes, sin marca, se siguen leyendo, pero solo antes de la primera con marca.
+fn marca(anterior: &[u8; MARCA_BYTES], n: u64, h: &Hash48) -> [u8; MARCA_BYTES] {
+    let mut b = Vec::with_capacity(32 + MARCA_BYTES + 8 + 48);
+    b.extend_from_slice(b"QTC-L2-FIRMADOS-MARCA-v1");
+    b.extend_from_slice(anterior);
+    b.extend_from_slice(&n.to_le_bytes());
+    b.extend_from_slice(&h.0);
+    let d = sha3_384(&b);
+    let mut m = [0; MARCA_BYTES];
+    m.copy_from_slice(&d.0[..MARCA_BYTES]);
+    m
+}
+
+/// La línea con marca de `n hash`.
+fn linea_con_marca(anterior: &[u8; MARCA_BYTES], n: u64, h: &Hash48) -> String {
+    format!(
+        "{n} {} {}\n",
+        hex::encode(h.0),
+        hex::encode(marca(anterior, n, h))
+    )
 }
 
 /// Marca de un número que pudo firmarse antes de rehacer el registro: nunca coincide con el
@@ -244,6 +273,7 @@ impl Firmados {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut mapa = BTreeMap::new();
+                let mut cadena = [0; MARCA_BYTES];
                 let texto = if nueva {
                     String::new()
                 } else if rehacer {
@@ -252,7 +282,9 @@ impl Firmados {
                          este miembro no lo firmará"
                     );
                     mapa.insert(siguiente, DUDOSO);
-                    format!("{siguiente} {}\n", hex::encode(DUDOSO.0))
+                    let l = linea_con_marca(&cadena, siguiente, &DUDOSO);
+                    cadena = marca(&cadena, siguiente, &DUDOSO);
+                    l
                 } else {
                     anyhow::bail!(
                         "falta {} en una carpeta que ya se usó: este miembro pudo haber firmado \
@@ -267,6 +299,7 @@ impl Firmados {
                 return Ok(Self {
                     ruta,
                     mapa,
+                    cadena,
                     roto: false,
                 });
             }
@@ -281,11 +314,41 @@ impl Firmados {
         let completo = t.ends_with('\n') || t.is_empty();
         let lineas: Vec<&str> = t.split('\n').collect();
         let hasta = lineas.len() - 1; // la última es la parte tras el último '\n'
+        let mut cadena = [0; MARCA_BYTES];
+        let mut con_marca = false;
         for (i, l) in lineas[..hasta].iter().enumerate() {
-            let (n, h) = l
-                .split_once(' ')
-                .and_then(|(n, h)| Some((n.parse::<u64>().ok()?, h48(h)?)))
-                .with_context(|| format!("{FIRMADOS}: línea {} mal formada", i + 1))?;
+            let mala = || format!("{FIRMADOS}: línea {} mal formada", i + 1);
+            let c: Vec<&str> = l.split(' ').collect();
+            ensure!(c.len() == 2 || c.len() == 3, "{}", mala());
+            let n = c[0].parse::<u64>().ok().with_context(mala)?;
+            let h = h48(c[1]).with_context(mala)?;
+            // Solo la forma canónica: con la marca, otra escritura del mismo número o del mismo
+            // hash no puede pasar por buena.
+            ensure!(
+                n.to_string() == c[0] && hex::encode(h.0) == c[1],
+                "{}",
+                mala()
+            );
+            if let Some(m) = c.get(2) {
+                let esperada = marca(&cadena, n, &h);
+                ensure!(
+                    *m == hex::encode(esperada),
+                    "{FIRMADOS}: la línea {} no coincide con su marca de integridad: el registro \
+                     está dañado y este miembro podría firmar dos lotes con el mismo número. No se \
+                     arranca. Si no se puede recuperar, apártalo y arranca una vez con \
+                     --rehacer-firmados (docs/l2/servicio.md, «Miembros separados»)",
+                    i + 1
+                );
+                cadena = esperada;
+                con_marca = true;
+            } else {
+                ensure!(
+                    !con_marca,
+                    "{FIRMADOS}: la línea {} no tiene marca de integridad y otras anteriores sí: \
+                     el registro está dañado. No se arranca",
+                    i + 1
+                );
+            }
             ensure!(
                 mapa.insert(n, h).is_none(),
                 "{FIRMADOS}: el lote {n} aparece dos veces"
@@ -301,6 +364,7 @@ impl Firmados {
         Ok(Self {
             ruta,
             mapa,
+            cadena,
             roto: false,
         })
     }
@@ -346,7 +410,7 @@ impl Firmados {
             // abre para escribir y se escribe al final (un solo proceso usa la carpeta, #136).
             let mut f = OpenOptions::new().write(true).open(&self.ruta)?;
             let largo = f.seek(std::io::SeekFrom::End(0))?;
-            let linea = format!("{n} {}\n", hex::encode(h.0));
+            let linea = linea_con_marca(&self.cadena, n, &h);
             if let Err(e) = escribir(&mut f, linea.as_bytes()) {
                 // Pudo quedar una línea a medias: se corta donde estaba. Si ni eso se puede, no
                 // se firma nada más hasta reiniciar (al abrir, una línea sin terminar se corta).
@@ -359,6 +423,7 @@ impl Firmados {
         r.with_context(|| format!("no se pudo anotar la firma en {}", self.ruta.display()))
             .map_err(NoFirmo::Disco)?;
         self.mapa.insert(n, h);
+        self.cadena = marca(&self.cadena, n, &h);
         Ok(())
     }
 }
@@ -795,6 +860,73 @@ mod tests {
         let h = hex::encode([1u8; 48]);
         std::fs::write(d.join(FIRMADOS), format!("0 {h}\n0 {h}\n")).unwrap();
         assert!(Firmados::abrir(&d, false, 0, false).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un registro dañado nunca deja firmar otro lote con un número ya firmado: cambiar
+    /// cualquier byte de una línea completa, o quitar una línea que no sea la última, o no deja
+    /// arrancar o deja todo protegido. (Que falte la última línea entera no se puede distinguir
+    /// de una firma que nunca se dio; por eso se anota y se sincroniza antes de firmar.)
+    #[test]
+    fn un_registro_danado_nunca_deja_firmar_dos_veces() {
+        let d = tmp("danado");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        let firmas = [(7u64, Hash48([1; 48])), (8, Hash48([2; 48])), (9, Hash48([3; 48]))];
+        for (n, h) in firmas {
+            f.reservar(n, h).unwrap();
+        }
+        let bueno = std::fs::read(d.join(FIRMADOS)).unwrap();
+        let protegido = |b: &[u8]| -> bool {
+            std::fs::write(d.join(FIRMADOS), b).unwrap();
+            let Ok(mut f) = Firmados::abrir(&d, false, 9, false) else {
+                return true;
+            };
+            firmas
+                .iter()
+                .all(|(n, _)| f.reservar(*n, Hash48([0xee; 48])).is_err())
+        };
+        assert!(protegido(&bueno));
+        let ultima = bueno[..bueno.len() - 1]
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .unwrap()
+            + 1;
+        for i in 0..bueno.len() {
+            for x in [b'0', b'1', b'9', b'a', b'f', b' ', b'\n', b'+', 0] {
+                if bueno[i] == x {
+                    continue;
+                }
+                let mut b = bueno.clone();
+                b[i] = x;
+                // Cortar la última línea (quitarle el salto) es una firma que no se dio.
+                if i >= ultima && !b[ultima..].contains(&b'\n') {
+                    continue;
+                }
+                assert!(protegido(&b), "byte {i} a {x}: {}", String::from_utf8_lossy(&b));
+            }
+        }
+        // Quitar la línea del medio.
+        let lineas: Vec<&[u8]> = bueno.split_inclusive(|b| *b == b'\n').collect();
+        let sin_medio = [lineas[0], lineas[2]].concat();
+        assert!(Firmados::abrir(&{
+            std::fs::write(d.join(FIRMADOS), &sin_medio).unwrap();
+            d.clone()
+        }, false, 9, false)
+        .is_err());
+        // Las líneas de antes, sin marca, se siguen leyendo, y después se anota con marca.
+        let h = hex::encode([5u8; 48]);
+        std::fs::write(d.join(FIRMADOS), format!("3 {h}\n")).unwrap();
+        let mut f = Firmados::abrir(&d, false, 4, false).unwrap();
+        assert!(f.reservar(3, Hash48([6; 48])).is_err());
+        f.reservar(4, Hash48([6; 48])).unwrap();
+        let mut f = Firmados::abrir(&d, false, 5, false).unwrap();
+        assert_eq!(f.mapa.len(), 2);
+        assert!(f.reservar(4, Hash48([7; 48])).is_err());
+        // Pero una sin marca después de una con marca, no.
+        let mut t = std::fs::read_to_string(d.join(FIRMADOS)).unwrap();
+        t.push_str(&format!("9 {h}\n"));
+        std::fs::write(d.join(FIRMADOS), t).unwrap();
+        assert!(Firmados::abrir(&d, false, 5, false).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
