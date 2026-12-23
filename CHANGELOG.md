@@ -45,7 +45,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
   conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,
   retiros y la transacción completa, byte a byte). Nunca firma dos lotes con el mismo número,
-  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Avanza solo con
+  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Si no puede leer
+  ese registro, si no es texto o si falta en una carpeta ya usada, no arranca. Para el último
+  caso, `--rehacer-firmados` lo crea con el lote siguiente marcado como dudoso, y ese lote no lo
+  firma nunca. Una anotación que falla se deshace; si no se puede deshacer, no firma nada más
+  hasta reiniciar. Avanza solo con
   lotes que su nodo conoce, y los guarda y sirve todos (D7). Con `[[l2.miembros]]`, el servicio
   no tiene llaves: pide las firmas, comprueba cada una con la llave pública del miembro
   (`Gasto::comprobar_firma`, nuevo en `l2-federada`) y sin `k` válidas no publica nada. Los
@@ -550,6 +554,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
+  carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
+  el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
+- **Documentación al día con el código** (solo docs). `especificacion-repositorio.md`: 13
+  objetivos de fuzzing (decía 5), full-RBF y CPFP ya implementados (#17, decía pendiente), y el
+  árbol y los trabajos de CI de hoy. `architecture.md`: los servicios fuera del nodo y la L2.
+  `threat-model.md`: defensas que ya estaban en main (cuerpo de bloque que no envenena su id,
+  baneo de pares, topes de la mempool, acceso al RPC, servicios web, riesgo de la federación).
+  `docs/l2/federada.md` y el README de `l2-federada` enlazan el servicio. `rpc.md`:
+  `submitpackage`.
 - **Servicio de la L2: `POST /tx` ya no vuelve a aplicar todas las pendientes ni reescribe su
   archivo en cada petición.** El estado del último lote con las pendientes aplicadas se guarda en
   memoria y se recalcula desde cero al arrancar, al armar un lote y cuando cambia la punta de la
@@ -668,6 +682,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
+  punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
+  el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su
+  memoria pasó de 52 a 87 MiB en 68 minutos sin reinicios, y al final eran 368 consultas por
+  vuelta. Ahora olvida los que tienen más de `MAX_REORG`
+  confirmaciones, que ninguna reorganización puede deshacer; siguen en disco y en `GET /lote/<n>`.
+  `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 - **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
   `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
   `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta

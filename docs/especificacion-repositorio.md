@@ -49,7 +49,7 @@ Fuentes: [diseño de firma híbrida](https://claude.ai/artifact/CzxCyMB2SRU4URyF
 | S12 | Reemplazo por tarifa | Full-RBF y CPFP desde el lanzamiento (política, no consenso) | Con tarifa base variable, una tx puede quedar trabada sin poder subirla; los canales L2 lo necesitan. La cartera ya exige ≥7 confirmaciones, así que no se depende de 0 confirmaciones |
 | S13 | Umbrales de confirmaciones | 100 QTIC (12) y 10.000 QTIC (21), mínimo 7 | Valores por defecto; se revisan cuando haya precio de mercado |
 
-Pendiente de implementar: full-RBF y CPFP (#17). La regla del commit más antiguo (#18) ya está implementada, latente. La tarifa base ya rige en la validación, medida en bytes (#19).
+Full-RBF y CPFP ya están implementados en `quantic-mempool` (#17, cerrado): reemplazo sin señal y plantillas por propina de paquete, con el paquete padre-hijo 1+1 para un padre por debajo de la tarifa base. La regla del commit más antiguo (#18) ya está implementada, latente. La tarifa base ya rige en la validación, medida en bytes (#19).
 
 ## Stack tecnológico
 
@@ -94,11 +94,11 @@ Un bloque debe aplicarse entero o no aplicarse. RocksDB ofrece lotes atómicos c
 
 ## Árbol del repositorio
 
-El repositorio tiene 130 archivos (sin contar este documento, que vive en `docs/especificacion-repositorio.md`) y unas 4.700 líneas de Rust. Los marcados con ★ son de consenso: cambiarlos exige QIP, vectores nuevos y dos revisiones.
+En diciembre de 2026 el repositorio tiene unos 560 archivos versionados y unas 64.000 líneas de Rust. El árbol muestra lo principal, no cada archivo. Los marcados con ★ son de consenso: cambiarlos exige QIP, vectores nuevos y dos revisiones.
 
 ```text
 quantic/
-├── Cargo.toml                    # workspace: 14 crates, versiones fijadas, perfiles, lints
+├── Cargo.toml                    # workspace: 23 miembros, versiones fijadas, perfiles, lints
 ├── Cargo.lock                    # se versiona (binarios reproducibles)
 ├── rust-toolchain.toml           # Rust 1.97.0 fijo
 ├── rustfmt.toml · clippy.toml    # estilo y umbrales
@@ -107,8 +107,12 @@ quantic/
 ├── LICENSE-MIT · LICENSE-APACHE
 ├── .gitignore
 ├── .github/
-│   ├── workflows/ci.yml          # fmt, clippy, pruebas en 3 SO, build production, deny, vectores
-│   ├── workflows/fuzz.yml        # fuzzing nocturno, 5 objetivos × 30 min
+│   ├── workflows/ci.yml          # fmt, clippy, pruebas en 3 SO, build production, deny, vectores,
+│   │                             # integración, pruebas de red, simulación
+│   ├── workflows/fuzz.yml        # fuzzing nocturno, 13 objetivos × 30 min
+│   ├── workflows/deny-diario.yml # cargo deny cada día; si falla, abre un issue
+│   ├── workflows/intercambio-btc.yml  # intercambio QTIC↔BTC en regtest (opcional)
+│   ├── workflows/lanzamiento.yml # comprobación manual de lanzamiento (falla hasta el génesis)
 │   ├── workflows/release.yml     # binarios firmados con procedencia (attestations)
 │   ├── CODEOWNERS · dependabot.yml · PULL_REQUEST_TEMPLATE.md
 │   └── ISSUE_TEMPLATE/bug.md
@@ -136,14 +140,26 @@ quantic/
 │   ├── quantic-node/             # binario quanticd (main.rs · config.rs · node.rs)
 │   ├── quantic-cli/              # binario quantic-cli
 │   ├── quantic-testkit/          # utilidades regtest + pruebas de punta a punta
+│   ├── quantic-ckp/              # herramienta sin conexión de los custodios de checkpoints
+│   ├── quantic-web/              # piezas comunes de los servicios web (red, RPC, límites)
 │   └── quantic-seeder/           # sembrador DNS (rastreador + DNS firmado)
 │       └── tests/ gasto_hibrido.rs · vectores.rs
 │   (cada crate lleva Cargo.toml y README.md)
+├── faucet/                       # faucet web de testnet y regtest, fuera del nodo
+├── cartera-web/ nucleo · servidor  # cartera web (WebAssembly) y su servidor de testnet
+├── explorador/                   # explorador de bloques de solo lectura, fuera del nodo
+├── l2-federada/                  # prototipo de la L2 federada (estado, lotes, puente)
+├── l2-servicio/                  # servicio local de la L2, solo regtest
+├── medicion/                     # carga y medición para la tesis, fuera del nodo
+├── bench-firmas/                 # comparación de firmas (fuera del workspace)
+├── monitoreo/                    # exportador Prometheus y tableros Grafana
+├── contrib/systemd/              # unidades de systemd de ejemplo (quanticd y sembrador)
 ├── docs/
 │   ├── architecture.md · consensus-rules.md · p2p-protocol.md · rpc.md · threat-model.md
 │   ├── especificacion-repositorio.md   # este documento
 │   ├── img/                     # diagramas de capas y hoja de ruta
-│   ├── adr/0001-rust … 0007-cartera-slip27.md
+│   ├── adr/0001-rust … 0009-mineria-testnet.md
+│   ├── l2/ federada.md · servicio.md · diseno-encabezado-lote.md
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
 ├── fuzz/                         # cargo-fuzz (Cargo.toml · fuzz_targets/)
@@ -248,7 +264,7 @@ Las dependencias van siempre hacia abajo; `docs/architecture.md` lo fija como re
 | `docs/qip/` | Plantilla de propuestas de mejora; toda QIP debe justificar que no baja la seguridad |
 | `spec/vectors/` | Vectores JSON que cualquier otra implementación debe reproducir |
 | `simulacion-red/` | Simulación de capacidad, propagación, defensas, tarifas y minería fusionada; ver su README |
-| `fuzz/` | Objetivos cargo-fuzz: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW |
+| `fuzz/` | 13 objetivos cargo-fuzz: decodificar tx, bloque, mensaje, dirección, commit, estimaciones de tarifa, hoja de política y lote de la L2; bloque compacto, máquina de estados del par, verificar entrada, AuxPoW y ML-DSA diferencial |
 | `config/{mainnet,testnet,regtest}.toml.example` | Todas las opciones con valores seguros, una por red (ver `despliegue.md`) |
 | `docker/` | Imagen de dos etapas con usuario sin privilegios; red regtest de 4 nodos |
 | `scripts/` | `check.sh` (lo mismo que CI) y `package.sh` (binarios + `SHA3-384SUMS-<objetivo>`) |
@@ -481,7 +497,13 @@ Cada PR pasa por siete puertas automáticas antes de que una persona lo revise, 
 | `production-build` | Compila `quanticd` con RocksDB y verificación doble | Cada PR |
 | `deny` | Licencias permitidas, avisos RustSec, crates retirados, orígenes | Cada PR |
 | `vectors` | Los vectores de `spec/vectors/` no cambian (si cambian, es un hard fork) | Cada PR |
-| `fuzz` | 5 objetivos × 30 min: decodificar tx, bloque, mensaje, verificar entrada, AuxPoW | Cada noche |
+| `integration` | Red regtest de 4 nodos (`scripts/regtest-4-nodos.sh`) y monitoreo | Cada PR |
+| `pruebas-red` | Reorganización y carga entre nodos reales (`reorg_red`, `carga_red`) | Cada PR |
+| `simulacion` | Los modelos de `simulacion-red/` compilan | Cada PR |
+| `fuzz` | 13 objetivos × 30 min (los de `fuzz/fuzz_targets/`) | Cada noche |
+| `deny-diario` | `cargo deny` contra la base de avisos; si falla, abre un issue | Cada día |
+| `intercambio-btc` | Intercambio QTIC↔BTC con bitcoind en regtest; opcional, no bloquea fusiones | PR que tocan la cartera o el script |
+| `lanzamiento` | `quanticd --verificar-lanzamiento`; falla a propósito hasta el génesis | Solo a mano |
 | `release` | Binarios para Linux x86/ARM y macOS, `SHA3-384SUMS-<objetivo>` (formato de `sha3sum -c`), atestación de procedencia | Al etiquetar `v*` |
 
 ### Pruebas

@@ -197,60 +197,192 @@ pub struct Firma {
 }
 
 /// Las firmas dadas: número de lote → hash de la transacción firmada (sin testigos).
+///
+/// Es lo que impide firmar dos lotes distintos con el mismo número, también tras reiniciar. Por
+/// eso cualquier duda sobre el registro detiene al miembro en lugar de tomarse como «no firmé
+/// nada».
 struct Firmados {
     ruta: PathBuf,
     mapa: BTreeMap<u64, Hash48>,
+    /// Una anotación falló y no se pudo deshacer: no se firma nada más hasta reiniciar.
+    roto: bool,
+}
+
+/// Marca de un número que pudo firmarse antes de rehacer el registro: nunca coincide con el
+/// hash de una transacción, así que ese número no se firma.
+const DUDOSO: Hash48 = Hash48([0; 48]);
+
+/// Por qué no se firma.
+#[derive(Debug)]
+enum NoFirmo {
+    /// Ya hay otra firma, o una duda, para ese número.
+    Otro(String),
+    /// No se pudo anotar: no se firma.
+    Disco(anyhow::Error),
 }
 
 impl Firmados {
     /// Lee el registro. Una última línea sin terminar es una firma que no se llegó a dar (se
-    /// anota y se sincroniza antes de darla): se descarta. Cualquier otra cosa mal formada es un
-    /// error.
-    fn abrir(dir: &Path) -> anyhow::Result<Self> {
+    /// anota y se sincroniza antes de darla): se corta. Cualquier otra cosa mal formada, o
+    /// cualquier error al leer, impide arrancar.
+    ///
+    /// Que no exista solo vale en una carpeta nueva (`nueva`): entonces se crea vacío y
+    /// sincronizado. En una carpeta ya usada, falta porque se perdió, y el miembro pudo haber
+    /// firmado el lote `siguiente` sin verlo publicado: no arranca, salvo con `rehacer`
+    /// (`quantic-l2-miembro --rehacer-firmados`), que lo crea con ese número marcado como
+    /// dudoso para no firmarlo nunca.
+    fn abrir(dir: &Path, nueva: bool, siguiente: u64, rehacer: bool) -> anyhow::Result<Self> {
         let ruta = dir.join(FIRMADOS);
-        let mut mapa = BTreeMap::new();
-        if let Ok(t) = std::fs::read_to_string(&ruta) {
-            let completo = t.ends_with('\n') || t.is_empty();
-            let lineas: Vec<&str> = t.split('\n').collect();
-            let hasta = lineas.len() - 1; // la última es la parte tras el último '\n'
-            for (i, l) in lineas[..hasta].iter().enumerate() {
-                let (n, h) = l
-                    .split_once(' ')
-                    .and_then(|(n, h)| Some((n.parse::<u64>().ok()?, h48(h)?)))
-                    .with_context(|| format!("{FIRMADOS}: línea {} mal formada", i + 1))?;
+        let b = match std::fs::read(&ruta) {
+            Ok(b) => {
                 ensure!(
-                    mapa.insert(n, h).is_none(),
-                    "{FIRMADOS}: el lote {n} aparece dos veces"
+                    !rehacer,
+                    "--rehacer-firmados es solo para cuando falta {FIRMADOS}, y {} existe",
+                    ruta.display()
                 );
+                b
             }
-            if !completo {
-                // Se corta lo que sobra para que la próxima línea empiece bien.
-                let sano = t.len() - lineas[hasta].len();
-                let f = OpenOptions::new().write(true).open(&ruta)?;
-                f.set_len(sano as u64)?;
-                f.sync_all()?;
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut mapa = BTreeMap::new();
+                let texto = if nueva {
+                    String::new()
+                } else if rehacer {
+                    eprintln!(
+                        "AVISO: {FIRMADOS} se rehace: el lote {siguiente} queda como dudoso y \
+                         este miembro no lo firmará"
+                    );
+                    mapa.insert(siguiente, DUDOSO);
+                    format!("{siguiente} {}\n", hex::encode(DUDOSO.0))
+                } else {
+                    anyhow::bail!(
+                        "falta {} en una carpeta que ya se usó: este miembro pudo haber firmado \
+                         el lote {siguiente} y no sabría que no debe firmar otro con ese número. \
+                         No se arranca. Si el registro se perdió, arranca una vez con \
+                         --rehacer-firmados: no firmará nunca el lote {siguiente} \
+                         (docs/l2/servicio.md, «Miembros separados»)",
+                        ruta.display()
+                    );
+                };
+                crear_sincronizado(&ruta, texto.as_bytes())?;
+                return Ok(Self {
+                    ruta,
+                    mapa,
+                    roto: false,
+                });
             }
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("no se pudo leer {}: no se arranca", ruta.display()));
+            }
+        };
+        let t = String::from_utf8(b)
+            .map_err(|_| anyhow::anyhow!("{FIRMADOS} no es texto válido: no se arranca"))?;
+        let mut mapa = BTreeMap::new();
+        let completo = t.ends_with('\n') || t.is_empty();
+        let lineas: Vec<&str> = t.split('\n').collect();
+        let hasta = lineas.len() - 1; // la última es la parte tras el último '\n'
+        for (i, l) in lineas[..hasta].iter().enumerate() {
+            let (n, h) = l
+                .split_once(' ')
+                .and_then(|(n, h)| Some((n.parse::<u64>().ok()?, h48(h)?)))
+                .with_context(|| format!("{FIRMADOS}: línea {} mal formada", i + 1))?;
+            ensure!(
+                mapa.insert(n, h).is_none(),
+                "{FIRMADOS}: el lote {n} aparece dos veces"
+            );
         }
-        Ok(Self { ruta, mapa })
+        if !completo {
+            // Se corta lo que sobra para que la próxima línea empiece bien.
+            let sano = t.len() - lineas[hasta].len();
+            let f = OpenOptions::new().write(true).open(&ruta)?;
+            f.set_len(sano as u64)?;
+            f.sync_all()?;
+        }
+        Ok(Self {
+            ruta,
+            mapa,
+            roto: false,
+        })
     }
 
-    /// Anota una firma y la sincroniza.
-    fn anotar(&mut self, n: u64, h: Hash48) -> anyhow::Result<()> {
-        let nuevo = !self.ruta.exists();
-        let mut f = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&self.ruta)?;
-        f.write_all(format!("{n} {}\n", hex::encode(h.0)).as_bytes())?;
-        f.sync_data()?;
-        #[cfg(unix)]
-        if nuevo && let Some(d) = self.ruta.parent() {
-            std::fs::File::open(d)?.sync_all()?;
+    /// Decide si se puede firmar el lote `n` con la transacción `h` y, si es la primera vez,
+    /// lo anota y lo sincroniza **antes** de firmar.
+    fn reservar(&mut self, n: u64, h: Hash48) -> Result<(), NoFirmo> {
+        self.reservar_con(n, h, |f, b| {
+            f.write_all(b)?;
+            f.sync_data()
+        })
+    }
+
+    fn reservar_con(
+        &mut self,
+        n: u64,
+        h: Hash48,
+        escribir: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), NoFirmo> {
+        if self.roto {
+            return Err(NoFirmo::Disco(anyhow::anyhow!(
+                "{FIRMADOS} quedó con una escritura a medias que no se pudo deshacer: no se \
+                 firma nada más hasta reiniciar"
+            )));
         }
-        #[cfg(not(unix))]
-        let _ = nuevo;
+        match self.mapa.get(&n) {
+            Some(otra) if *otra == DUDOSO => {
+                return Err(NoFirmo::Otro(format!(
+                    "no sé si ya firmé un lote {n} ({FIRMADOS} se rehízo): no firmo ese número"
+                )));
+            }
+            Some(otra) if *otra != h => {
+                return Err(NoFirmo::Otro(format!(
+                    "ya firmé otro lote con el número {n}: no firmo dos"
+                )));
+            }
+            Some(_) => return Ok(()),
+            None => {}
+        }
+        let r = (|| {
+            // Sin `create`: si el registro desapareció, no se firma.
+            let mut f = OpenOptions::new().append(true).open(&self.ruta)?;
+            let largo = f.metadata()?.len();
+            let linea = format!("{n} {}\n", hex::encode(h.0));
+            if let Err(e) = escribir(&mut f, linea.as_bytes()) {
+                // Pudo quedar una línea a medias: se corta donde estaba. Si ni eso se puede, no
+                // se firma nada más hasta reiniciar (al abrir, una línea sin terminar se corta).
+                let deshecho = f.set_len(largo).and_then(|()| f.sync_data()).is_ok();
+                self.roto = !deshecho;
+                return Err(e);
+            }
+            Ok(())
+        })();
+        r.with_context(|| format!("no se pudo anotar la firma en {}", self.ruta.display()))
+            .map_err(NoFirmo::Disco)?;
         self.mapa.insert(n, h);
         Ok(())
+    }
+}
+
+/// Crea `ruta` con `b`, sincronizada, y sincroniza la carpeta. Falla si ya existe.
+fn crear_sincronizado(ruta: &Path, b: &[u8]) -> anyhow::Result<()> {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(ruta)
+        .with_context(|| format!("no se pudo crear {}", ruta.display()))?;
+    f.write_all(b)?;
+    f.sync_all()?;
+    #[cfg(unix)]
+    if let Some(d) = ruta.parent() {
+        std::fs::File::open(d)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Una carpeta de datos que nunca se usó: no existe o está vacía.
+fn carpeta_nueva(d: &Path) -> anyhow::Result<bool> {
+    match std::fs::read_dir(d) {
+        Ok(mut it) => Ok(it.next().is_none()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", d.display())),
     }
 }
 
@@ -343,18 +475,10 @@ impl Miembro {
             ));
         }
         let hash = sha3_384(&mia);
-        match i.firmados.mapa.get(&p.lote) {
-            Some(otra) if *otra != hash => {
-                return Err(conflicto(json!({
-                    "error": format!("ya firmé otro lote con el número {}: no firmo dos", p.lote)
-                })));
-            }
-            Some(_) => {}
-            None => i
-                .firmados
-                .anotar(p.lote, hash)
-                .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?,
-        }
+        i.firmados.reservar(p.lote, hash).map_err(|e| match e {
+            NoFirmo::Otro(m) => conflicto(json!({ "error": m })),
+            NoFirmo::Disco(e) => Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        })?;
         let (indice, partes) = prop
             .gasto
             .firmar(&self.llave)
@@ -537,7 +661,10 @@ async fn estado(State(s): State<Servido>) -> Response {
 }
 
 /// Lee la configuración, reconstruye su estado desde sus propios lotes y atiende.
-pub async fn servir_miembro(cfg: ConfigMiembro) -> anyhow::Result<()> {
+///
+/// `rehacer_firmados`: ver [`Firmados::abrir`]; solo cuando falta `firmados.reg` en una carpeta
+/// ya usada.
+pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyhow::Result<()> {
     let rpc = cfg.servidor.rpc()?;
     cfg.servidor.comprobar_nodo(&rpc).await?;
     let m = &cfg.m;
@@ -578,6 +705,8 @@ pub async fn servir_miembro(cfg: ConfigMiembro) -> anyhow::Result<()> {
         "puente_inicial no paga a la salida puente de estos parámetros"
     );
     let mut puente = Puente::nuevo(params, ChainParams::regtest(), (inicial, salida.value.0))?;
+    // Antes de abrir el disco, que crea archivos en la carpeta.
+    let nueva = carpeta_nueva(&m.datos)?;
     let disco = Disco::abrir(&m.datos)?;
     for p in disco.lotes()? {
         puente.reaplicar(&p, &h).with_context(|| {
@@ -587,7 +716,8 @@ pub async fn servir_miembro(cfg: ConfigMiembro) -> anyhow::Result<()> {
             )
         })?;
     }
-    let firmados = Firmados::abrir(&m.datos)?;
+    let siguiente = puente.ultimo().map_or(0, |e| e.numero + 1);
+    let firmados = Firmados::abrir(&m.datos, nueva, siguiente, rehacer_firmados)?;
     eprintln!(
         "miembro {indice}: {} lotes cargados, {} firmas anotadas",
         puente.ultimo().map_or(0, |e| e.numero + 1),
@@ -642,9 +772,9 @@ mod tests {
     #[test]
     fn firmados_sobrevive_un_reinicio_y_descarta_una_linea_cortada() {
         let d = tmp("firmados");
-        let mut f = Firmados::abrir(&d).unwrap();
-        f.anotar(0, Hash48([1; 48])).unwrap();
-        f.anotar(1, Hash48([2; 48])).unwrap();
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        f.reservar(0, Hash48([1; 48])).unwrap();
+        f.reservar(1, Hash48([2; 48])).unwrap();
         // Una firma que se estaba anotando cuando se cortó: no se había dado.
         let mut a = OpenOptions::new()
             .append(true)
@@ -652,17 +782,152 @@ mod tests {
             .unwrap();
         a.write_all(b"2 abcd").unwrap();
         drop(a);
-        let mut f = Firmados::abrir(&d).unwrap();
+        let mut f = Firmados::abrir(&d, false, 2, false).unwrap();
         assert_eq!(f.mapa.len(), 2);
         assert_eq!(f.mapa[&1], Hash48([2; 48]));
-        f.anotar(2, Hash48([3; 48])).unwrap();
-        assert_eq!(Firmados::abrir(&d).unwrap().mapa.len(), 3);
+        f.reservar(2, Hash48([3; 48])).unwrap();
+        assert_eq!(Firmados::abrir(&d, false, 3, false).unwrap().mapa.len(), 3);
         // Una línea mal formada en medio, o un lote repetido: error.
         std::fs::write(d.join(FIRMADOS), "0 zz\n1 aa\n").unwrap();
-        assert!(Firmados::abrir(&d).is_err());
+        assert!(Firmados::abrir(&d, false, 0, false).is_err());
         let h = hex::encode([1u8; 48]);
         std::fs::write(d.join(FIRMADOS), format!("0 {h}\n0 {h}\n")).unwrap();
-        assert!(Firmados::abrir(&d).is_err());
+        assert!(Firmados::abrir(&d, false, 0, false).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// No firma el lote `n` con otra transacción.
+    fn no_firma_otro(f: &mut Firmados, n: u64) {
+        assert!(
+            f.reservar(n, Hash48([0xee; 48])).is_err(),
+            "firmaría otro lote {n}"
+        );
+    }
+
+    fn texto_de(e: anyhow::Error) -> String {
+        format!("{e:#}")
+    }
+
+    #[test]
+    fn un_registro_que_no_se_puede_leer_no_cuenta_como_vacio() {
+        let d = tmp("ilegible");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        f.reservar(0, Hash48([1; 48])).unwrap();
+        drop(f);
+        let ruta = d.join(FIRMADOS);
+        let bueno = std::fs::read(&ruta).unwrap();
+        // Bytes que no son texto: no arranca.
+        let mut malo = bueno.clone();
+        malo.extend_from_slice(b"1 \xff\xfe\n");
+        std::fs::write(&ruta, &malo).unwrap();
+        let e = texto_de(Firmados::abrir(&d, false, 1, false).err().unwrap());
+        assert!(e.contains("no es texto"), "{e}");
+        std::fs::write(&ruta, &bueno).unwrap();
+        // Sin permiso de lectura: no arranca (salvo como root, que lee igual).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read(&ruta).is_err() {
+                let e = texto_de(Firmados::abrir(&d, false, 1, false).err().unwrap());
+                assert!(e.contains("no se pudo leer"), "{e}");
+            }
+            std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        // Una carpeta en lugar del archivo: tampoco.
+        std::fs::remove_file(&ruta).unwrap();
+        std::fs::create_dir(&ruta).unwrap();
+        assert!(Firmados::abrir(&d, false, 1, false).is_err());
+        std::fs::remove_dir(&ruta).unwrap();
+        std::fs::write(&ruta, &bueno).unwrap();
+        let mut f = Firmados::abrir(&d, false, 1, false).unwrap();
+        no_firma_otro(&mut f, 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sin_registro_en_una_carpeta_usada_no_arranca_sin_rehacerlo() {
+        let d = tmp("borrado");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        assert!(d.join(FIRMADOS).exists(), "se crea al empezar");
+        f.reservar(0, Hash48([1; 48])).unwrap();
+        // Se borra con el miembro en marcha: no se firma (ni se vuelve a crear vacío).
+        std::fs::remove_file(d.join(FIRMADOS)).unwrap();
+        assert!(matches!(
+            f.reservar(1, Hash48([2; 48])),
+            Err(NoFirmo::Disco(_))
+        ));
+        assert!(!d.join(FIRMADOS).exists());
+        no_firma_otro(&mut f, 0);
+        drop(f);
+        // Al arrancar, con lotes guardados (aquí, el 0 publicado): no arranca.
+        let e = texto_de(Firmados::abrir(&d, false, 1, false).err().unwrap());
+        assert!(
+            e.contains("--rehacer-firmados") && e.contains("lote 1"),
+            "{e}"
+        );
+        assert!(!d.join(FIRMADOS).exists());
+        // Rehecho: el lote 1, que pudo firmar, no lo firma nunca; el 2, sí.
+        let mut f = Firmados::abrir(&d, false, 1, true).unwrap();
+        let e = f.reservar(1, Hash48([2; 48])).err().unwrap();
+        assert!(
+            matches!(&e, NoFirmo::Otro(m) if m.contains("no sé si ya firmé")),
+            "{e:?}"
+        );
+        f.reservar(2, Hash48([3; 48])).unwrap();
+        drop(f);
+        let mut f = Firmados::abrir(&d, false, 2, false).unwrap();
+        no_firma_otro(&mut f, 1);
+        no_firma_otro(&mut f, 2);
+        drop(f);
+        // Rehacer cuando el registro existe: no.
+        assert!(Firmados::abrir(&d, false, 3, true).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn una_anotacion_que_falla_se_deshace_o_detiene_las_firmas() {
+        let d = tmp("escritura");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        f.reservar(0, Hash48([1; 48])).unwrap();
+        let antes = std::fs::read(d.join(FIRMADOS)).unwrap();
+        // Escribe media línea y falla: se deshace y no se firma.
+        let r = f.reservar_con(1, Hash48([2; 48]), |a, b| {
+            a.write_all(&b[..b.len() / 2])?;
+            Err(std::io::Error::other("disco lleno"))
+        });
+        assert!(matches!(r, Err(NoFirmo::Disco(_))));
+        assert_eq!(std::fs::read(d.join(FIRMADOS)).unwrap(), antes);
+        assert!(!f.roto && !f.mapa.contains_key(&1));
+        no_firma_otro(&mut f, 0);
+        // La firma no se dio, así que se puede volver a intentar, y queda bien anotada.
+        f.reservar(1, Hash48([2; 48])).unwrap();
+        drop(f);
+        let mut f = Firmados::abrir(&d, false, 2, false).unwrap();
+        assert_eq!(f.mapa.len(), 2);
+        no_firma_otro(&mut f, 0);
+        no_firma_otro(&mut f, 1);
+        // Una escritura que falla y no se puede deshacer (/dev/full no se corta): no se firma
+        // nada más, ni siquiera lo ya anotado.
+        #[cfg(target_os = "linux")]
+        {
+            let ruta = d.join(FIRMADOS);
+            std::fs::remove_file(&ruta).unwrap();
+            std::os::unix::fs::symlink("/dev/full", &ruta).unwrap();
+            assert!(matches!(
+                f.reservar(2, Hash48([3; 48])),
+                Err(NoFirmo::Disco(_))
+            ));
+            assert!(f.roto);
+            for (n, h) in [(0, [1; 48]), (2, [3; 48]), (3, [4; 48])] {
+                let e = f.reservar(n, Hash48(h)).err().unwrap();
+                assert!(
+                    matches!(&e, NoFirmo::Disco(m) if format!("{m}").contains("hasta reiniciar")),
+                    "{e:?}"
+                );
+            }
+            no_firma_otro(&mut f, 1);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

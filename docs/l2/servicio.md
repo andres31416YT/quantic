@@ -38,10 +38,13 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
 5. **Al arrancar**, vuelve a aplicar los lotes guardados (`Puente::reaplicar`, con todas las
    comprobaciones salvo las 21 confirmaciones) y vuelve a mandar cualquier transacción de lote que
    no esté en un bloque ni en la mempool. Repite esto cada 10 s, por si una reorganización se
-   llevó alguna.
+   llevó alguna. Solo vigila los lotes que todavía se pueden deshacer: los que tienen más de
+   `MAX_REORG` (20) confirmaciones son firmes y salen de la memoria. Siguen en disco y se sirven
+   por `GET /lote/<n>`. Así, la memoria y las consultas al nodo de cada vuelta no crecen con toda
+   la historia de la L2. `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 
 Consultas: `GET /estado` (red y aviso, último lote, raíz del estado, salida puente y su valor,
-deuda, pendientes), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
+deuda, pendientes, lotes en vuelo), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
 hexadecimal, para que cualquiera reconstruya el estado).
 
 ## Topes
@@ -134,7 +137,22 @@ mismo verificó) y su nodo:
 Nunca firma dos lotes distintos con el mismo número. Anota cada firma (número y hash de la
 transacción) en `firmados.reg` y la sincroniza antes de darla, así que tampoco lo hace después de
 reiniciarse. Si el corte llega a mitad de una línea, esa firma no se había dado y la línea se
-descarta. Una línea dañada en medio detiene el arranque.
+descarta. Cualquier otra duda sobre el registro detiene al miembro, en lugar de tomarse como
+«no firmé nada»:
+- **Al arrancar.** No arranca si no puede leer `firmados.reg` (permisos o disco), si el archivo
+  no es texto o si tiene una línea dañada en medio. Que no exista solo vale en una carpeta nueva:
+  entonces lo crea vacío y sincronizado antes de nada.
+- **Si falta en una carpeta ya usada**, el miembro pudo haber firmado el lote siguiente al
+  último que guardó sin verlo publicado, y no arranca. La salida es explícita:
+  `quantic-l2-miembro --rehacer-firmados` crea el registro con ese número marcado como
+  **dudoso**. El miembro no firmará nunca ese lote, y los demás pueden publicarlo sin él si
+  quedan `k`. La opción no vale si el registro existe. Si además se perdieron lotes, el número
+  marcado puede no ser el bueno: en ese caso hay que vaciar la carpeta y empezar de nuevo, con
+  otra llave.
+- **Al anotar.** Si una anotación falla a mitad, se corta lo escrito y esa firma no se da. Si
+  ni eso se puede, no firma nada más hasta reiniciar. Al arrancar, una línea a medias se
+  descarta. Si el archivo desaparece con el miembro en marcha, no se vuelve a crear vacío y
+  no se firma.
 
 Avanza solo con una publicación que **su nodo ya conoce**, en la mempool o en un bloque (es
 decir, que ya juntó `k` firmas), y que vuelve a verificar con `Puente::reaplicar`. Guarda todos
@@ -227,4 +245,6 @@ y no acusa a su fuente. Con todo de vuelta, copia los cuatro lotes.
   misma máquina.
 - Los espejos de la prueba corren en la misma máquina y contra el mismo nodo (con usuarios RPC
   distintos). Para que sean independientes de verdad, cada uno necesita su nodo y su operador.
-- No hay que correr dos instancias sobre la misma carpeta de datos: no se bloquea a sí misma.
+- Dos instancias no pueden usar la misma carpeta de datos: la primera la bloquea (un bloqueo
+  exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar el proceso, también si
+  se corta), y la segunda no arranca y lo dice.
