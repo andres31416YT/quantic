@@ -180,7 +180,8 @@ def main():
     ap.add_argument("--conservar", action="store_true")
     a = ap.parse_args()
     a.salida.mkdir(parents=True, exist_ok=True)
-    trab = Path(tempfile.mkdtemp(prefix="memoria-nodo-"))
+    # La carpeta de datos va dentro de la salida, no en /tmp (que puede borrarse a media corrida).
+    trab = Path(tempfile.mkdtemp(prefix="trabajo-", dir=a.salida))
     nodo = Nodo(a.quanticd, trab, a.extra.replace("\\n", "\n"), a.cada_s)
     filas, bloques, resumen = [], [], {}
     try:
@@ -219,6 +220,9 @@ def main():
             "rss_mib_inicio": round(filas[0]["rss_kib"] / 1024, 1) if filas else None,
             "rss_mib_max": round(max(f["rss_kib"] for f in filas) / 1024, 1) if filas else None,
             "rss_mib_final": round(filas[-1]["rss_kib"] / 1024, 1) if filas else None,
+            "rss_mib_mediana": round(sorted(f["rss_kib"] for f in filas)[len(filas) // 2] / 1024, 1)
+            if filas else None,
+            "malloc_arena_max": os.environ.get("MALLOC_ARENA_MAX"),
             "memtables_mib_max": max((f.get("memtables_mib", 0) for f in filas), default=0),
             "sst_final": filas[-1]["sst_n"] if filas else None,
         }
