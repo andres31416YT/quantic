@@ -109,6 +109,27 @@ pub trait KvStore: Send + Sync {
         start: &[u8],
         f: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), StorageError>;
+    /// Cuánta memoria usa el motor, si lo sabe (RocksDB sí; el almacén en memoria, no).
+    fn memoria(&self) -> Option<Memoria> {
+        None
+    }
+}
+
+/// Memoria del motor de almacenamiento, en bytes (propiedades de RocksDB).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Memoria {
+    /// Memtables activas y sin volcar de todas las familias (`cur-size-all-mem-tables`).
+    pub memtables: u64,
+    /// Memtables inmutables que esperan su volcado (`num-immutable-mem-table`).
+    pub inmutables: u64,
+    /// Caché de bloques (`block-cache-usage`; compartida, se cuenta una vez).
+    pub cache_bloques: u64,
+    /// Índices y filtros de las tablas abiertas (`estimate-table-readers-mem`).
+    pub lectores: u64,
+    /// Tablas SST en disco (`total-sst-files-size`).
+    pub sst: u64,
+    /// La familia con más memtable y cuánto tiene.
+    pub mayor: (&'static str, u64),
 }
 
 /// Recorre las claves de `col` que empiezan con `prefix`.
