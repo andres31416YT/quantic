@@ -1500,7 +1500,8 @@ mod tests {
             };
             numeros.iter().all(|n| {
                 f.reservar(*n, Hash48([0xee; 48])).is_err()
-                    && f.reservar_version(*n, version(0xdd, 0xee, u64::MAX)).is_err()
+                    && f.reservar_version(*n, version(0xdd, 0xee, u64::MAX))
+                        .is_err()
             })
         };
         assert!(protegido(&bueno));
@@ -1573,7 +1574,11 @@ mod tests {
         assert!(migrar_firmados(&d3).is_err());
         assert!(!d3.join(format!("{FIRMADOS}.sin-suma")).exists());
         // Ni uno sin el salto final, ni uno no canónico; no queda ningún archivo a medias.
-        for malo in [format!("3 {a}"), format!("03 {a}\n"), format!("v 4 {a} {b} 010\n")] {
+        for malo in [
+            format!("3 {a}"),
+            format!("03 {a}\n"),
+            format!("v 4 {a} {b} 010\n"),
+        ] {
             let e = tmp("anterior-malo");
             std::fs::write(e.join(FIRMADOS), &malo).unwrap();
             assert!(migrar_firmados(&e).is_err(), "{malo:?}");
