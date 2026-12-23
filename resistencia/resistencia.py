@@ -304,6 +304,21 @@ def recursos(pid: int) -> tuple[int, int]:
     return rss, fds
 
 
+def memoria(pid: int) -> tuple[int, int]:
+    """(RSS, memoria anónima) en KiB, de /proc/<pid>/smaps_rollup. La anónima es el montón y
+    las pilas (lo que reserva el proceso); el resto del RSS son archivos mapeados."""
+    rss = anon = -1
+    try:
+        for l in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if l.startswith("Rss:"):
+                rss = int(l.split()[1])
+            elif l.startswith("Anonymous:"):
+                anon = int(l.split()[1])
+    except (OSError, ValueError):
+        return -1, -1
+    return rss, anon
+
+
 # ------------------------------------------------------------------------------ la prueba
 
 class Prueba:

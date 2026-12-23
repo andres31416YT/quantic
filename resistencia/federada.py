@@ -93,6 +93,8 @@ class Federada(r.Prueba):
         auth = f"l2:{s}${hmac.new(s.encode(), self.clave.encode(), hashlib.sha256).hexdigest()}"
         extra = (f"rpcauth = ['{auth}']\nrpcwhitelist = ['l2:{METODOS_L2}']\n"
                  f"mempool_mb = {a.mempool_mb}\n")
+        if a.estadisticas_almacen_s > 0:
+            extra += f"estadisticas_almacen_s = {a.estadisticas_almacen_s}\n"
         self.puentes = [Puente(0) for _ in range(4)]
         self.nodos = [Nodo(i, a.quanticd, self.trab / f"n{i}", self.puentes[(i + 1) % 4].puerto,
                            extra) for i in range(4)]
@@ -409,10 +411,18 @@ class Federada(r.Prueba):
                 [("servicio", self.serv.proc, self.trab / "l2" / "datos")] + \
                 [(m.nombre, m.proc, self.trab / "l2" / m.nombre) for m in self.miembros] + \
                 [(e.nombre, e.proc, self.trab / "l2" / e.nombre) for e in self.espejos]
+        if not hasattr(self, "fmem"):
+            self.fmem = (self.sal / "memoria.csv").open("w")
+            self.fmem.write("t_s,rol,pid,rss_kib,anon_kib\n")
         for rol, p, d in procs:
-            rss, fds = recursos(p.pid) if p is not None and p.poll() is None else (-1, -1)
+            vivo = p is not None and p.poll() is None
+            rss, fds = recursos(p.pid) if vivo else (-1, -1)
             f.write(f"{t},{rol},{p.pid if p else -1},{rss},{fds},{tam_dir(d)}\n")
+            if rol.startswith("n") or rol == "servicio":
+                mr, ma = r.memoria(p.pid) if vivo else (-1, -1)
+                self.fmem.write(f"{t},{rol},{p.pid if p else -1},{mr},{ma}\n")
         f.flush()
+        self.fmem.flush()
 
     def enviar_l2(self):
         # Los miembros que tocaba que volvieran, vuelven antes de seguir.
@@ -450,6 +460,8 @@ def main() -> int:
     ap.add_argument("--evento-min", type=float, default=3.0)
     ap.add_argument("--evento-max", type=float, default=7.0)
     ap.add_argument("--mempool-mb", type=int, default=2)
+    ap.add_argument("--estadisticas-almacen-s", type=int, default=0,
+                    help="si > 0, los nodos anotan la memoria de RocksDB cada tantos segundos")
     ap.add_argument("--tx-tasa", type=int, default=400, help="transacciones por subida de tasa")
     ap.add_argument("--deposito-qtic", type=float, default=None,
                     help="por defecto, una transferencia por segundo durante --horas, ×1,5")
