@@ -179,8 +179,12 @@ mod tests {
     fn la_memoria_de_rocksdb_se_puede_leer() {
         let p = tmp("memoria");
         let s = RocksStore::open(&p).unwrap();
-        s.write(vec![Op::Put(Column::Blocks, b"b".to_vec(), vec![7; 1 << 20])])
-            .unwrap();
+        s.write(vec![Op::Put(
+            Column::Blocks,
+            b"b".to_vec(),
+            vec![7; 1 << 20],
+        )])
+        .unwrap();
         let m = s.memoria().unwrap();
         assert!(m.memtables >= 1 << 20, "{m:?}");
         assert_eq!(m.mayor.0, Column::Blocks.name());
@@ -253,7 +257,10 @@ mod tests {
             }
             hijo.wait().unwrap();
             let ultimo = ultimo.expect("el hijo no escribió nada");
-            assert!(ultimo >= desde + corte, "ronda {ronda}: el hijo terminó antes");
+            assert!(
+                ultimo >= desde + corte,
+                "ronda {ronda}: el hijo terminó antes"
+            );
             let s = RocksStore::open(&p).unwrap();
             for i in 0..=ultimo {
                 assert_eq!(
@@ -268,7 +275,9 @@ mod tests {
             // Lo que se escribió tras el último anuncio puede estar o no, pero entero.
             if punta > ultimo {
                 assert_eq!(
-                    s.get(Column::Blocks, &punta.to_be_bytes()).unwrap().as_deref(),
+                    s.get(Column::Blocks, &punta.to_be_bytes())
+                        .unwrap()
+                        .as_deref(),
                     Some(valor(punta).as_slice())
                 );
             }
