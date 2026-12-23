@@ -67,6 +67,27 @@ pub fn minimo_retiro(tasa: u64) -> u64 {
     Puente::minimo(bytes, tasa)
 }
 
+/// Etiqueta de [`huella_lote`].
+const ETIQUETA_HUELLA: &str = "QTC-L2-HUELLA-v1";
+
+/// Huella de la transacción del lote `numero`: todo menos los testigos y el valor de la salida
+/// puente nueva (la última). Dos transacciones con la misma huella llevan el mismo lote (misma
+/// raíz en la extensión), gastan las mismas salidas en el mismo orden y pagan los mismos
+/// retiros: solo difieren en la tarifa y el cambio del puente, y como gastan la misma salida
+/// puente, en la cadena solo se puede confirmar una (`docs/l2/federada.md` § 11, salida D).
+/// `None` si la transacción no tiene salidas.
+pub fn huella_lote(numero: u64, tx: &Transaction) -> Option<Hash48> {
+    let mut t = tx.clone();
+    t.outputs.last_mut()?.value = Amount(0);
+    for i in &mut t.inputs {
+        i.witness = Witness::default();
+    }
+    Some(quantic_crypto::hash::tagged(
+        ETIQUETA_HUELLA,
+        &[&numero.to_le_bytes(), &t.to_bytes()],
+    ))
+}
+
 /// Bytes que ocupa en el testigo cada firmante de una hoja 0x03: llaves y firmas Schnorr y
 /// ML-DSA-87.
 const BYTES_FIRMANTE: usize = 32 + 2592 + 64 + 4627;
@@ -430,6 +451,13 @@ impl Gasto {
             )?;
         }
         Ok(tx)
+    }
+
+    /// Tarifa de la transacción: lo que gasta menos lo que paga. `None` si paga más.
+    pub fn tarifa(&self) -> Option<u64> {
+        let entra: u128 = self.gastadas.iter().map(|o| u128::from(o.value.0)).sum();
+        let sale: u128 = self.tx.outputs.iter().map(|o| u128::from(o.value.0)).sum();
+        u64::try_from(entra.checked_sub(sale)?).ok()
     }
 
     /// vsize con testigos del tamaño definitivo (las firmas tienen largo fijo).
@@ -1124,6 +1152,71 @@ mod tests {
         ));
         let en_bloque = Fija { salida, confs: 1 };
         puente.proponer(vec![], &[d], &en_bloque, 1).unwrap();
+    }
+
+    /// El mismo lote con otra tasa tiene la misma huella y otra tarifa; cualquier otro cambio
+    /// da otra huella. La tarifa sale del sobrante: con una tasa que no alcanza, no hay lote.
+    #[test]
+    fn huella_del_mismo_lote_con_otra_tarifa() {
+        let p = Parametros {
+            t_d: 60,
+            ..decididos()
+        };
+        let cuenta = Hash48([1; 48]);
+        let salida = TxOut::pay(Amount(10 * 100_000_000), p.compromiso_deposito(&cuenta));
+        let d = |b: u8| Deposito {
+            origen: OutPoint {
+                txid: Hash48([b; 48]),
+                vout: 0,
+            },
+            valor: salida.value.0,
+            cuenta,
+        };
+        let vigente = OutPoint {
+            txid: Hash48([3; 48]),
+            vout: 0,
+        };
+        let puente = Puente::nuevo(p, ChainParams::regtest(), (vigente, 100_000_000)).unwrap();
+        let h = Fija { salida, confs: 1 };
+        let a = puente.proponer(vec![], &[d(2)], &h, 1).unwrap();
+        let b = puente.proponer(vec![], &[d(2)], &h, 3).unwrap();
+        let ha = huella_lote(0, &a.gasto.tx).unwrap();
+        assert_eq!(ha, huella_lote(0, &b.gasto.tx).unwrap());
+        assert_ne!(a.gasto.tx, b.gasto.tx);
+        let (ta, tb) = (a.gasto.tarifa().unwrap(), b.gasto.tarifa().unwrap());
+        assert_eq!(tb, 3 * ta);
+        // Solo cambia el cambio del puente, y en lo mismo que la tarifa.
+        let ultimo = |g: &Gasto| g.tx.outputs.last().unwrap().value.0;
+        assert_eq!(ultimo(&a.gasto) - ultimo(&b.gasto), tb - ta);
+        assert_eq!(a.lote.encabezado, b.lote.encabezado);
+        // Otro número, otro depósito barrido: otra huella.
+        assert_ne!(ha, huella_lote(1, &a.gasto.tx).unwrap());
+        let c = puente.proponer(vec![], &[d(4)], &h, 1).unwrap();
+        assert_ne!(ha, huella_lote(0, &c.gasto.tx).unwrap());
+        // Cualquier otro campo de la transacción cambia la huella.
+        let cambios: [fn(&mut Transaction); 6] = [
+            |t| t.inputs[0].prevout.vout = 1,
+            |t| t.inputs[0].sequence = 0,
+            |t| t.outputs.insert(0, TxOut::pay(Amount(1_000), Hash48([7; 48]))),
+            |t| t.outputs.last_mut().unwrap().commitment = Hash48([8; 48]),
+            |t| t.extensions[0].data[0] ^= 1,
+            |t| t.lock_time = 1,
+        ];
+        for (i, c) in cambios.iter().enumerate() {
+            let mut t = a.gasto.tx.clone();
+            c(&mut t);
+            assert_ne!(ha, huella_lote(0, &t).unwrap(), "cambio {i}");
+        }
+        // Los testigos no cuentan.
+        let mut t = a.gasto.tx.clone();
+        t.inputs[0].witness = Witness(vec![vec![1, 2, 3]]);
+        assert_eq!(ha, huella_lote(0, &t).unwrap());
+        // Una tasa cuya tarifa pasa del sobrante (1 QTIC) no arma el lote.
+        assert!(matches!(
+            puente.proponer(vec![], &[d(2)], &h, 1_000_000),
+            Err(PuenteError::Insolvente { .. })
+        ));
+        assert!(huella_lote(0, &Transaction { outputs: vec![], ..a.gasto.tx.clone() }).is_none());
     }
 
     #[test]
