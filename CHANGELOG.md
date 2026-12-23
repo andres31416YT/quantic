@@ -33,6 +33,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
+  sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
+  bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo
+  número, la misma raíz, los mismos barridos y retiros, y gasta la misma salida puente. Solo
+  cambian la tarifa y el cambio del puente (`huella_lote`), así que en la cadena solo puede
+  confirmarse una de las dos.
+
+  Cada miembro comprueba la huella por su cuenta, que la tarifa sea mayor que la de las
+  versiones que ya firmó, el tope de 4 versiones y el de la tasa (el doble de la mínima de su
+  nodo), y que no haya firmado ningún lote posterior. Lo anota en `firmados.reg` (líneas
+  `v n huella hash tarifa`) antes de firmar. Las líneas de antes se siguen leyendo y no admiten
+  reemplazos.
+
+  Coordinador y miembros siguen la versión que se confirme, también la primera. El lote
+  siguiente espera a que el reemplazado sea firme. Si la propuesta deja de valer por otra causa,
+  no se reemplaza: la L2 se detiene con un aviso. Diseño en `docs/l2/federada.md` § 11, salida D.
 - **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
   `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
   sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
