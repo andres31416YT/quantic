@@ -10,7 +10,9 @@
 //! tamaño, de peticiones por IP y de peticiones a la vez.
 #![forbid(unsafe_code)]
 
+pub mod autenticacion;
 pub mod disco;
+pub mod miembro;
 pub mod pendientes;
 
 use std::{
@@ -92,7 +94,14 @@ fn c_dep() -> u32 {
 struct L2Toml {
     datos: PathBuf,
     federacion_llaves: PathBuf,
-    firmantes_archivo: PathBuf,
+    /// Semillas de `k` firmantes en esta misma máquina (el modo de siempre). No va con
+    /// `miembros`.
+    #[serde(default)]
+    firmantes_archivo: Option<PathBuf>,
+    /// Miembros separados, cada uno en su proceso con su llave: el servicio solo junta sus
+    /// firmas y no tiene llaves. No va con `firmantes_archivo`.
+    #[serde(default)]
+    miembros: Vec<MiembroRemotoToml>,
     consejo_llaves: PathBuf,
     k: u8,
     k_consejo: u8,
@@ -105,6 +114,23 @@ struct L2Toml {
     #[serde(default)]
     intervalo_lote_s: u64,
 }
+
+/// Un miembro separado en `[[l2.miembros]]`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MiembroRemotoToml {
+    /// `http://127.0.0.1:<puerto>` (solo loopback).
+    url: String,
+    /// Índice de su llave en `federacion_llaves`, desde 0.
+    indice: usize,
+    /// Archivo privado con la clave que comparte con ese miembro.
+    clave_archivo: PathBuf,
+}
+
+/// Tope de la respuesta de un miembro: una firma parcial por entrada, en hexadecimal.
+const MAX_RESPUESTA_MIEMBRO: usize = 16 * 1024 * 1024;
+/// Cuánto se espera la respuesta de un miembro.
+const ESPERA_MIEMBRO: Duration = Duration::from_secs(20);
 
 /// Configuración comprobada (sin leer todavía los archivos de llaves).
 pub struct Config {
@@ -163,6 +189,29 @@ impl Config {
         ensure!(
             h48(&t.l2.cuenta_tarifas).is_some(),
             "cuenta_tarifas: 96 caracteres hexadecimales"
+        );
+        ensure!(
+            t.l2.firmantes_archivo.is_some() != !t.l2.miembros.is_empty(),
+            "[l2]: hace falta firmantes_archivo o [[l2.miembros]], y no los dos"
+        );
+        let mut indices = Vec::new();
+        for m in &t.l2.miembros {
+            ensure!(
+                m.url.starts_with("http://127.0.0.1:") || m.url.starts_with("http://[::1]:"),
+                "[[l2.miembros]]: {} no es loopback (http://127.0.0.1:<puerto>)",
+                m.url
+            );
+            ensure!(
+                !indices.contains(&m.indice),
+                "[[l2.miembros]]: el índice {} está repetido",
+                m.indice
+            );
+            indices.push(m.indice);
+        }
+        ensure!(
+            t.l2.miembros.is_empty() || t.l2.miembros.len() >= usize::from(t.l2.k),
+            "[[l2.miembros]]: hacen falta al menos k = {} miembros",
+            t.l2.k
         );
         Ok(Self { servidor, l2: t.l2 })
     }
@@ -257,6 +306,23 @@ impl Hechos for PorRpc<'_> {
     }
 }
 
+/// Quién firma los lotes.
+enum Firmas {
+    /// `k` llaves en esta misma máquina.
+    Locales(Vec<hybrid::SecretKey>),
+    /// Miembros separados: el servicio no tiene llaves.
+    Remotas(Vec<Remoto>),
+}
+
+/// Un miembro separado.
+#[derive(Clone)]
+struct Remoto {
+    url: String,
+    indice: usize,
+    clave: Vec<u8>,
+    pk: hybrid::PublicKey,
+}
+
 /// Lo que cambia con cada petición o lote.
 struct Interno {
     puente: Puente,
@@ -274,7 +340,8 @@ struct Interno {
 pub struct Servicio {
     rpc: Rpc,
     disco: Disco,
-    firmantes: Vec<hybrid::SecretKey>,
+    firmas: Firmas,
+    http: reqwest::Client,
     interno: Mutex<Interno>,
     visitantes: Visitantes,
     turnos: Semaphore,
@@ -371,6 +438,19 @@ impl Servicio {
 
     /// Arma, firma, guarda y publica un lote si hay algo que hacer. Devuelve su número y txid.
     async fn armar_lote(&self, i: &mut Interno) -> anyhow::Result<Option<(u64, Hash48)>> {
+        // Con miembros separados, si un lote quedó propuesto y sin publicar, se vuelve a pedir
+        // el mismo: un miembro que ya lo firmó no firma otro con ese número.
+        if let Firmas::Remotas(_) = &self.firmas {
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
+            if let Some(b) = self.disco.propuesta()? {
+                let p: miembro::PideFirma =
+                    serde_json::from_slice(&b).context("propuesta guardada mal formada")?;
+                if p.lote == sig {
+                    return self.armar_propuesto(i, p).await.map(Some);
+                }
+                self.disco.borrar_propuesta()?;
+            }
+        }
         let tasa = self.tasa().await?;
         let h = self.hechos();
         let c_dep = i.puente.params().c_dep;
@@ -433,14 +513,210 @@ impl Servicio {
                 Err(e) => return Err(e.into()),
             }
         };
-        let firmas: Vec<_> = self
-            .firmantes
+        let firmas: Vec<_> = match &self.firmas {
+            Firmas::Locales(llaves) => llaves
+                .iter()
+                .map(|sk| prop.gasto.firmar(sk))
+                .collect::<Result<_, _>>()?,
+            Firmas::Remotas(remotos) => {
+                let pide = miembro::PideFirma {
+                    lote: prop.lote.encabezado.numero,
+                    tasa,
+                    txs: prop
+                        .lote
+                        .txs
+                        .iter()
+                        .map(|t| hex::encode(codigo::firmada_a_bytes(t)))
+                        .collect(),
+                    barrer: barrer.iter().map(miembro::DepositoJson::de).collect(),
+                    tx: hex::encode(prop.gasto.tx.to_bytes()),
+                };
+                let cuerpo = serde_json::to_vec(&pide)?;
+                // Se guarda antes de pedir firmas: si no se publica, se vuelve a pedir este.
+                self.disco.guardar_propuesta(&cuerpo)?;
+                self.juntar(remotos, cuerpo, &prop, i).await?
+            }
+        };
+        self.publicar(i, prop, firmas, &barrer).await
+    }
+
+    /// Vuelve a pedir firmas para el lote ya propuesto `p`.
+    async fn armar_propuesto(
+        &self,
+        i: &mut Interno,
+        p: miembro::PideFirma,
+    ) -> anyhow::Result<(u64, Hash48)> {
+        let Firmas::Remotas(remotos) = &self.firmas else {
+            anyhow::bail!("solo con miembros separados");
+        };
+        let txs = p
+            .txs
             .iter()
-            .map(|sk| prop.gasto.firmar(sk))
-            .collect::<Result<_, _>>()?;
+            .map(|t| {
+                hex::decode(t)
+                    .ok()
+                    .and_then(|b| codigo::firmada_de_bytes(&b).ok())
+            })
+            .collect::<Option<Vec<_>>>()
+            .context("propuesta guardada: transacción mal formada")?;
+        let barrer: Vec<Deposito> = p
+            .barrer
+            .iter()
+            .map(|d| {
+                Some(Deposito {
+                    origen: outpoint(&d.origen)?,
+                    valor: d.valor,
+                    cuenta: h48(&d.cuenta)?,
+                })
+            })
+            .collect::<Option<_>>()
+            .context("propuesta guardada: depósito mal formado")?;
+        let h = self.hechos();
+        let prop = i
+            .puente
+            .proponer(txs, &barrer, &h, p.tasa)
+            .with_context(|| format!("la propuesta del lote {} ya no vale", p.lote))?;
+        anyhow::ensure!(
+            hex::encode(prop.gasto.tx.to_bytes()) == p.tx,
+            "la propuesta guardada del lote {} no da la misma transacción",
+            p.lote
+        );
+        let firmas = self
+            .juntar(remotos, serde_json::to_vec(&p)?, &prop, i)
+            .await?;
+        self.publicar(i, prop, firmas, &barrer)
+            .await
+            .map(|r| r.unwrap_or_else(|| unreachable!()))
+    }
+
+    /// Pide la firma a cada miembro a la vez, comprueba cada una con su llave pública y
+    /// devuelve las válidas. Un miembro atrasado recibe antes los lotes que le faltan. Sin `k`
+    /// firmas válidas, error: no se publica nada.
+    async fn juntar(
+        &self,
+        remotos: &[Remoto],
+        cuerpo: Vec<u8>,
+        prop: &quantic_l2_federada::puente::Propuesta,
+        i: &Interno,
+    ) -> anyhow::Result<Vec<(usize, Vec<Vec<u8>>)>> {
+        let k = usize::from(i.puente.params().k);
+        let cuerpo = Arc::new(cuerpo);
+        let mut validas = std::collections::BTreeMap::new();
+        let mut quienes: Vec<usize> = (0..remotos.len()).collect();
+        for ronda in 0..2 {
+            let mut set = tokio::task::JoinSet::new();
+            for &j in &quienes {
+                let (r, c, http) = (remotos[j].clone(), cuerpo.clone(), self.http.clone());
+                set.spawn(async move { (j, pedir_miembro(&http, &r, "/firmar", &c).await) });
+            }
+            let mut atrasados = Vec::new();
+            while let Some(hecho) = set.join_next().await {
+                let Ok((j, r)) = hecho else { continue };
+                let quien = remotos[j].indice;
+                match r {
+                    Ok((200, v)) => {
+                        let f = serde_json::from_value::<miembro::Firma>(v)
+                            .ok()
+                            .filter(|f| f.indice == quien)
+                            .and_then(|f| {
+                                let partes = f
+                                    .partes
+                                    .iter()
+                                    .map(hex::decode)
+                                    .collect::<Result<Vec<_>, _>>()
+                                    .ok()?;
+                                Some((f.indice, partes))
+                            });
+                        match f {
+                            Some(f) if prop.gasto.comprobar_firma(&remotos[j].pk, &f).is_ok() => {
+                                validas.insert(quien, f);
+                            }
+                            _ => eprintln!("miembro {quien}: firma inválida, se descarta"),
+                        }
+                    }
+                    Ok((409, v)) if v["falta_desde"].as_u64().is_some() && ronda == 0 => {
+                        atrasados.push((j, v["falta_desde"].as_u64().unwrap_or(0)));
+                    }
+                    Ok((c, v)) => eprintln!("miembro {quien} no firma: {c} {v}"),
+                    Err(e) => eprintln!("miembro {quien}: {e:#}"),
+                }
+            }
+            if atrasados.is_empty() {
+                break;
+            }
+            quienes.clear();
+            // Los lotes que le faltan se leen del disco por su número, de uno en uno: en
+            // memoria solo quedan los que aún no son firmes (ver `republicar`).
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
+            for (j, desde) in atrasados {
+                let quien = remotos[j].indice;
+                let mut al_dia = desde < sig;
+                if !al_dia {
+                    eprintln!(
+                        "miembro {quien}: dice que le falta desde el lote {desde}, y el que se \
+                         propone es el {sig}: no se lo pone al día"
+                    );
+                }
+                for n in desde..sig {
+                    if !al_dia {
+                        break;
+                    }
+                    let b = match self.disco.lote(n) {
+                        Ok(Some(b)) => b,
+                        Ok(None) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: falta el lote {n} \
+                                 en el disco"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: lote {n}: {e:#}"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                    };
+                    let b = hex::encode(b);
+                    match pedir_miembro(&self.http, &remotos[j], "/publicado", b.as_bytes()).await {
+                        Ok((200, _)) => {}
+                        otro => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día en el lote {n}: \
+                                 {otro:?}"
+                            );
+                            al_dia = false;
+                        }
+                    }
+                }
+                if al_dia {
+                    quienes.push(j);
+                }
+            }
+        }
+        ensure!(
+            validas.len() >= k,
+            "solo {} firmas válidas de las {k} que hacen falta: no se publica nada",
+            validas.len()
+        );
+        Ok(validas.into_values().collect())
+    }
+
+    /// Completa, guarda, publica y avisa a los miembros.
+    async fn publicar(
+        &self,
+        i: &mut Interno,
+        prop: quantic_l2_federada::puente::Propuesta,
+        firmas: Vec<(usize, Vec<Vec<u8>>)>,
+        barrer: &[Deposito],
+    ) -> anyhow::Result<Option<(u64, Hash48)>> {
         let tx = prop.gasto.completar(&firmas)?;
         let publicacion = prop.publicacion(tx);
         let numero = publicacion.lote.encabezado.numero;
+        // Para avisar a los miembros: `republicar` puede sacar lotes de `publicadas`.
+        let aviso = Arc::new(hex::encode(codigo::publicacion_a_bytes(&publicacion)));
         // Primero al disco; después al nodo.
         self.disco.guardar_lote(numero, &publicacion)?;
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
@@ -453,8 +729,47 @@ impl Servicio {
         self.disco.guardar_pendientes(i.pendientes.lista())?;
         self.disco.guardar_depositos(&i.depositos)?;
         self.republicar(i).await;
+        if let Firmas::Remotas(remotos) = &self.firmas {
+            self.disco.borrar_propuesta()?;
+            let b = aviso;
+            for r in remotos.iter().cloned() {
+                let (b, http) = (b.clone(), self.http.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = pedir_miembro(&http, &r, "/publicado", b.as_bytes()).await {
+                        eprintln!("miembro {}: no recibió el lote: {e:#}", r.indice);
+                    }
+                });
+            }
+        }
         Ok(Some((numero, txid)))
     }
+}
+
+/// Una petición autenticada a un miembro; comprueba que la respuesta también lo esté.
+async fn pedir_miembro(
+    http: &reqwest::Client,
+    r: &Remoto,
+    ruta: &str,
+    cuerpo: &[u8],
+) -> anyhow::Result<(u16, Value)> {
+    let cab = autenticacion::pedido(&r.clave, "POST", ruta, quantic_web::ahora(), cuerpo);
+    let mac = autenticacion::mac_de(&cab).context("autenticación")?;
+    let resp = http
+        .post(format!("{}{ruta}", r.url))
+        .header(autenticacion::CABECERA, &cab)
+        .body(cuerpo.to_vec())
+        .send()
+        .await?;
+    let codigo = resp.status().as_u16();
+    let a = resp
+        .headers()
+        .get(autenticacion::CABECERA)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let b = autenticacion::leer_limitado(resp, MAX_RESPUESTA_MIEMBRO).await?;
+    autenticacion::comprobar_respuesta(&r.clave, &mac, codigo, &b, a.as_deref())
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok((codigo, serde_json::from_slice(&b).unwrap_or(Value::Null)))
 }
 
 /// Lee la configuración, comprueba el nodo, reconstruye el estado desde el disco y atiende
@@ -465,7 +780,6 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     let l2 = &cfg.l2;
     let federacion = leer_llaves(&l2.federacion_llaves)?;
     let consejo = leer_llaves(&l2.consejo_llaves)?;
-    let firmantes = leer_firmantes(&l2.firmantes_archivo)?;
     let params = Parametros {
         federacion,
         k: l2.k,
@@ -477,24 +791,47 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         cuenta_tarifas: h48(&l2.cuenta_tarifas).context("cuenta_tarifas")?,
     };
     params.comprobar(&ChainParams::regtest())?;
-    let miembros: Vec<Hash48> = params.federacion.iter().map(policy_key_hash).collect();
-    let mut vistos = Vec::new();
-    for sk in &firmantes {
-        let kh = policy_key_hash(&sk.public());
-        ensure!(
-            miembros.contains(&kh) && !vistos.contains(&kh),
-            "{}: una semilla no es de la federación o está repetida",
-            l2.firmantes_archivo.display()
-        );
-        vistos.push(kh);
-    }
-    ensure!(
-        firmantes.len() >= usize::from(l2.k),
-        "hacen falta {} firmantes y el archivo trae {}",
-        l2.k,
-        firmantes.len()
-    );
-    let firmantes: Vec<_> = firmantes.into_iter().take(usize::from(l2.k)).collect();
+    let firmas = match &l2.firmantes_archivo {
+        Some(archivo) => {
+            let firmantes = leer_firmantes(archivo)?;
+            let miembros: Vec<Hash48> = params.federacion.iter().map(policy_key_hash).collect();
+            let mut vistos = Vec::new();
+            for sk in &firmantes {
+                let kh = policy_key_hash(&sk.public());
+                ensure!(
+                    miembros.contains(&kh) && !vistos.contains(&kh),
+                    "{}: una semilla no es de la federación o está repetida",
+                    archivo.display()
+                );
+                vistos.push(kh);
+            }
+            ensure!(
+                firmantes.len() >= usize::from(l2.k),
+                "hacen falta {} firmantes y el archivo trae {}",
+                l2.k,
+                firmantes.len()
+            );
+            Firmas::Locales(firmantes.into_iter().take(usize::from(l2.k)).collect())
+        }
+        None => Firmas::Remotas(
+            l2.miembros
+                .iter()
+                .map(|m| {
+                    let pk = params
+                        .federacion
+                        .get(m.indice)
+                        .with_context(|| format!("[[l2.miembros]]: no hay llave {}", m.indice))?
+                        .clone();
+                    Ok(Remoto {
+                        url: m.url.trim_end_matches('/').to_string(),
+                        indice: m.indice,
+                        clave: autenticacion::leer_clave(&m.clave_archivo)?,
+                        pk,
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?,
+        ),
+    };
     let inicial = outpoint(&l2.puente_inicial).context("puente_inicial")?;
     let h = PorRpc(&rpc);
     let salida = h
@@ -538,7 +875,11 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     let servicio = Arc::new(Servicio {
         rpc,
         disco,
-        firmantes,
+        firmas,
+        http: reqwest::Client::builder()
+            .no_proxy()
+            .timeout(ESPERA_MIEMBRO)
+            .build()?,
         interno: Mutex::new(interno),
         visitantes: Visitantes::new(&cfg.servidor),
         turnos: Semaphore::new(A_LA_VEZ),
@@ -878,6 +1219,68 @@ mod tests {
         );
         // Con los PENDIENTE(usuario) sin llenar, no arranca.
         assert!(Config::de_texto(include_str!("../servicio.regtest.toml.example")).is_err());
+    }
+
+    #[test]
+    fn firmantes_o_miembros_y_no_los_dos() {
+        let base = include_str!("../servicio.regtest.toml.example")
+            .replace(
+                "cuenta_tarifas = \"PENDIENTE(usuario)\"",
+                &format!("cuenta_tarifas = \"{}\"", "ab".repeat(48)),
+            )
+            .replace(
+                "puente_inicial = \"PENDIENTE(usuario)\"",
+                &format!("puente_inicial = \"{}:0\"", "cd".repeat(48)),
+            );
+        let sin_firmantes = base.replace("firmantes_archivo = ", "# firmantes_archivo = ");
+        let miembros = |n: usize, url: &str, repetido: bool| -> String {
+            (0..n)
+                .map(|i| {
+                    let indice = if repetido && i == 1 { 0 } else { i };
+                    format!(
+                        "[[l2.miembros]]\nurl = \"{url}:{}\"\nindice = {indice}\n\
+                         clave_archivo = \"h{i}\"\n",
+                        8100 + i
+                    )
+                })
+                .collect()
+        };
+        let local = "http://127.0.0.1";
+        Config::de_texto(&format!("{sin_firmantes}{}", miembros(11, local, false))).unwrap();
+        Config::de_texto(&format!(
+            "{sin_firmantes}{}",
+            miembros(15, "http://[::1]", false)
+        ))
+        .unwrap();
+        for (t, dice) in [
+            (sin_firmantes.clone(), "hace falta firmantes_archivo"),
+            (
+                format!("{base}{}", miembros(11, local, false)),
+                "hace falta firmantes_archivo",
+            ),
+            (
+                format!("{sin_firmantes}{}", miembros(10, local, false)),
+                "al menos k = 11",
+            ),
+            (
+                format!("{sin_firmantes}{}", miembros(11, "http://10.0.0.2", false)),
+                "no es loopback",
+            ),
+            (
+                format!(
+                    "{sin_firmantes}{}",
+                    miembros(11, "http://127.0.0.1.otro.com", false)
+                ),
+                "no es loopback",
+            ),
+            (
+                format!("{sin_firmantes}{}", miembros(11, local, true)),
+                "está repetido",
+            ),
+        ] {
+            let e = format!("{:#}", Config::de_texto(&t).err().unwrap());
+            assert!(e.contains(dice), "{e}");
+        }
     }
 
     #[test]
