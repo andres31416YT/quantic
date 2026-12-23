@@ -328,6 +328,20 @@ struct Remoto {
 }
 
 /// Lo que cambia con cada petición o lote.
+/// Solo en compilaciones de depuración, para las pruebas: si `QUANTIC_L2_PRUEBA_PARAR` vale
+/// `etapa`, lo anota y se queda parado para que la prueba lo mate con SIGKILL justo ahí. En una
+/// compilación de producción no hace nada.
+pub(crate) fn punto_de_prueba(etapa: &str) {
+    #[cfg(debug_assertions)]
+    if std::env::var("QUANTIC_L2_PRUEBA_PARAR").is_ok_and(|v| v == etapa) {
+        eprintln!("parado en {etapa}");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+    let _ = etapa;
+}
+
 /// Versiones del último lote reemplazado por tarifa (`versiones.json`, `docs/l2/federada.md`
 /// § 11, salida D). Se borra cuando la versión de la cadena es firme.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -793,13 +807,16 @@ impl Servicio {
         let guardado = self.disco.guardar_versiones(&serde_json::to_vec(&v)?);
         i.versiones = Some(v);
         guardado?;
+        punto_de_prueba("versiones");
         self.disco.guardar_propuesta(&cuerpo)?;
+        punto_de_prueba("propuesta");
         eprintln!(
             "lote {n}: su tasa {} quedó por debajo de la mínima {tasa}; se pide la versión {}",
             p.tasa,
             cuantas + 1
         );
         let firmas = self.juntar(remotos, cuerpo, &prop, i).await?;
+        punto_de_prueba("firmas");
         self.publicar(i, prop, firmas, &barrer, publicado)
             .await
             .map(|r| r.unwrap_or_else(|| unreachable!()))
@@ -1007,6 +1024,7 @@ impl Servicio {
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
         if reemplazo {
             self.disco.reemplazar_lote(numero, &publicacion)?;
+            punto_de_prueba("reemplazado");
             i.puente = prop.siguiente().clone();
             match i.publicadas.last_mut() {
                 Some(u) if u.lote.encabezado.numero == numero => *u = publicacion,

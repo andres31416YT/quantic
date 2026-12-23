@@ -686,6 +686,7 @@ impl Miembro {
             .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         debug_assert_eq!(indice, self.indice);
         if reemplazo {
+            crate::punto_de_prueba("firmado-otra-vez");
             eprintln!("lote {} firmado otra vez, con tarifa {}", p.lote, version.tarifa);
         } else {
             eprintln!("lote {} firmado", p.lote);
@@ -800,6 +801,7 @@ impl Miembro {
         self.disco
             .reemplazar_lote(n, p)
             .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+        crate::punto_de_prueba("sigo-otra-version");
         i.puente = nuevo;
         i.con_versiones.insert(n);
         eprintln!(
