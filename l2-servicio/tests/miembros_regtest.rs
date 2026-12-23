@@ -485,6 +485,13 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     for m in &reales {
         al_dia(&m.url, 0).await;
     }
+    // Ese depósito ya está barrido (y sin acreditar): registrarlo otra vez no vale.
+    let (st, v) = post(&format!("{}/deposito", s.url), dep.to_string()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("ya está registrado"),
+        "{v}"
+    );
     // Cada miembro guarda y sirve el mismo lote que el coordinador (D7), con el mismo estado.
     let e = get(&format!("{}/estado", s.url)).await;
     let l0 = get(&format!("{}/lote/0", s.url)).await;
