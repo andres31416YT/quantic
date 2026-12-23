@@ -531,6 +531,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
+  § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
+  firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
+  describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
+  testnet. Solo documentación: no se programa nada.
 - **Documentación al día con el código** (solo docs). `especificacion-repositorio.md`: 13
   objetivos de fuzzing (decía 5), full-RBF y CPFP ya implementados (#17, decía pendiente), y el
   árbol y los trabajos de CI de hoy. `architecture.md`: los servicios fuera del nodo y la L2.
