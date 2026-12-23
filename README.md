@@ -130,6 +130,7 @@ comandos gana sobre el TOML.
 | `fixedseeds` | `true` | Lista fija de respaldo si las DNS no responden en 60 s |
 | `prune_mb` | 0 | 0 = nodo archivo; si poda, mínimo 11 520 MB ([`docs/poda.md`](docs/poda.md)) |
 | `mempool_mb` | 300 | Tope de la mempool |
+| `estadisticas_almacen_s` | 0 | Cada cuántos segundos anotar la memoria de RocksDB (memtables, caché, lectores, SST); 0 = nunca ([`docs/despliegue.md`](docs/despliegue.md) § 6) |
 | `persistmempool` | `true` | Guarda la mempool en `mempool.dat` al apagar y la recarga al arrancar, revalidando cada tx contra el UTXO actual |
 | `mining_address` | — | Cobra los bloques de `getauxblock` sin dirección |
 

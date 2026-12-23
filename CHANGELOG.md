@@ -570,6 +570,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Nodo: tope de 64 MiB para las memtables de RocksDB**, sumando todas las familias de columnas
+  (`set_db_write_buffer_size`). Antes, cada una de las 11 familias podía guardar 64 MiB por búfer.
+  El tope limita los búferes de escritura, no el RSS total. No cambian ni el WAL ni el formato en
+  disco. Medido con 3 repeticiones por ritmo, en orden al azar: las memtables pasan de 71–87 a
+  55 MiB de pico, con la misma velocidad; 128 MiB no mejora más que la variación. Nueva opción
+  `estadisticas_almacen_s`, que anota la memoria de RocksDB (`KvStore::memoria`). En Linux con
+  glibc, `MALLOC_ARENA_MAX=2` baja el RSS pico un 24 % al ritmo rápido; queda documentado como
+  opción para operadores (`docs/despliegue.md` § 6). Una prueba mata con SIGKILL un proceso que
+  escribe y comprueba que no se pierde ninguna escritura confirmada.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
