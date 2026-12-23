@@ -659,6 +659,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
+  (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
+  SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
+  de 45 aristas ni añadió una sola entrada al corpus. Ahora cada entrada se prueba también con
+  el tamaño y la suma correctos y tras el encabezado válido, y llega a las cubetas y las
+  cuentas. Las comprobaciones de antes siguen: la entrada tal cual se prueba igual.
 - **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
   punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
   el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su
