@@ -389,6 +389,7 @@ def main() -> int:
     ap.add_argument("--servicio", type=Path, required=True, help="binario quantic-l2-servicio")
     ap.add_argument("--reps", type=int, default=REPS)
     ap.add_argument("--n-l1", type=int, default=500)
+    ap.add_argument("--sin-l1", action="store_true", help="solo la L2 (p. ej., para repetir un lote)")
     ap.add_argument("--lotes", default=",".join(map(str, LOTES)),
                     help="tamaños de lote de la L2, separados por comas")
     ap.add_argument("--semilla", type=int, default=None)
@@ -404,7 +405,7 @@ def main() -> int:
     if any(n < 1 or n > TOPE_MINUTO for n in lotes):
         print("--lotes: entre 1 y 1000 (MAX_PENDIENTES del servicio)", file=sys.stderr)
         return 2
-    sistemas = [("l1", a.n_l1)] + [("l2", n) for n in lotes]
+    sistemas = ([] if a.sin_l1 else [("l1", a.n_l1)]) + [("l2", n) for n in lotes]
     plan = [(s, n, r) for s, n in sistemas for r in range(1, a.reps + 1)]
     rng.shuffle(plan)
     a.salida.mkdir(parents=True, exist_ok=True)

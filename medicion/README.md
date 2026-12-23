@@ -96,6 +96,10 @@ Compara la misma transferencia en la cadena base y en la L2, con el servicio rea
   aleatorio y en una sola sesión. Por corrida arranca un nodo regtest nuevo (y, en la L2, el
   servicio), mide y los apaga. Se niega a escribir en una carpeta que ya tenga `corridas.csv`.
 - `informe_l1l2.py` arma `informe.md` con lo **medido** y lo **calculado** en secciones separadas.
+- `l1l2.py --sin-l1` corre solo la L2. `comparar_latencia.py` compara corridas `antes-<k>` y
+  `despues-<k>` de un cambio en el servicio (ensayo en `resultados/l2-latencia-tx/`: la latencia
+  de `POST /tx` con 1000 pendientes, antes y después de guardar en memoria el estado con las
+  pendientes).
 - `quantic-medicion`:
   - `l2-preparar` crea la salida puente y un depósito con la cartera de PRUEBA, y escribe la
     configuración del servicio (los parámetros de su prueba de punta a punta);

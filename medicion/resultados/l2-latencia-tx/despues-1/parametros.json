@@ -1,0 +1,9 @@
+{
+ "bloque_max": 8000000,
+ "bloque_min": 4000000,
+ "costo_firma_mldsa": 7380,
+ "intervalo_s_mainnet": 120,
+ "intervalo_s_regtest": 120,
+ "intervalo_s_testnet": 120,
+ "txs": []
+}
