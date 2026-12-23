@@ -665,6 +665,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   de 45 aristas ni añadió una sola entrada al corpus. Ahora cada entrada se prueba también con
   el tamaño y la suma correctos y tras el encabezado válido, y llega a las cubetas y las
   cuentas. Las comprobaciones de antes siguen: la entrada tal cual se prueba igual.
+- **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
+  punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
+  el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su
+  memoria pasó de 52 a 87 MiB en 68 minutos sin reinicios, y al final eran 368 consultas por
+  vuelta. Ahora olvida los que tienen más de `MAX_REORG`
+  confirmaciones, que ninguna reorganización puede deshacer; siguen en disco y en `GET /lote/<n>`.
+  `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 - **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
   `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
   `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
