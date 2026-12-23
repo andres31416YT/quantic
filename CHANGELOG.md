@@ -33,6 +33,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
+  cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y descarta
+  las respuestas inválidas o por encima del tope. La tasa del lote es la mayor entre la mínima de
+  su nodo y la 11.ª más baja de los miembros. Si responden menos de `k`, no propone y lo dice.
+  Cada miembro sigue rechazando una tasa menor que su mínima, y firma como mucho la mayor entre
+  el doble de su mínima y `tasa_tope` (64 quanta/vB por defecto, el mismo en toda la
+  federación). Peor caso: 0,064 QTIC del sobrante del puente por lote. El reemplazo por tarifa
+  usa la misma regla. Antes, un nodo reiniciado tras una subida de tasa dejaba la L2 parada (en
+  la resistencia de 3 h, unos 125 de 180 minutos). Diseño en `docs/l2/federada.md` § 12; prueba
+  en `tasa_entre_nodos_distintos`; `Red::reiniciar` en el testkit.
 - **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
   sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
   bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo

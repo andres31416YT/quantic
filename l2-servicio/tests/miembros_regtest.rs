@@ -1166,23 +1166,29 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     let (st, v) = post(&format!("{}/deposito", s.url), dep(&origen, 201)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
 
-    // 1. Con 5 miembros caídos, el lote 0 queda propuesto (y firmado por 10) a la tasa de ahora.
-    for m in &mut ms[10..] {
-        *m = None;
-    }
+    // 1. El lote 0 queda propuesto a la tasa de ahora: el coordinador muere (SIGKILL) justo
+    //    después de guardar la propuesta, antes de pedir firmas. (Con menos de `k` miembros no
+    //    se propone nada, § 12, así que la propuesta guardada sale de un corte.)
     drop(s);
-    s = coordinador(&dir.0, n.rpc_port, &inicial, &urls_de(&ms, &caido)).await;
-    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
-    assert_ne!(st, StatusCode::OK, "{v}");
+    s = coordinador_con(
+        &dir.0,
+        n.rpc_port,
+        &inicial,
+        &urls_de(&ms, &caido),
+        &[("QUANTIC_L2_PRUEBA_PARAR", "propuesta-nueva")],
+    )
+    .await;
+    armar_en_segundo_plano(&s.url);
+    esperar_log(&s.log, "parado en propuesta-nueva", 120).await;
     let leer_propuesta = || -> PideFirma {
         serde_json::from_slice(&std::fs::read(dir.0.join("datos/propuesta.json")).unwrap()).unwrap()
     };
     let v1 = leer_propuesta();
     assert_eq!(v1.lote, 0);
-    for i in 0..10 {
+    for i in 0..15 {
         assert_eq!(
             firmados(&dir.0, i).matches("v 0 ").count(),
-            1,
+            0,
             "miembro {i}"
         );
     }
@@ -1191,12 +1197,9 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     let tasa = subir_tasa(&red, 0, &todos, &tanda1, &minero).await;
     assert!(tasa > v1.tasa, "{} → {tasa}", v1.tasa);
 
-    // 3. Vuelven los 5. El coordinador pide otra versión del mismo lote; se lo mata con SIGKILL
-    //    después de anotar las versiones, después de guardar la propuesta nueva y después de
-    //    juntar las firmas, y cada vez sigue donde quedó.
-    for (i, m) in ms.iter_mut().enumerate().skip(10) {
-        *m = Some(miembro(&dir.0, i, n.rpc_port, &inicial).await);
-    }
+    // 3. El coordinador pide otra versión del mismo lote; se lo mata con SIGKILL después de
+    //    anotar las versiones, después de guardar la propuesta nueva y después de juntar las
+    //    firmas, y cada vez sigue donde quedó.
     let urls = urls_de(&ms, &caido);
     for etapa in ["versiones", "propuesta", "firmas"] {
         drop(s);
@@ -1229,8 +1232,9 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         let m = m.as_ref().unwrap();
         al_dia(&m.url, 0).await;
         assert_eq!(txid_del_lote(&m.url, 0).await, tx0, "miembro {i}");
+        // Nadie firmó la versión 1 (se cortó antes) ni la 2 (se cortó antes de pedirla).
         let k = firmados(&dir.0, i).matches("v 0 ").count();
-        assert_eq!(k, if i < 10 { 2 } else { 1 }, "miembro {i}");
+        assert_eq!(k, 1, "miembro {i}");
     }
 
     // 5. El lote 1 espera a que el 0 sea firme: con un depósito por barrer, no se arma. (Un
@@ -1509,4 +1513,173 @@ fn h48(t: &str) -> Hash48 {
 fn txid_del_lote_en_disco(ruta: &Path) -> String {
     let b = std::fs::read(ruta).unwrap();
     hex::encode(ids::txid(&codigo::publicacion_de_bytes(&b).unwrap().tx).0)
+}
+
+/// La tasa de cada nodo, por su RPC.
+async fn tasas(red: &Red) -> Vec<u64> {
+    let mut v = Vec::new();
+    for n in &red.nodos {
+        v.push(Cartera::tasa_minima(&n.rpc).await.unwrap());
+    }
+    v
+}
+
+/// § 12 de `docs/l2/federada.md`: la tasa de un lote cuando los nodos no coinciden. Los
+/// miembros 0 a 7 miran a n0 (el del coordinador) y los 8 a 14, a n1. La L2 sigue cuando se
+/// reinicia el nodo del coordinador tras una subida de tasa, cuando se reinicia el nodo de los
+/// miembros y cuando 4 miembros mienten con mínimas altas. Si responden menos de `k`, no se
+/// propone nada. Y si alguien pide más que el tope, ningún miembro firma.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tasa_entre_nodos_distintos() {
+    let dir = Carpeta::new("tasa-nodos");
+    let extra = format!("{}mempool_mb = 1\n", extra_rpc());
+    let q = quanticd();
+    let qs = q.to_str().unwrap();
+    let mut red = Red::arrancar(qs, "l2-tasa-nodos", &extra).await;
+    let todos = [0, 1, 2, 3];
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cartera = c;
+    // Monedas para tres subidas de tasa, todas a 40 (la mínima queda en ~41, por debajo del
+    // tope de 64).
+    let mut f = Firmante::new(Cuenta::quantic());
+    let mut monedas = f.fondear(&red, 700).await;
+    red.minar(0, 110, &minero, &todos).await;
+    let mut tandas = Vec::new();
+    for _ in 0..3 {
+        tandas.push(
+            f.preparar(&red.nodos[0], &plan_fijo(220, 1, 1, 40), &mut monedas)
+                .await,
+        );
+    }
+    let p = params();
+    let (rpc0, rpc1) = (red.nodos[0].rpc_port, red.nodos[1].rpc_port);
+    // Paga desde n0 y confirma con un bloque.
+    async fn pagar(
+        red: &Red,
+        cartera: &mut Cartera,
+        compromiso: Hash48,
+        monto: u64,
+        minero: &str,
+    ) -> OutPoint {
+        let n = &red.nodos[0];
+        let a = address::encode(ChainParams::regtest().hrp, &compromiso).unwrap();
+        let envio = cartera
+            .preparar_envio(&n.rpc, &a, monto, None)
+            .await
+            .unwrap();
+        cartera::enviar(&n.rpc, &envio).await.unwrap();
+        let vout = envio
+            .tx
+            .outputs
+            .iter()
+            .position(|o| o.commitment == compromiso && o.value.0 == monto)
+            .unwrap();
+        red.minar(0, 1, minero, &[0, 1, 2, 3]).await;
+        OutPoint {
+            txid: ids::txid(&envio.tx),
+            vout: u32::try_from(vout).unwrap(),
+        }
+    }
+    let inicial = pagar(&red, &mut cartera, p.compromiso_puente(), QTIC, &minero).await;
+    let rpc_de = |i: usize| if i < 8 { rpc0 } else { rpc1 };
+    let caido = format!("http://127.0.0.1:{}", puerto_libre());
+    let mut ms: Vec<Option<Atiende>> = Vec::new();
+    for i in 0..15 {
+        ms.push(Some(miembro(&dir.0, i, rpc_de(i), &inicial).await));
+    }
+    let s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
+    // Un lote que barre un depósito nuevo (cuenta 210 + j): lo arma y lo confirma.
+    let mut j = 0u8;
+    let mut un_lote = async |red: &Red, cartera: &mut Cartera, que: &str| -> u64 {
+        let o = pagar(red, cartera, p.compromiso_deposito(&id(210 + j)), 5 * QTIC, &minero).await;
+        let d = json!({ "origen": inicial_txt(&o), "cuenta": hex::encode(id(210 + j).0) });
+        j += 1;
+        let (st, v) = post(&format!("{}/deposito", s.url), d.to_string()).await;
+        assert_eq!(st, StatusCode::OK, "{que}: {v}");
+        let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "{que}: {v}\n{}",
+            std::fs::read_to_string(&s.log).unwrap_or_default()
+        );
+        let n = v["lote"].as_u64().unwrap_or_else(|| panic!("{que}: {v}"));
+        red.minar(0, 1, &minero, &[0, 1, 2, 3]).await;
+        n
+    };
+    assert_eq!(un_lote(&red, &mut cartera, "lote inicial").await, 0);
+
+    // 1. Cuatro miembros (dos de cada nodo) mienten con una mínima alta, por debajo del tope:
+    //    la k-ésima más baja es la de un honesto y el lote sale a la tasa de siempre.
+    let mentirosos = [0usize, 1, 8, 9];
+    for &i in &mentirosos {
+        ms[i] = None;
+        ms[i] = Some(
+            miembro_con(
+                &dir.0,
+                i,
+                rpc_de(i),
+                &inicial,
+                &[("QUANTIC_L2_PRUEBA_TASA", "60")],
+            )
+            .await,
+        );
+    }
+    assert_eq!(un_lote(&red, &mut cartera, "4 mentirosos").await, 1);
+    for &i in &mentirosos {
+        ms[i] = None;
+        ms[i] = Some(miembro(&dir.0, i, rpc_de(i), &inicial).await);
+    }
+
+    // 2. Con 5 miembros caídos responden 10 de los 11 que hacen falta: no se propone nada, y lo
+    //    dice. Al volver, sigue.
+    for m in &mut ms[10..] {
+        *m = None;
+    }
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_ne!(st, StatusCode::OK, "{v}");
+    esperar_log(&s.log, "no se propone ningún lote", 30).await;
+    assert!(!dir.0.join("datos/propuesta.json").exists());
+    for (i, m) in ms.iter_mut().enumerate().skip(10) {
+        *m = Some(miembro(&dir.0, i, rpc_de(i), &inicial).await);
+    }
+
+    // 3. Sube la tasa en toda la red y se reinicia el nodo del coordinador: n0 vuelve con la
+    //    mínima de siempre y n1 sigue alto. Antes, los miembros de n1 rechazaban la tasa de n0.
+    let reposo = tasas(&red).await[1];
+    subir_tasa(&red, 0, &todos, &tandas[0], &minero).await;
+    // Si las transacciones no llenaron también la mempool de n1, se la llena aparte.
+    if tasas(&red).await[1] <= 2 * reposo {
+        subir_tasa(&red, 1, &todos, &tandas[1], &minero).await;
+    }
+    red.reiniciar(0, qs, &extra).await;
+    let t = tasas(&red).await;
+    assert!(t[1] > 2 * t[0], "los nodos tienen que no coincidir: {t:?}");
+    assert_eq!(un_lote(&red, &mut cartera, "nodo del coordinador reiniciado").await, 2);
+
+    // 4. Sube otra vez en n0 (n1 sigue alto) y se reinicia el nodo de los miembros 8 a 14.
+    subir_tasa(&red, 0, &todos, &tandas[2], &minero).await;
+    red.reiniciar(1, qs, &extra).await;
+    let t = tasas(&red).await;
+    assert!(t[0] > 2 * t[1], "los nodos tienen que no coincidir: {t:?}");
+    assert_eq!(un_lote(&red, &mut cartera, "nodo de miembros reiniciado").await, 3);
+
+    // 5. Un coordinador que pide más que el tope (y que el doble de cada mínima): nadie firma,
+    //    y nadie anota nada.
+    let pide = PideFirma {
+        lote: 4,
+        tasa: 10_000,
+        txs: vec![],
+        barrer: vec![],
+        tx: String::new(),
+    };
+    let cuerpo = serde_json::to_vec(&pide).unwrap();
+    for (i, m) in ms.iter().enumerate() {
+        let antes = firmados(&dir.0, i);
+        let (st, v) = pedir(&m.as_ref().unwrap().url, i, "/firmar", &cuerpo, ahora()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "miembro {i}: {v}");
+        assert!(v.to_string().contains("fuera de lo aceptado"), "miembro {i}: {v}");
+        assert_eq!(firmados(&dir.0, i), antes, "miembro {i}");
+    }
 }

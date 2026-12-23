@@ -52,7 +52,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::{
-    CSP, PorRpc, autenticacion as aut, c_dep, disco::Disco, h48, leer_firmantes, leer_llaves,
+    CSP, PorRpc, autenticacion as aut, c_dep, disco::Disco, tasa_maxima, tasa_tope, h48, leer_firmantes, leer_llaves,
     outpoint, texto,
 };
 
@@ -93,6 +93,10 @@ struct MiembroToml {
     c_dep: u32,
     cuenta_tarifas: String,
     puente_inicial: String,
+    /// Tope absoluto de la tasa, en quanta/vB: firma hasta el doble de la mínima de su nodo o
+    /// hasta este tope, lo que sea mayor. El mismo en toda la federación.
+    #[serde(default = "tasa_tope")]
+    tasa_tope: u64,
 }
 
 /// Configuración comprobada de un miembro.
@@ -118,6 +122,7 @@ impl ConfigMiembro {
             "el miembro de la L2 solo funciona en regtest: no arranca en {}",
             servidor.params.network.name()
         );
+        ensure!(t.miembro.tasa_tope > 0, "tasa_tope tiene que ser mayor que 0");
         ensure!(
             servidor.escuchar.ip().is_loopback(),
             "el miembro de la L2 solo escucha en loopback (127.0.0.1 o ::1), no en {}",
@@ -801,6 +806,8 @@ pub struct Miembro {
     llave: hybrid::SecretKey,
     indice: usize,
     clave: Vec<u8>,
+    /// Tope absoluto de la tasa (ver [`tasa_maxima`]).
+    tasa_tope: u64,
     interno: Mutex<Interno>,
     turnos: Semaphore,
 }
@@ -826,11 +833,11 @@ impl Miembro {
         let minima = Cartera::tasa_minima(&self.rpc)
             .await
             .map_err(|e| Falla(StatusCode::BAD_GATEWAY, format!("nodo: {e:#}")))?;
-        if p.tasa < minima || p.tasa > minima.saturating_mul(TASA_MAXIMA_FACTOR) {
+        let maxima = tasa_maxima(minima, self.tasa_tope);
+        if p.tasa < minima || p.tasa > maxima {
             return Err(mala(format!(
-                "tasa {} fuera de lo aceptado ({minima} a {} según mi nodo)",
-                p.tasa,
-                minima.saturating_mul(TASA_MAXIMA_FACTOR)
+                "tasa {} fuera de lo aceptado ({minima} a {maxima} según mi nodo y el tope {})",
+                p.tasa, self.tasa_tope
             )));
         }
         let txs = p
@@ -1139,6 +1146,32 @@ async fn firmar(State(s): State<Servido>, h: HeaderMap, cuerpo: Bytes) -> Respon
     .await
 }
 
+/// `POST /tasa` (autenticada, cuerpo vacío): la tasa mínima del nodo de este miembro, para que
+/// el coordinador elija la del lote (`docs/l2/federada.md` § 12).
+async fn tasa(State(s): State<Servido>, h: HeaderMap, cuerpo: Bytes) -> Response {
+    let s2 = s.clone();
+    autenticado(&s, "POST", "/tasa", &h, &cuerpo, || async move {
+        let minima = Cartera::tasa_minima(&s2.rpc)
+            .await
+            .map_err(|e| Falla(StatusCode::BAD_GATEWAY, format!("nodo: {e:#}")))?;
+        Ok(json!({ "tasa_minima": tasa_de_prueba(minima) }))
+    })
+    .await
+}
+
+/// Solo en compilaciones de depuración, para las pruebas: con `QUANTIC_L2_PRUEBA_TASA=<n>`, el
+/// miembro dice que su mínima es `n` (miente). En producción devuelve `minima` tal cual.
+fn tasa_de_prueba(minima: u64) -> u64 {
+    #[cfg(debug_assertions)]
+    if let Some(n) = std::env::var("QUANTIC_L2_PRUEBA_TASA")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return n;
+    }
+    minima
+}
+
 async fn publicado(State(s): State<Servido>, h: HeaderMap, cuerpo: Bytes) -> Response {
     let s2 = s.clone();
     let c2 = cuerpo.clone();
@@ -1252,6 +1285,7 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
         llave,
         indice,
         clave,
+        tasa_tope: m.tasa_tope,
         interno: Mutex::new(Interno {
             puente,
             anterior,
@@ -1264,6 +1298,7 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
         .route("/estado", get(estado))
         .route("/lote/{n}", get(lote))
         .route("/firmar", post(firmar))
+        .route("/tasa", post(tasa))
         .route("/publicado", post(publicado))
         .fallback(|| async { (StatusCode::NOT_FOUND, "no existe").into_response() })
         .layer(DefaultBodyLimit::max(MAX_CUERPO_MIEMBRO))

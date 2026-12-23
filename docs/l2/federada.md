@@ -376,7 +376,7 @@ gastan la misma salida puente, **en la cadena solo puede confirmarse una**.
 - que su huella es la del lote `n` que ya firmó, si firmó alguno; si cambia cualquier otra
   cosa, no firma;
 - que la tarifa es mayor que la de todas las versiones que firmó, que la tasa está entre la
-  mínima de su nodo y el doble, y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
+  mínima de su nodo y el máximo de § 12 (el doble o `tasa_tope`, lo que sea mayor), y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
 - que no firmó ningún lote después del `n`.
 
 Antes de responder, anota la versión en `firmados.reg` (huella, hash de la transacción y tarifa)
@@ -425,6 +425,52 @@ no podrían firmar otro `n + 1`, y la L2 se detendría.
 - Un coordinador malicioso podría juntar `k` firmas de dos versiones y publicar la que quiera.
   Las dos llevan el mismo lote y pagan los mismos retiros; solo cambia cuánto del sobrante se va
   en tarifa, con el tope de la tasa.
+
+## 12. La tasa cuando los nodos no coinciden
+
+**El caso.** Cada miembro rechaza una tasa por debajo de la mínima de su nodo. Hasta ahora,
+además, rechazaba cualquier tasa por encima del doble de esa mínima. El coordinador pedía la
+mínima de su propio nodo. Las mínimas de los nodos pueden separarse más del doble, por ejemplo
+si un nodo se reinicia después de una subida de tasa: vuelve con la mempool vacía y la mínima
+de siempre, mientras los demás siguen altos. Entonces ningún lote junta `k` firmas. La
+resistencia de 3 h (`resistencia/resultados/2026-12-23-federada-semilla-20261224/`) estuvo
+así unos 125 de 180 minutos. No se perdió nada, pero la L2 no avanzaba.
+
+**La regla nueva.**
+1. Antes de proponer (un lote nuevo o un reemplazo de § 11), el coordinador pide a cada
+   miembro, por `POST /tasa` (autenticada), la tasa mínima de su nodo. Espera como mucho 5 s
+   por miembro. Descarta lo que no llega, lo mal formado o sin autenticar, el 0 y lo que pasa
+   del tope.
+2. **Tasa del lote = la mayor entre la mínima de su propio nodo y la `k`-ésima más baja de las
+   mínimas de los miembros** (`k` = 11 de 15). Así, al menos `k` miembros tienen una mínima
+   que no pasa de esa tasa, y el nodo del coordinador la acepta. Si responden menos de `k`, no
+   propone nada y lo dice en su registro.
+3. Cada miembro sigue rechazando una tasa menor que la mínima de su nodo. **Como mucho firma
+   la mayor entre el doble de su mínima y un tope absoluto**, `tasa_tope`, en quanta/vB. El
+   tope es el mismo en toda la federación y se configura en el coordinador y en cada miembro.
+   Por defecto vale 64.
+
+**Riesgos y por qué la regla los acota.**
+- *Miembros que mienten con mínimas altas.* Si son menos de `k` (el modelo admite hasta
+  `n − k` = 4 fallos), la `k`-ésima más baja es la de un miembro honesto. Las mentiras por
+  encima del tope ni siquiera cuentan.
+- *Miembros que mienten con mínimas bajas.* La tasa nunca baja de la mínima del nodo del
+  coordinador, y cada miembro honesto rechaza lo que quede por debajo de la suya.
+- *Un coordinador que pide de más.* Por encima del doble de la mínima de cada miembro y del
+  tope, nadie firma. Lo más que puede gastar del sobrante del puente en un lote es `tasa_tope ×
+  vsize`. Una transacción de lote estándar tiene como mucho 100 000 vB (`MAX_STANDARD_VSIZE`),
+  así que con el tope de 64 serían **6 400 000 quanta (0,064 QTIC) por lote en el peor caso**.
+  De todos modos, la tarifa sale del sobrante y nunca de los saldos de los usuarios (la
+  solvencia sigue exigida). Un reemplazo de § 11 solo cambia la tarifa, con el mismo tope, y
+  solo se confirma una versión.
+- *Un tope demasiado bajo* vuelve al caso de arriba cuando las mínimas suben de verdad por
+  encima de él. Entonces la L2 se detiene y lo dice, como antes. El tope se elige con datos (ver
+  abajo).
+
+**El valor del tope.** En las corridas de resistencia, la mínima más alta fue 31 quanta/vB, tras
+subidas que llenan las mempools a propósito, y la de reposo es 2. El tope de 64 deja el doble
+de margen sobre lo visto. La L2 solo vuelve a detenerse si algunos nodos pasan de 64 mientras
+otros siguen en reposo: los miembros de estos últimos firman como mucho 64.
 
 ## Decisiones
 
