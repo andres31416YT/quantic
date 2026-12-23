@@ -52,9 +52,15 @@ const MAX_ENTRADA: usize = 64 * 1024;
 /// Marca, largo y suma: lo que agrega cada entrada a la transacción.
 const SOBRE: usize = 4 + 4 + 8;
 
-/// La carpeta de datos del servicio.
+/// Archivo de bloqueo de la carpeta de datos.
+const BLOQUEO: &str = ".bloqueo";
+
+/// La carpeta de datos del servicio. Mientras existe, tiene la carpeta bloqueada (un bloqueo
+/// exclusivo del sistema sobre `.bloqueo`): otra instancia no puede abrirla. El sistema lo
+/// suelta al terminar el proceso, también si se corta.
 pub struct Disco {
     dir: PathBuf,
+    _bloqueo: File,
     registro: Mutex<Registro>,
 }
 
@@ -231,7 +237,8 @@ fn deposito_de_bytes(b: &[u8]) -> Result<Deposito, MalFormado> {
 }
 
 impl Disco {
-    /// Abre (o crea, solo para el usuario) la carpeta `dir`.
+    /// Abre (o crea, solo para el usuario) la carpeta `dir` y la bloquea. Falla si otra
+    /// instancia la tiene abierta.
     pub fn abrir(dir: &Path) -> anyhow::Result<Self> {
         fs::create_dir_all(dir.join("lotes"))
             .with_context(|| format!("no se pudo crear {}", dir.display()))?;
@@ -240,8 +247,26 @@ impl Disco {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
         }
+        let ruta = dir.join(BLOQUEO);
+        let bloqueo = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&ruta)
+            .with_context(|| format!("{}", ruta.display()))?;
+        match bloqueo.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => bail!(
+                "otra instancia ya usa la carpeta de datos {}: no se abre dos veces",
+                dir.display()
+            ),
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("no se pudo bloquear {}", ruta.display()));
+            }
+        }
         Ok(Self {
             dir: dir.to_path_buf(),
+            _bloqueo: bloqueo,
             registro: Mutex::new(Registro::default()),
         })
     }
@@ -747,5 +772,18 @@ mod tests {
             assert!(e.contains("después de 2 entradas sanas"), "{e}");
             bien_escrito(&e);
         }
+    }
+
+    #[test]
+    fn dos_instancias_no_abren_la_misma_carpeta() {
+        let t = tmp("bloqueo");
+        let a = Disco::abrir(&t.0).unwrap();
+        let e = format!("{:#}", Disco::abrir(&t.0).err().unwrap());
+        assert!(e.contains("otra instancia ya usa la carpeta"), "{e}");
+        // Al soltarla, se puede volver a abrir.
+        drop(a);
+        let b = Disco::abrir(&t.0).unwrap();
+        b.anadir_pendiente(&pendiente(1)).unwrap();
+        assert_eq!(b.pendientes().unwrap(), vec![pendiente(1)]);
     }
 }

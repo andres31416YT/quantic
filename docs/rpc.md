@@ -24,6 +24,7 @@ con su lista de métodos, en [Acceso](#acceso). Admite lotes (un arreglo de peti
 | `getrawmempool` | [detallado] | txids; detallado: por txid, `wtxid`, `vsize`, `fee`, `tip`, `height` |
 | `gettxout` | txid, n, [con mempool, por defecto `true`] | salida sin gastar: `value`, `commitment`, `coinbase`, `height`, `confirmations`, `bestblock`; `null` si no existe, ya se gastó o (con mempool) la gasta una tx de la mempool. Solo salidas confirmadas |
 | `sendrawtransaction` | tx en hex | txid |
+| `submitpackage` | padre en hex, hijo en hex | `[txid del padre, txid del hijo]`. El par entra junto (paquete 1+1): el padre puede pagar menos que la tarifa base si el hijo paga la diferencia (CPFP, ver `quantic-mempool`) |
 | `validateaddress` | dirección | `isvalid`, `address`, `commitment` y `network`; si no es válida en esta red, `isvalid: false` y `error` (dice si es de otra red) |
 | `decoderawtransaction` | tx en hex | la tx como en `getrawtransaction` detallado (lectura estricta: sin bytes de más) |
 | `createrawtransaction` | `[{"txid", "vout", "sequence"?}, …]`, salidas, [locktime] | tx sin firmar en hex (versión 1). Salidas: `[{"dirección": quanta}, …]` (en ese orden) o `{"dirección": quanta, …}` (en orden alfabético de dirección). Montos en quanta, enteros y mayores que 0; direcciones de la red del nodo; hasta 1000 entradas y 1000 salidas, sin entradas repetidas. No comprueba fondos |

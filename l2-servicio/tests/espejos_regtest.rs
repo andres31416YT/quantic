@@ -315,10 +315,63 @@ async fn mentirosa(
     (url, h)
 }
 
+/// Un paso TCP hacia el RPC del nodo que se puede cortar: cortado (`true`), cierra las
+/// conexiones abiertas y responde 503 a las nuevas.
+async fn paso_cortable(destino: u16) -> (u16, tokio::sync::watch::Sender<bool>) {
+    use tokio::io::AsyncWriteExt;
+    let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let puerto = escucha.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        while let Ok((mut c, _)) = escucha.accept().await {
+            let mut rx = rx.clone();
+            tokio::spawn(async move {
+                if *rx.borrow() {
+                    let _ = c
+                        .write_all(
+                            b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\
+                              connection: close\r\n\r\n",
+                        )
+                        .await;
+                    return;
+                }
+                let Ok(mut d) = tokio::net::TcpStream::connect(("127.0.0.1", destino)).await else {
+                    return;
+                };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut c, &mut d) => {}
+                    _ = rx.wait_for(|cortado| *cortado) => {}
+                }
+            });
+        }
+    });
+    (puerto, tx)
+}
+
+fn lineas_de(log: &Path, que: &str) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .matches(que)
+        .count()
+}
+
+/// Espera a que el espejo cuente más de `antes` fallos propios.
+async fn hasta_fallo_propio(url: &str, antes: u64) -> Value {
+    let fin = Instant::now() + Duration::from_secs(30);
+    loop {
+        let e = get(&format!("{url}/estado")).await;
+        if e["fallos_propios"].as_u64().unwrap() > antes {
+            return e;
+        }
+        assert!(Instant::now() < fin, "{url} no tuvo un fallo propio: {e}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen() {
     let dir = Carpeta::new("todo");
-    let usuarios = ["l2", "espejo-a", "espejo-b"];
+    let usuarios = ["l2", "espejo-a", "espejo-b", "espejo-c"];
     let extra = format!(
         "rpcauth = [{}]\nrpcwhitelist = [{}]\ntxindex = true\n",
         usuarios
@@ -478,6 +531,58 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
     for k in 0..4 {
         assert_eq!(get(&lote(&b.url, k)).await, get(&lote(&s.url, k)).await);
     }
+
+    // Un fallo del nodo o del disco propios no es una mentira de la fuente. El espejo C habla
+    // con su nodo a través de un paso que se puede cortar, y su fuente no da nada hasta que
+    // se abre.
+    let (paso, cortar) = paso_cortable(n.rpc_port).await;
+    let puerta = Arc::new(Mutex::new(
+        (0..4)
+            .map(|k| (k, Vec::new()))
+            .collect::<HashMap<u64, Vec<u8>>>(),
+    ));
+    let (fuente_c, _h3) = mentirosa(s.url.clone(), puerta.clone()).await;
+    let c = espejo(&dir.0, "espejo-c", paso, &inicial, &[&fuente_c]).await;
+    assert_eq!(get(&format!("{}/estado", c.url)).await["lote"], Value::Null);
+    // Nodo propio caído: no copia, no acusa y lo cuenta.
+    cortar.send(true).unwrap();
+    puerta.lock().unwrap().clear();
+    let e = hasta_fallo_propio(&c.url, 0).await;
+    assert_eq!(e["lote"], Value::Null, "{e}");
+    assert_eq!(e["fuentes"][0]["mentiras"], 0, "{e}");
+    assert!(
+        e["ultimo_fallo_propio"]
+            .as_str()
+            .unwrap()
+            .contains("mi nodo falló"),
+        "{e}"
+    );
+    // Disco propio sin permiso de escritura (salvo como root, que escribe igual): tampoco.
+    let lotes_c = dir.0.join("datos-espejo-c/lotes");
+    std::fs::set_permissions(&lotes_c, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let solo_lectura = std::fs::write(lotes_c.join("prueba"), b"x").is_err();
+    let antes = e["fallos_propios"].as_u64().unwrap();
+    cortar.send(false).unwrap();
+    if solo_lectura {
+        let e = hasta_fallo_propio(&c.url, antes).await;
+        assert_eq!(e["lote"], Value::Null, "{e}");
+        assert_eq!(e["fuentes"][0]["mentiras"], 0, "{e}");
+        assert!(
+            e["ultimo_fallo_propio"]
+                .as_str()
+                .unwrap()
+                .contains("mi disco"),
+            "{e}"
+        );
+    }
+    std::fs::set_permissions(&lotes_c, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Con el nodo y el disco de vuelta, copia todo, y la fuente nunca mintió.
+    hasta_lote(&c.url, 3).await;
+    let ec = get(&format!("{}/estado", c.url)).await;
+    assert_eq!(ec["raiz_estado"], es["raiz_estado"]);
+    assert_eq!(ec["fuentes"][0]["mentiras"], 0, "{ec}");
+    assert_eq!(lineas_de(&c.log, "miente"), 0);
+    drop(c);
 
     // Servicio apagado: el estado se reconstruye solo desde el espejo A.
     let raiz = es["raiz_estado"].clone();

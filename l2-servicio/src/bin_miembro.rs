@@ -15,9 +15,15 @@ struct Args {
     /// Configuración (TOML). Ver l2-servicio/miembro.regtest.toml.example.
     #[arg(long)]
     config: PathBuf,
+    /// Solo si se perdió `firmados.reg` en una carpeta ya usada: lo crea con el lote siguiente
+    /// marcado como dudoso, que este miembro no firmará nunca (pudo haberlo firmado ya). Sin
+    /// esta opción, el miembro no arranca. Ver docs/l2/servicio.md, «Miembros separados».
+    #[arg(long)]
+    rehacer_firmados: bool,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    servir_miembro(ConfigMiembro::leer(&Args::parse().config)?).await
+    let a = Args::parse();
+    servir_miembro(ConfigMiembro::leer(&a.config)?, a.rehacer_firmados).await
 }

@@ -35,7 +35,7 @@ use quantic_cli::{cartera::Cartera, rpc::Rpc, secreto};
 use quantic_consensus::{ChainParams, Network};
 use quantic_crypto::{hybrid, mldsa, schnorr};
 use quantic_l2_federada::{
-    LoteError, codigo,
+    LoteError, MAX_REORG, codigo,
     puente::{Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, minimo_retiro},
     tx::{Firmada, Tx},
 };
@@ -327,6 +327,8 @@ struct Remoto {
 /// Lo que cambia con cada petición o lote.
 struct Interno {
     puente: Puente,
+    /// Los lotes publicados que todavía se pueden deshacer, para volver a mandarlos (ver
+    /// [`Servicio::republicar`]). Los firmes salen: siguen en disco y en el estado.
     publicadas: Vec<Publicacion>,
     /// Las pendientes y el estado con ellas aplicadas (ver [`pendientes`]).
     pendientes: Pendientes,
@@ -357,8 +359,20 @@ impl Servicio {
 
     /// Manda al nodo las transacciones de lote que no están en un bloque ni en la mempool (por
     /// un corte justo después de guardarlas, o por una reorganización).
-    async fn republicar(&self, i: &Interno) {
+    ///
+    /// Antes olvida los lotes firmes: con más de `MAX_REORG` confirmaciones ninguna
+    /// reorganización los saca de la cadena. Cada lote gasta la salida puente del anterior, así
+    /// que si uno está firme, los anteriores también: basta buscar desde el final. Sin esto, la
+    /// memoria y las consultas al nodo de cada vuelta crecían con toda la historia de la L2.
+    async fn republicar(&self, i: &mut Interno) {
         let h = self.hechos();
+        let firme = i.publicadas.iter().rposition(|p| {
+            h.confirmaciones(&quantic_crypto::ids::txid(&p.tx))
+                .is_some_and(|c| c > MAX_REORG)
+        });
+        if let Some(k) = firme {
+            i.publicadas.drain(..=k);
+        }
         for p in &i.publicadas {
             let txid = quantic_crypto::ids::txid(&p.tx);
             if h.confirmaciones(&txid).is_some() {
@@ -632,23 +646,49 @@ impl Servicio {
                 break;
             }
             quienes.clear();
+            // Los lotes que le faltan se leen del disco por su número, de uno en uno: en
+            // memoria solo quedan los que aún no son firmes (ver `republicar`).
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
             for (j, desde) in atrasados {
-                let mut al_dia = true;
-                for p in i
-                    .publicadas
-                    .iter()
-                    .skip(usize::try_from(desde).unwrap_or(usize::MAX))
-                {
-                    let b = hex::encode(codigo::publicacion_a_bytes(p));
+                let quien = remotos[j].indice;
+                let mut al_dia = desde < sig;
+                if !al_dia {
+                    eprintln!(
+                        "miembro {quien}: dice que le falta desde el lote {desde}, y el que se \
+                         propone es el {sig}: no se lo pone al día"
+                    );
+                }
+                for n in desde..sig {
+                    if !al_dia {
+                        break;
+                    }
+                    let b = match self.disco.lote(n) {
+                        Ok(Some(b)) => b,
+                        Ok(None) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: falta el lote {n} \
+                                 en el disco"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: lote {n}: {e:#}"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                    };
+                    let b = hex::encode(b);
                     match pedir_miembro(&self.http, &remotos[j], "/publicado", b.as_bytes()).await {
                         Ok((200, _)) => {}
                         otro => {
                             eprintln!(
-                                "miembro {}: no se pudo ponerlo al día: {otro:?}",
-                                remotos[j].indice
+                                "miembro {quien}: no se pudo ponerlo al día en el lote {n}: \
+                                 {otro:?}"
                             );
                             al_dia = false;
-                            break;
                         }
                     }
                 }
@@ -676,6 +716,8 @@ impl Servicio {
         let tx = prop.gasto.completar(&firmas)?;
         let publicacion = prop.publicacion(tx);
         let numero = publicacion.lote.encabezado.numero;
+        // Para avisar a los miembros: `republicar` puede sacar lotes de `publicadas`.
+        let aviso = Arc::new(hex::encode(codigo::publicacion_a_bytes(&publicacion)));
         // Primero al disco; después al nodo.
         self.disco.guardar_lote(numero, &publicacion)?;
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
@@ -690,9 +732,7 @@ impl Servicio {
         self.republicar(i).await;
         if let Firmas::Remotas(remotos) = &self.firmas {
             self.disco.borrar_propuesta()?;
-            let b = Arc::new(hex::encode(codigo::publicacion_a_bytes(
-                &i.publicadas[i.publicadas.len() - 1],
-            )));
+            let b = aviso;
             for r in remotos.iter().cloned() {
                 let (b, http) = (b.clone(), self.http.clone());
                 tokio::spawn(async move {
@@ -846,8 +886,8 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         turnos: Semaphore::new(A_LA_VEZ),
     });
     {
-        let i = servicio.interno.lock().await;
-        servicio.republicar(&i).await;
+        let mut i = servicio.interno.lock().await;
+        servicio.republicar(&mut i).await;
     }
     servicio.vigilar_punta().await;
     let s = servicio.clone();
@@ -869,7 +909,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
                     eprintln!("no se pudo armar un lote: {e:#}");
                 }
             } else {
-                s.republicar(&i).await;
+                s.republicar(&mut i).await;
             }
         }
     });
@@ -959,6 +999,7 @@ async fn estado(
             "pendientes": i.pendientes.len(),
             "depositos": i.depositos.len(),
             "barridos": i.puente.barridos().count(),
+            "lotes_en_vuelo": i.publicadas.len(),
         }))
     })
     .await
