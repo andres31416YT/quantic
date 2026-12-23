@@ -132,6 +132,8 @@ pub fn pendientes(dir: &Path, data: &[u8]) {
         return;
     };
     assert!(v.len() <= data.len());
+    // Se vuelve a abrir, como tras un reinicio: el primero suelta antes la carpeta.
+    drop(d);
     let d = Disco::abrir(dir).unwrap();
     d.guardar_pendientes(&v).unwrap();
     let otra = d.pendientes().unwrap();
@@ -200,5 +202,47 @@ pub fn espejo(data: &[u8]) {
     let mut nuevo = puente().clone();
     if nuevo.reaplicar(&p, &Todo).is_ok() {
         assert!(u128::from(nuevo.vigente().1) >= nuevo.deuda());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantic_l2_federada::tx::Firmada;
+
+    /// Cada entrada corre una vez, como en el fuzzer, con entradas de las que no se espera
+    /// fallo: vacía, basura y un registro válido.
+    #[test]
+    fn los_puntos_de_entrada_no_fallan_con_entradas_comunes() {
+        let dir =
+            std::env::temp_dir().join(format!("quantic-fuzz-pendientes-{}", std::process::id()));
+        pendientes(&dir, b"");
+        pendientes(&dir, b"\x00\xff basura\n");
+        let valida = Firmada {
+            tx: quantic_l2_federada::Tx::Deposito {
+                a: Hash48([7; 48]),
+                origen: OutPoint {
+                    txid: Hash48([8; 48]),
+                    vout: 7,
+                },
+                monto: 1_007,
+            },
+            firma: None,
+        };
+        {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let d = Disco::abrir(&dir).unwrap();
+            d.guardar_pendientes(&[valida.clone(), valida]).unwrap();
+        }
+        let reg = std::fs::read(dir.join("pendientes.reg")).unwrap();
+        pendientes(&dir, &reg);
+        firmados(&dir, b"");
+        firmados(&dir, b"\x05\x00\xff basura\n");
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in [mensajes, propuesta, espejo, pide_firma] {
+            f(b"");
+            f(b"\x00\xff basura\n");
+        }
     }
 }
