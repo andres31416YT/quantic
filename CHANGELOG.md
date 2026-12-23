@@ -649,6 +649,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
+  (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
+  SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
+  de 45 aristas ni añadió una sola entrada al corpus. Ahora cada entrada se prueba también con
+  el tamaño y la suma correctos y tras el encabezado válido, y llega a las cubetas y las
+  cuentas. Las comprobaciones de antes siguen: la entrada tal cual se prueba igual.
 - **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
   `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
   `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
