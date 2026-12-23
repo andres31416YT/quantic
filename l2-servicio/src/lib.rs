@@ -574,6 +574,12 @@ impl Servicio {
         // Con miembros separados, si un lote quedó propuesto y sin publicar, se vuelve a pedir
         // el mismo: un miembro que ya lo firmó no firma otro con ese número.
         if let Firmas::Remotas(_) = &self.firmas {
+            // Primero, la versión del último lote que está en la cadena, y si ya es firme (con
+            // `intervalo_lote_s` no hay otra vuelta que lo mire).
+            if i.versiones.is_some() {
+                let h = self.hechos();
+                self.seguir_version(i, &h).await;
+            }
             let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
             if let Some(b) = self.disco.propuesta()? {
                 let p: miembro::PideFirma =
@@ -1201,6 +1207,13 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     {
         let mut i = servicio.interno.lock().await;
         servicio.republicar(&mut i).await;
+        // Con varias versiones del último lote, se vuelve a avisar a los miembros cuál se sigue:
+        // un corte entre guardarla y avisar los dejaría con otra.
+        if i.versiones.is_some() {
+            if let Some(u) = i.publicadas.last() {
+                servicio.avisar(Arc::new(hex::encode(codigo::publicacion_a_bytes(u))));
+            }
+        }
     }
     servicio.vigilar_punta().await;
     let s = servicio.clone();
