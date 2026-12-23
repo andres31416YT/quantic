@@ -115,6 +115,23 @@ pub fn comprobar_respuesta(
     .map_err(|_| "respuesta con autenticación inválida")
 }
 
+/// Lee el cuerpo de una respuesta sin pasar de `max` bytes, aunque no diga su largo.
+pub async fn leer_limitado(mut r: reqwest::Response, max: usize) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(
+        r.content_length().is_none_or(|l| l <= max as u64),
+        "respuesta de más de {max} bytes"
+    );
+    let mut b = Vec::new();
+    while let Some(trozo) = r.chunk().await? {
+        anyhow::ensure!(
+            b.len() + trozo.len() <= max,
+            "respuesta de más de {max} bytes"
+        );
+        b.extend_from_slice(&trozo);
+    }
+    Ok(b)
+}
+
 /// El HMAC de una cabecera de petición (lo que va después de `:`).
 pub fn mac_de(cabecera: &str) -> Option<Vec<u8>> {
     hex::decode(cabecera.split_once(':')?.1).ok()
@@ -138,6 +155,55 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// Un servidor que responde a cada conexión con `n` trozos de 1000 bytes, en HTTP/1.1
+    /// `chunked` (sin `Content-Length`), o con el largo declarado si `n` es 0.
+    async fn servidor(n: usize) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut pedido = [0u8; 4096];
+                let _ = c.read(&mut pedido).await;
+                let mut r = Vec::new();
+                if n == 0 {
+                    r.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n");
+                    r.extend_from_slice(&[1u8; 5000]);
+                } else {
+                    r.extend_from_slice(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+                    for _ in 0..n {
+                        r.extend_from_slice(b"3e8\r\n");
+                        r.extend_from_slice(&[7u8; 1000]);
+                        r.extend_from_slice(b"\r\n");
+                    }
+                    r.extend_from_slice(b"0\r\n\r\n");
+                }
+                let _ = c.write_all(&r).await;
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn leer_limitado_corta_aunque_no_se_diga_el_largo() {
+        let c = reqwest::Client::builder().no_proxy().build().unwrap();
+        let poco = c.get(servidor(3).await).send().await.unwrap();
+        assert!(poco.content_length().is_none());
+        assert_eq!(leer_limitado(poco, 4000).await.unwrap().len(), 3000);
+        let mucho = c.get(servidor(50).await).send().await.unwrap();
+        assert!(mucho.content_length().is_none());
+        assert!(leer_limitado(mucho, 4000).await.is_err());
+        // Con el largo declarado, se rechaza antes de leer.
+        let largo = servidor(0).await;
+        assert!(
+            leer_limitado(c.get(&largo).send().await.unwrap(), 4000)
+                .await
+                .is_err()
+        );
+        let r = c.get(&largo).send().await.unwrap();
+        assert_eq!(leer_limitado(r, 5000).await.unwrap().len(), 5000);
+    }
 
     #[test]
     fn pedido_y_respuesta() {
