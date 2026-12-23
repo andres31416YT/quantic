@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 const QTIC: u64 = 100_000_000;
 /// Valor de la salida puente inicial: todo es sobrante de la federación, que paga con él las
 /// tarifas de la cadena base.
-const PUENTE_INICIAL: u64 = QTIC;
+pub const PUENTE_INICIAL: u64 = QTIC;
 /// Depósito de la cuenta de prueba.
 pub const DEPOSITO: u64 = QTIC;
 /// Monto de cada transferencia de la L2.
@@ -149,8 +149,13 @@ pub async fn preparar(
     dir: &Path,
     web: u16,
     clave: &str,
+    (puente, deposito_monto): (u64, u64),
     c: &mut Cartera,
 ) -> anyhow::Result<Value> {
+    ensure!(
+        puente > 0 && deposito_monto > 0,
+        "el puente y el depósito tienen que ser mayores que 0"
+    );
     ensure!(
         clave.len() >= 16 && clave.bytes().all(|b| b.is_ascii_graphic() && b != b'\''),
         "--clave: al menos 16 caracteres visibles, sin comillas"
@@ -161,8 +166,9 @@ pub async fn preparar(
     let p = params()?;
     let cuenta = id(CUENTA)?;
     let minero = c.texto(&c.direcciones()[0])?;
-    let (inicial, _) = pagar(r, c, &minero, p.compromiso_puente(), PUENTE_INICIAL).await?;
-    let (deposito, envio) = pagar(r, c, &minero, p.compromiso_deposito(&cuenta), DEPOSITO).await?;
+    let (inicial, _) = pagar(r, c, &minero, p.compromiso_puente(), puente).await?;
+    let (deposito, envio) =
+        pagar(r, c, &minero, p.compromiso_deposito(&cuenta), deposito_monto).await?;
 
     std::fs::create_dir_all(dir)?;
     privado(&dir.join("clave-rpc"), clave)?;
@@ -193,7 +199,8 @@ pub async fn preparar(
         "puente_inicial": texto(&inicial),
         "deposito": texto(&deposito),
         "cuenta": hex::encode(cuenta.0),
-        "deposito_monto": DEPOSITO,
+        "deposito_monto": deposito_monto,
+        "puente_monto": puente,
         "deposito_bytes": envio.tx.to_bytes().len(),
         "deposito_vbytes": envio.tx.vsize(),
         "deposito_tarifa": envio.tarifa,

@@ -69,6 +69,9 @@ enum Orden {
         n: usize,
         #[arg(long)]
         salida: PathBuf,
+        /// Quanta por vbyte; por defecto, la tasa mínima del nodo. Nunca menos que esa.
+        #[arg(long)]
+        tasa: Option<u64>,
     },
     /// Verifica de nuevo todas las entradas del bloque `bloque`.
     Verificar {
@@ -87,6 +90,12 @@ enum Orden {
         /// Contraseña del usuario RPC `l2` (la misma de su `rpcauth` en el nodo).
         #[arg(long)]
         clave: String,
+        /// Quanta del depósito de prueba (por defecto, 1 QTIC).
+        #[arg(long, default_value_t = l2::DEPOSITO)]
+        deposito_quanta: u64,
+        /// Quanta de la salida puente inicial (por defecto, 1 QTIC): paga las tarifas de los lotes.
+        #[arg(long, default_value_t = l2::PUENTE_INICIAL)]
+        puente_quanta: u64,
     },
     /// Firma `n` transferencias de la L2 (y un retiro con `--retiro`) sin mandarlas.
     L2Firmar {
@@ -177,7 +186,7 @@ fn firmar(
     Ok(())
 }
 
-async fn generar(r: &Rpc, n: usize, salida: &PathBuf) -> anyhow::Result<Value> {
+async fn generar(r: &Rpc, n: usize, salida: &PathBuf, pedida: Option<u64>) -> anyhow::Result<Value> {
     let mut c = cartera_de_prueba()?;
     let minero = c.texto(&c.direcciones()[0])?;
     let (sk, la, lb) = llaves()?;
@@ -205,7 +214,7 @@ async fn generar(r: &Rpc, n: usize, salida: &PathBuf) -> anyhow::Result<Value> {
     monedas.truncate(n);
     r.call("generatetoaddress", vec![json!(1), json!(minero)])
         .await?;
-    let tasa = Cartera::tasa_minima(r).await?;
+    let tasa = Cartera::tasa_minima(r).await?.max(pedida.unwrap_or(0));
     let gastada = TxOut::pay(Amount(VALOR), compromiso);
     let armar = |o: OutPoint, tarifa: u64| Transaction {
         version: 1,
@@ -342,17 +351,24 @@ async fn main() -> anyhow::Result<()> {
             let c = cartera_de_prueba()?;
             json!({ "direccion": c.texto(&c.direcciones()[0])? })
         }
-        Orden::Generar { n, salida } => {
+        Orden::Generar { n, salida, tasa } => {
             ensure!(*n > 0, "--n tiene que ser mayor que 0");
-            generar(&rpc(&a).await?, *n, salida).await?
+            generar(&rpc(&a).await?, *n, salida, *tasa).await?
         }
         Orden::Verificar {
             bloque,
             repeticiones,
         } => verificar(&rpc(&a).await?, bloque, *repeticiones).await?,
-        Orden::L2Preparar { dir, web, clave } => {
+        Orden::L2Preparar {
+            dir,
+            web,
+            clave,
+            deposito_quanta,
+            puente_quanta,
+        } => {
             let r = rpc(&a).await?;
-            l2::preparar(&r, &a.rpc, dir, *web, clave, &mut cartera_de_prueba()?).await?
+            let montos = (*puente_quanta, *deposito_quanta);
+            l2::preparar(&r, &a.rpc, dir, *web, clave, montos, &mut cartera_de_prueba()?).await?
         }
         Orden::L2Firmar {
             n,
