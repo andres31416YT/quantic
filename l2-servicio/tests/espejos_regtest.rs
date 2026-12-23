@@ -292,6 +292,10 @@ async fn mentirosa(
             let (servicio, falsos) = (servicio.clone(), falsos.clone());
             async move {
                 let falso = falsos.lock().unwrap().get(&n).cloned();
+                // Vacío: todavía no tiene ese lote (404), ni el verdadero ni el falso.
+                if falso.as_ref().is_some_and(Vec::is_empty) {
+                    return (StatusCode::NOT_FOUND, String::new());
+                }
                 if let Some(b) = falso {
                     return (
                         StatusCode::OK,
@@ -391,6 +395,9 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
 
     // Lote 1 (crédito): la mentirosa lo da sin su transacción de la L2, con la transacción
     // de la cadena base verdadera (que está en un bloque).
+    // Hasta tener el falso, la mentirosa no da el lote 1: si diera el verdadero, B podría
+    // bajarlo antes y verificarlo después del bloque, y no vería la mentira.
+    falsos.lock().unwrap().insert(1, Vec::new());
     n.minar(29, &minero).await;
     assert_eq!(
         post(&format!("{}/armar", s.url), String::new()).await["lote"],
