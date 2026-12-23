@@ -288,10 +288,19 @@ class Federada(r.Prueba):
         self.espejos[j].arrancar(self.b)
         return {"espejo": j, "fuera_s": round(fuera, 1)}
 
-    def tasa_minima(self) -> int:
-        n0 = self.nodos[0]
-        base = n0.llamar("getblockchaininfo").get("base_fee", 1)
-        return int(base) + int(n0.llamar("getmempoolinfo").get("min_tip_rate", 1))
+    def tasa_minima(self, k: int = 0) -> int:
+        n = self.nodos[k]
+        base = n.llamar("getblockchaininfo").get("base_fee", 1)
+        return int(base) + int(n.llamar("getmempoolinfo").get("min_tip_rate", 1))
+
+    def tasas(self) -> list:
+        res = []
+        for k in range(len(self.nodos)):
+            try:
+                res.append(self.tasa_minima(k))
+            except Exception:  # noqa: BLE001 (un nodo caído)
+                res.append(None)
+        return res
 
     def ev_tasa(self):
         antes = self.tasa_minima()
@@ -299,16 +308,24 @@ class Federada(r.Prueba):
         arch = self.trab / "tasa.hex"
         medicion(self.a.medicion, self.nodos[0], "generar", "--n", str(self.a.tx_tasa),
                  "--tasa", str(tasa), "--salida", str(arch))
+        # A los 4 nodos, como una subida de verdad, que llega a toda la red. Si solo llenara la
+        # mempool de n0, las tasas mínimas de los nodos se separarían más del doble y los
+        # miembros de los otros nodos no firmarían (TASA_MAXIMA_FACTOR): la L2 pararía hasta que
+        # se acercaran. Ese caso está anotado en las notas de la corrida, para decidir aparte.
         enviadas = 0
         for hx in arch.read_text().split():
-            try:
-                self.nodos[0].llamar("sendrawtransaction", hx)
-                enviadas += 1
-            except Exception:
-                pass
+            ok = False
+            for n in self.nodos:
+                try:
+                    n.llamar("sendrawtransaction", hx)
+                    ok = True
+                except Exception:  # noqa: BLE001 (ya la tenía, o un nodo caído)
+                    pass
+            enviadas += ok
         arch.unlink()
         despues = self.tasa_minima()
-        det = {"tasa_antes": antes, "pagan": tasa, "enviadas": enviadas, "tasa_despues": despues}
+        det = {"tasa_antes": antes, "pagan": tasa, "enviadas": enviadas, "tasa_despues": despues,
+               "tasas_nodos": self.tasas()}
         self.subidas_tasa.append({"hora": ahora(), **det})
         return det
 
