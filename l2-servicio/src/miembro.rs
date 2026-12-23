@@ -41,8 +41,8 @@ use quantic_cli::{cartera::Cartera, rpc::Rpc};
 use quantic_consensus::{ChainParams, Network};
 use quantic_crypto::{hash::sha3_384, hybrid};
 use quantic_l2_federada::{
-    codigo,
-    puente::{Deposito, Parametros, Puente},
+    MAX_REORG, codigo,
+    puente::{Deposito, Parametros, Publicacion, Puente, huella_lote},
 };
 use quantic_primitives::{Decodable, Encodable, Hash48, Transaction};
 use quantic_script::leaf::policy_key_hash;
@@ -558,7 +558,12 @@ fn carpeta_nueva(d: &Path) -> anyhow::Result<bool> {
 
 struct Interno {
     puente: Puente,
+    /// El puente antes del último lote: para firmar o seguir otra versión de ese lote
+    /// (`docs/l2/federada.md` § 11, salida D). `None` sin lotes.
+    anterior: Option<Puente>,
     firmados: Firmados,
+    /// Lotes de los que este miembro vio más de una versión publicada (en esta ejecución).
+    con_versiones: std::collections::BTreeSet<u64>,
 }
 
 /// Un miembro en marcha.
@@ -625,14 +630,32 @@ impl Miembro {
         if p.lote > sig {
             return Err(conflicto(json!({ "falta_desde": sig })));
         }
-        if p.lote < sig {
+        // Otra versión del último lote publicado (reemplazo por tarifa): se rehace sobre el
+        // puente de antes de ese lote.
+        let reemplazo = p.lote + 1 == sig;
+        if p.lote < sig && !reemplazo {
             return Err(conflicto(
                 json!({ "error": format!("el lote {} ya se publicó", p.lote) }),
             ));
         }
         let h = PorRpc(&self.rpc);
-        let prop = i
-            .puente
+        // Después de un lote con varias versiones, el siguiente espera a que sea firme: si no,
+        // una reorganización que confirme otra versión lo dejaría sin valor (§ 11, salida D).
+        if !reemplazo && sig > 0 && self.esperar_firme(&i, sig - 1, &h) {
+            return Err(conflicto(json!({ "error": format!(
+                "el lote {} tuvo más de una versión: no firmo el {sig} hasta que tenga más de \
+                 {MAX_REORG} confirmaciones",
+                sig - 1
+            ) })));
+        }
+        let base = if reemplazo {
+            i.anterior.clone().ok_or_else(|| {
+                conflicto(json!({ "error": "no tengo el estado anterior al lote" }))
+            })?
+        } else {
+            i.puente.clone()
+        };
+        let prop = base
             .proponer(txs, &barrer, &h, p.tasa)
             .map_err(|e| mala(format!("el lote no vale para mí: {e}")))?;
         if prop.lote.encabezado.numero != p.lote {
@@ -644,8 +667,16 @@ impl Miembro {
                 "la transacción de lote no es la que resulta del lote: no la firmo",
             ));
         }
-        let hash = sha3_384(&mia);
-        i.firmados.reservar(p.lote, hash).map_err(|e| match e {
+        let version = Version {
+            huella: huella_lote(p.lote, &prop.gasto.tx)
+                .ok_or_else(|| mala("la transacción de lote no tiene salidas"))?,
+            tx: sha3_384(&mia),
+            tarifa: prop
+                .gasto
+                .tarifa()
+                .ok_or_else(|| mala("la transacción de lote paga más de lo que gasta"))?,
+        };
+        i.firmados.reservar_version(p.lote, version).map_err(|e| match e {
             NoFirmo::Otro(m) => conflicto(json!({ "error": m })),
             NoFirmo::Disco(e) => Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
         })?;
@@ -654,7 +685,11 @@ impl Miembro {
             .firmar(&self.llave)
             .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         debug_assert_eq!(indice, self.indice);
-        eprintln!("lote {} firmado", p.lote);
+        if reemplazo {
+            eprintln!("lote {} firmado otra vez, con tarifa {}", p.lote, version.tarifa);
+        } else {
+            eprintln!("lote {} firmado", p.lote);
+        }
         Ok(json!(Firma {
             indice,
             partes: partes.iter().map(hex::encode).collect(),
@@ -679,18 +714,20 @@ impl Miembro {
         let mut i = self.interno.lock().await;
         let sig = Self::siguiente(&i);
         if n < sig {
-            // Ya la tengo: tiene que ser la misma.
+            // Ya la tengo: tiene que ser la misma, u otra versión del último lote.
             let guardada = self
                 .disco
                 .lote(n)
                 .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-            return if guardada.as_deref() == Some(&b[..]) {
-                Ok(json!({ "lote": n }))
-            } else {
-                Err(conflicto(
-                    json!({ "error": format!("ya tengo otro lote {n}") }),
-                ))
-            };
+            if guardada.as_deref() == Some(&b[..]) {
+                return Ok(json!({ "lote": n }));
+            }
+            if n + 1 == sig && conocida {
+                return self.otra_version(&mut i, n, guardada.as_deref(), &p);
+            }
+            return Err(conflicto(
+                json!({ "error": format!("ya tengo otro lote {n}") }),
+            ));
         }
         if n > sig {
             return Err(conflicto(json!({ "falta_desde": sig })));
@@ -708,8 +745,67 @@ impl Miembro {
         self.disco
             .guardar_lote(n, &p)
             .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
-        i.puente = nuevo;
+        i.anterior = Some(std::mem::replace(&mut i.puente, nuevo));
         eprintln!("lote {n} publicado y verificado");
+        Ok(json!({ "lote": n }))
+    }
+
+    /// ¿Hay que esperar a que el lote `n` sea firme antes de firmar el siguiente? Sí, si este
+    /// miembro firmó o vio más de una versión de `n` y la que sigue no tiene más de
+    /// `MAX_REORG` confirmaciones. El coordinador lo exige para todos (§ 11, salida D).
+    fn esperar_firme(&self, i: &Interno, n: u64, h: &PorRpc<'_>) -> bool {
+        use quantic_l2_federada::puente::Hechos;
+        if i.firmados.cuantas(n) <= 1 && !i.con_versiones.contains(&n) {
+            return false;
+        }
+        let txid = i.puente.vigente().0.txid;
+        h.confirmaciones(&txid).is_none_or(|c| c <= MAX_REORG)
+    }
+
+    /// Sigue otra versión `p` del último lote `n`, la que esté en la cadena o en la mempool de
+    /// su nodo: tiene que ser el mismo lote (misma huella) y no puede haber firmado ninguno
+    /// posterior. Se rehace el puente desde el de antes de `n` y se guarda en disco.
+    fn otra_version(
+        &self,
+        i: &mut Interno,
+        n: u64,
+        guardada: Option<&[u8]>,
+        p: &Publicacion,
+    ) -> Result<Value, Falla> {
+        let vieja = guardada
+            .and_then(|g| codigo::publicacion_de_bytes(g).ok())
+            .ok_or_else(|| conflicto(json!({ "error": format!("ya tengo otro lote {n}") })))?;
+        let misma = huella_lote(n, &vieja.tx).is_some()
+            && huella_lote(n, &vieja.tx) == huella_lote(n, &p.tx)
+            && vieja.lote.encabezado == p.lote.encabezado
+            && vieja.barridos == p.barridos;
+        if !misma {
+            return Err(conflicto(
+                json!({ "error": format!("ya tengo otro lote {n}") }),
+            ));
+        }
+        if let Some(d) = i.firmados.posterior(n) {
+            return Err(conflicto(json!({ "error": format!(
+                "ya firmé el lote {d}: no sigo otra versión del {n}"
+            ) })));
+        }
+        let h = PorRpc(&self.rpc);
+        let mut nuevo = i
+            .anterior
+            .clone()
+            .ok_or_else(|| conflicto(json!({ "error": "no tengo el estado anterior al lote" })))?;
+        nuevo
+            .reaplicar(p, &h)
+            .map_err(|e| mala(format!("la otra versión no vale para mí: {e}")))?;
+        self.disco
+            .reemplazar_lote(n, p)
+            .map_err(|e| Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+        i.puente = nuevo;
+        i.con_versiones.insert(n);
+        eprintln!(
+            "lote {n}: sigo otra versión, {}",
+            hex::encode(quantic_crypto::ids::txid(&p.tx).0)
+        );
         Ok(json!({ "lote": n }))
     }
 }
@@ -878,7 +974,9 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     // Antes de abrir el disco, que crea archivos en la carpeta.
     let nueva = carpeta_nueva(&m.datos)?;
     let disco = Disco::abrir(&m.datos)?;
+    let mut anterior = None;
     for p in disco.lotes()? {
+        anterior = Some(puente.clone());
         puente.reaplicar(&p, &h).with_context(|| {
             format!(
                 "el lote {} guardado no se puede volver a aplicar",
@@ -891,7 +989,7 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     eprintln!(
         "miembro {indice}: {} lotes cargados, {} firmas anotadas",
         puente.ultimo().map_or(0, |e| e.numero + 1),
-        firmados.mapa.len()
+        firmados.anotados()
     );
     let miembro = Arc::new(Miembro {
         rpc,
@@ -899,7 +997,12 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
         llave,
         indice,
         clave,
-        interno: Mutex::new(Interno { puente, firmados }),
+        interno: Mutex::new(Interno {
+            puente,
+            anterior,
+            firmados,
+            con_versiones: Default::default(),
+        }),
         turnos: Semaphore::new(A_LA_VEZ),
     });
     let app = Router::new()
