@@ -372,7 +372,9 @@ impl Firmados {
     }
 
     /// Decide si se puede firmar el lote `n` con la transacción `h`, **sin reemplazos** (el
-    /// formato de antes), y si es la primera vez lo anota y lo sincroniza antes de firmar.
+    /// formato de antes), y si es la primera vez lo anota y lo sincroniza antes de firmar. Ya
+    /// no se usa para firmar: queda para las pruebas del formato de antes.
+    #[cfg(test)]
     fn reservar(&mut self, n: u64, h: Hash48) -> Result<(), NoFirmo> {
         self.reservar_con(n, h, |f, b| {
             f.write_all(b)?;
@@ -506,6 +508,7 @@ impl Firmados {
             .map_err(NoFirmo::Disco)
     }
 
+    #[cfg(test)]
     fn reservar_con(
         &mut self,
         n: u64,
@@ -923,7 +926,7 @@ async fn estado(State(s): State<Servido>) -> Response {
         "indice": s.indice,
         "lote": i.puente.ultimo().map(|e| e.numero),
         "raiz_estado": hex::encode(i.puente.estado().raiz().0),
-        "firmados": i.firmados.mapa.len(),
+        "firmados": i.firmados.anotados(),
     });
     respuesta(StatusCode::OK, v.to_string().into_bytes(), None)
 }
@@ -1068,6 +1071,131 @@ mod tests {
         let h = hex::encode([1u8; 48]);
         std::fs::write(d.join(FIRMADOS), format!("0 {h}\n0 {h}\n")).unwrap();
         assert!(Firmados::abrir(&d, false, 0, false).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn version(huella: u8, tx: u8, tarifa: u64) -> Version {
+        Version {
+            huella: Hash48([huella; 48]),
+            tx: Hash48([tx; 48]),
+            tarifa,
+        }
+    }
+
+    #[test]
+    fn firmados_con_versiones_del_mismo_lote() {
+        let d = tmp("versiones");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        f.reservar_version(0, version(9, 1, 100)).unwrap();
+        // La misma versión, otra vez: sí (es idempotente) y no se anota dos veces.
+        f.reservar_version(0, version(9, 1, 100)).unwrap();
+        assert_eq!(f.cuantas(0), 1);
+        // Otra versión del mismo lote con más tarifa: sí.
+        f.reservar_version(0, version(9, 2, 150)).unwrap();
+        // Otra huella (otro lote con el mismo número): no.
+        assert!(f.reservar_version(0, version(8, 3, 900)).is_err());
+        // La misma tarifa o menos: no.
+        assert!(f.reservar_version(0, version(9, 3, 150)).is_err());
+        assert!(f.reservar_version(0, version(9, 3, 120)).is_err());
+        // Hasta MAX_VERSIONES.
+        f.reservar_version(0, version(9, 3, 200)).unwrap();
+        f.reservar_version(0, version(9, 4, 250)).unwrap();
+        assert_eq!(f.cuantas(0), MAX_VERSIONES);
+        let e = f.reservar_version(0, version(9, 5, 300)).err().unwrap();
+        assert!(matches!(e, NoFirmo::Otro(ref t) if t.contains("no firmo más")), "{e:?}");
+        // Las anteriores siguen valiendo (por si hay que volver a mandar la firma).
+        f.reservar_version(0, version(9, 1, 100)).unwrap();
+        // El formato de antes, para el mismo número: solo una de las ya firmadas.
+        f.reservar(0, Hash48([2; 48])).unwrap();
+        assert!(f.reservar(0, Hash48([7; 48])).is_err());
+        // Con el lote 1 firmado, ya no se firma otra versión del 0.
+        f.reservar_version(1, version(10, 11, 100)).unwrap();
+        let e = f.reservar_version(0, version(9, 6, 50)).err().unwrap();
+        assert!(matches!(e, NoFirmo::Otro(_)), "{e:?}");
+        // Al reabrir, todo sigue igual.
+        let mut f = Firmados::abrir(&d, false, 2, false).unwrap();
+        assert_eq!((f.cuantas(0), f.cuantas(1), f.anotados()), (MAX_VERSIONES, 1, 2));
+        assert!(f.reservar_version(0, version(9, 6, 999)).is_err());
+        assert!(f.reservar_version(1, version(12, 13, 999)).is_err());
+        f.reservar_version(1, version(10, 13, 101)).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn un_registro_de_antes_no_admite_reemplazos() {
+        let d = tmp("antes");
+        let h = hex::encode([1u8; 48]);
+        std::fs::write(d.join(FIRMADOS), format!("0 {h}\n")).unwrap();
+        let mut f = Firmados::abrir(&d, false, 1, false).unwrap();
+        // La misma transacción: sí. Otra, aunque diga ser del mismo lote: no.
+        f.reservar_version(0, version(9, 1, 100)).unwrap();
+        assert!(f.reservar_version(0, version(9, 2, 500)).is_err());
+        assert!(f.reservar_version(0, version(1, 3, 500)).is_err());
+        f.reservar_version(1, version(9, 4, 100)).unwrap();
+        // Y un número dudoso, tampoco.
+        let d2 = tmp("antes-dudoso");
+        std::fs::create_dir_all(&d2).unwrap();
+        let mut g = Firmados::abrir(&d2, false, 3, true).unwrap();
+        assert!(g.reservar_version(3, version(9, 1, 100)).is_err());
+        assert!(g.reservar_version(3, version(0, 0, 100)).is_err());
+        for x in [&d, &d2] {
+            let _ = std::fs::remove_dir_all(x);
+        }
+    }
+
+    #[test]
+    fn un_registro_con_versiones_mal_formado_no_arranca() {
+        let d = tmp("versiones-malas");
+        let (a, b, c) = (
+            hex::encode([1u8; 48]),
+            hex::encode([2u8; 48]),
+            hex::encode([3u8; 48]),
+        );
+        for malo in [
+            // Dos huellas para el mismo número.
+            format!("v 0 {a} {b} 10\nv 0 {c} {a} 20\n"),
+            // La misma versión dos veces.
+            format!("v 0 {a} {b} 10\nv 0 {a} {b} 20\n"),
+            // Con y sin versiones.
+            format!("0 {b}\nv 0 {a} {c} 20\n"),
+            format!("v 0 {a} {c} 20\n0 {b}\n"),
+            // Campos de menos, de más o mal escritos.
+            format!("v 0 {a} {b}\n"),
+            format!("v 0 {a} {b} 10 1\n"),
+            format!("v 0 {a} zz 10\n"),
+            format!("v x {a} {b} 10\n"),
+            format!("v 0 {a} {b} -1\n"),
+            // Más versiones que el tope.
+            (0..=MAX_VERSIONES)
+                .map(|i| format!("v 0 {a} {} {i}\n", hex::encode([10 + i as u8; 48])))
+                .collect(),
+        ] {
+            std::fs::write(d.join(FIRMADOS), &malo).unwrap();
+            assert!(Firmados::abrir(&d, false, 1, false).is_err(), "{malo}");
+        }
+        // Una versión cortada al final es una firma que no se llegó a dar: se descarta.
+        std::fs::write(d.join(FIRMADOS), format!("v 0 {a} {b} 10\nv 0 {a} {c}")).unwrap();
+        let mut f = Firmados::abrir(&d, false, 1, false).unwrap();
+        assert_eq!(f.cuantas(0), 1);
+        f.reservar_version(0, version(1, 3, 11)).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn una_version_a_medias_se_deshace() {
+        let d = tmp("version-a-medias");
+        let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
+        f.reservar_version(0, version(9, 1, 100)).unwrap();
+        let r = f.reservar_version_con(0, version(9, 2, 200), |a, b| {
+            a.write_all(&b[..b.len() / 2])?;
+            Err(std::io::Error::other("disco lleno"))
+        });
+        assert!(matches!(r, Err(NoFirmo::Disco(_))));
+        assert!(!f.roto);
+        assert_eq!(f.cuantas(0), 1);
+        f.reservar_version(0, version(9, 2, 200)).unwrap();
+        let f = Firmados::abrir(&d, false, 1, false).unwrap();
+        assert_eq!(f.cuantas(0), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
