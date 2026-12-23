@@ -33,6 +33,45 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
+  horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
+  hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
+  emisión, que no se pierda ninguna transacción aceptada por la L2 y que su estado coincida con
+  el reconstruido (`quantic-medicion l2-reconstruir`, nuevo). Registra memoria, disco y
+  descriptores. Tiene tope de tiempo y de disco, y una semilla para repetirla. El informe de la
+  primera corrida de 3 h está en `resistencia/resultados/`. Solo 127.0.0.1 y carpetas
+  temporales: no levanta ninguna red.
+- **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
+  `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
+  sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
+  una publicación sin la raíz, el margen de `T_d`, el retiro mínimo, las firmas de más o mal
+  formadas, la tarifa estimada, la reutilización de la propuesta guardada, un miembro
+  atrasado, la ventana de tasa en sus bordes, `/publicado` con otro lote del mismo número y el
+  tope del cuerpo del miembro. El documento explica por qué los demás no importan. Solo
+  pruebas: no cambia el código.
+- **L2: espejos de los lotes** (solo regtest; `docs/l2/servicio.md`, «Espejos»; D7). Nuevo
+  `quantic-l2-espejo`: sin llaves, copia cada lote de varias fuentes y lo verifica por su cuenta
+  antes de guardarlo (transacción en un bloque de su nodo y `Puente::reaplicar`). Lo sirve con el
+  mismo formato que el servicio. Detecta y anota a la fuente que miente: lote ilegible, de otro
+  número, que no se aplica, o distinto del verificado con ese número. Un fallo del disco o del
+  nodo propios no cuenta como mentira (`fallos_propios`): el lote se reintenta. Con el servicio
+  apagado, el
+  estado se reconstruye solo desde un espejo. Solo escucha y copia en loopback.
+- **L2: miembros separados** (solo regtest, llaves de PRUEBA; `docs/l2/servicio.md`, «Miembros
+  separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
+  conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,
+  retiros y la transacción completa, byte a byte). Nunca firma dos lotes con el mismo número,
+  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Si no puede leer
+  ese registro, si no es texto o si falta en una carpeta ya usada, no arranca. Para el último
+  caso, `--rehacer-firmados` lo crea con el lote siguiente marcado como dudoso, y ese lote no lo
+  firma nunca. Una anotación que falla se deshace; si no se puede deshacer, no firma nada más
+  hasta reiniciar. Avanza solo con
+  lotes que su nodo conoce, y los guarda y sirve todos (D7). Con `[[l2.miembros]]`, el servicio
+  no tiene llaves: pide las firmas, comprueba cada una con la llave pública del miembro
+  (`Gasto::comprobar_firma`, nuevo en `l2-federada`) y sin `k` válidas no publica nada. Los
+  mensajes entre los dos van autenticados con HMAC-SHA256 en los dos sentidos, con tope de
+  tamaño, tiempo y peticiones a la vez, y solo por loopback. Las reglas de `l2-federada` no
+  cambian.
 - **Borrador del programa de recompensas por fallos de seguridad** (`docs/recompensas.md`).
   **No está activo, no promete pagos y no está publicado en ninguna plataforma**; los montos quedan
   `PENDIENTE(usuario)`. Tiene alcance, cuatro niveles de gravedad con ejemplos de Quantic (robar
@@ -664,6 +703,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
+  (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
+  SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
+  de 45 aristas ni añadió una sola entrada al corpus. Ahora cada entrada se prueba también con
+  el tamaño y la suma correctos y tras el encabezado válido, y llega a las cubetas y las
+  cuentas. Las comprobaciones de antes siguen: la entrada tal cual se prueba igual.
 - **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
   punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
   el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su

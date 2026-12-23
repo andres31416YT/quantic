@@ -1,0 +1,985 @@
+//! Miembros separados (`quantic-l2-miembro`) contra un `quanticd` regtest efímero: cada miembro
+//! es un proceso con una sola llave de PRUEBA y su propio usuario RPC; el servicio solo junta
+//! firmas. Solo 127.0.0.1, carpetas temporales, todo se apaga al terminar.
+//!
+//! - Con 11 de 15 se publica, aunque haya miembros caídos, uno lento y otros que mandan firmas
+//!   malas o respuestas sin autenticar.
+//! - Con 10 no se publica nada; al volver el que faltaba, se publica el mismo lote.
+//! - Un coordinador malicioso (aquí, la prueba con la clave de un miembro) no consigue firma para
+//!   un lote inválido, para una transacción que no sale del lote, ni para dos lotes con el mismo
+//!   número, tampoco después de reiniciar al miembro. Y el miembro no avanza con un lote que su
+//!   nodo no conoce.
+//!
+//! Necesita `quanticd` ya compilado. Solo Unix: los secretos se leen de archivos 0600.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use quantic_cli::cartera::{self, Cartera};
+use quantic_consensus::ChainParams;
+use quantic_crypto::{hybrid, ids};
+use quantic_l2_federada::{
+    codigo,
+    puente::{Parametros, Puente},
+    tx::{Firmada, Tx, id_de},
+};
+use quantic_l2_servicio::{
+    METODOS, PorRpc, autenticacion as aut, llave_de_prueba,
+    miembro::{Firma, PideFirma},
+};
+use quantic_primitives::{Encodable, Hash48, OutPoint};
+use quantic_testkit::red::{INTENTOS_PUERTO, Nodo, dice_puerto_ocupado, puerto_libre};
+use quantic_wallet::address;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+const FRASE: &str = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo \
+                     zoo zoo zoo zoo vote";
+const CLAVE: &str = "PRUEBA-NO-USAR-clave-de-los-miembros-l2";
+const QTIC: u64 = 100_000_000;
+const T_R: u32 = 40;
+const T_D: u32 = 60;
+
+fn llave(n: u8) -> hybrid::SecretKey {
+    llave_de_prueba(&[n; 32]).unwrap()
+}
+
+fn id(n: u8) -> Hash48 {
+    id_de(&llave(n).public())
+}
+
+/// La llave del miembro con índice `i` es `llave(i + 1)`.
+fn params() -> Parametros {
+    Parametros {
+        federacion: (1..=15).map(|n| llave(n).public()).collect(),
+        k: 11,
+        consejo: (101..=107).map(|n| llave(n).public()).collect(),
+        k_consejo: 5,
+        t_r: T_R,
+        t_d: T_D,
+        c_dep: 30,
+        cuenta_tarifas: id(250),
+    }
+}
+
+/// Clave HMAC de PRUEBA que comparte el miembro `i` con el coordinador.
+fn clave(i: usize) -> Vec<u8> {
+    let mut c = b"PRUEBA-NO-USAR-hmac-".to_vec();
+    c.extend_from_slice(&[u8::try_from(i).unwrap(); 12]);
+    c
+}
+
+struct Proceso(Child);
+
+impl Drop for Proceso {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Carpeta(PathBuf);
+
+impl Carpeta {
+    fn new(nombre: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("miembros-l2-{nombre}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        privado(&d.join("clave-rpc"), CLAVE);
+        for i in 0..15 {
+            privado(
+                &d.join(format!("llave-{i}")),
+                &format!("{}\n", hex::encode([u8::try_from(i + 1).unwrap(); 32])),
+            );
+            privado(&d.join(format!("hmac-{i}")), &hex::encode(clave(i)));
+        }
+        let publicas = |r: std::ops::RangeInclusive<u8>| -> String {
+            r.map(|n| {
+                let pk = llave(n).public();
+                format!("{}{}\n", hex::encode(pk.schnorr), hex::encode(&pk.mldsa))
+            })
+            .collect()
+        };
+        std::fs::write(d.join("federacion"), publicas(1..=15)).unwrap();
+        std::fs::write(d.join("consejo"), publicas(101..=107)).unwrap();
+        Self(d)
+    }
+}
+
+impl Drop for Carpeta {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn privado(p: &Path, t: &str) {
+    std::fs::write(p, t).unwrap();
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+fn quanticd() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let q = exe.parent().unwrap().parent().unwrap().join("quanticd");
+    assert!(
+        q.exists(),
+        "falta {}: cargo build -p quantic-node",
+        q.display()
+    );
+    q
+}
+
+fn rpcauth(u: &str) -> String {
+    use hmac::{KeyInit, Mac};
+    let mut m = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"sal").unwrap();
+    m.update(CLAVE.as_bytes());
+    format!("{u}:sal${}", hex::encode(m.finalize().into_bytes()))
+}
+
+fn comun(d: &Path) -> String {
+    format!(
+        "federacion_llaves = '{d}/federacion'\nconsejo_llaves = '{d}/consejo'\n\
+         k = 11\nk_consejo = 5\nt_r = {T_R}\nt_d = {T_D}\ncuenta_tarifas = '{}'\n",
+        hex::encode(id(250).0),
+        d = d.display()
+    )
+}
+
+fn inicial_txt(o: &OutPoint) -> String {
+    format!("{}:{}", hex::encode(o.txid.0), o.vout)
+}
+
+/// Un proceso que atiende HTTP en loopback.
+struct Atiende {
+    p: Proceso,
+    url: String,
+    log: PathBuf,
+}
+
+/// Arranca `bin` con la configuración que da `cfg(puerto)` y espera a que responda `/estado`.
+async fn lanzar(bin: &str, dir: &Path, nombre: &str, cfg: impl Fn(u16) -> String) -> Atiende {
+    let http = cliente();
+    for _ in 0..INTENTOS_PUERTO {
+        let puerto = puerto_libre();
+        let ruta = dir.join(format!("{nombre}.toml"));
+        std::fs::write(&ruta, cfg(puerto)).unwrap();
+        let log = dir.join(format!("{nombre}.log"));
+        let salida = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap();
+        let hijo = Command::new(bin)
+            .arg("--config")
+            .arg(&ruta)
+            .stdout(salida.try_clone().unwrap())
+            .stderr(salida)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut a = Atiende {
+            p: Proceso(hijo),
+            url: format!("http://127.0.0.1:{puerto}"),
+            log,
+        };
+        let fin = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(Some(_)) = a.p.0.try_wait() {
+                let t = std::fs::read_to_string(&a.log).unwrap_or_default();
+                if dice_puerto_ocupado(&t) {
+                    break;
+                }
+                panic!("{nombre} terminó: {t}");
+            }
+            if http.get(format!("{}/estado", a.url)).send().await.is_ok() {
+                return a;
+            }
+            assert!(Instant::now() < fin, "{nombre} no respondió");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    panic!("sin puerto libre para {nombre}");
+}
+
+fn cliente() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .unwrap()
+}
+
+async fn miembro(dir: &Path, i: usize, rpc: u16, inicial: &OutPoint) -> Atiende {
+    let d = dir.display();
+    let ini = inicial_txt(inicial);
+    let comun = comun(dir);
+    lanzar(
+        env!("CARGO_BIN_EXE_quantic-l2-miembro"),
+        dir,
+        &format!("miembro-{i}"),
+        |p| {
+            format!(
+                "[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{p}'\n\
+                 rpc = 'http://127.0.0.1:{rpc}'\nrpc_usuario = 'm{i}'\n\
+                 rpc_contrasena_archivo = '{d}/clave-rpc'\n[miembro]\ndatos = '{d}/datos-{i}'\n\
+                 llave_archivo = '{d}/llave-{i}'\nclave_coordinador_archivo = '{d}/hmac-{i}'\n\
+                 {comun}puente_inicial = '{ini}'\n"
+            )
+        },
+    )
+    .await
+}
+
+async fn coordinador(dir: &Path, rpc: u16, inicial: &OutPoint, urls: &[String]) -> Atiende {
+    let d = dir.display();
+    let ini = inicial_txt(inicial);
+    let comun = comun(dir);
+    let miembros: String = urls
+        .iter()
+        .enumerate()
+        .map(|(i, u)| {
+            format!("[[l2.miembros]]\nurl = '{u}'\nindice = {i}\nclave_archivo = '{d}/hmac-{i}'\n")
+        })
+        .collect();
+    lanzar(
+        env!("CARGO_BIN_EXE_quantic-l2-servicio"),
+        dir,
+        "coordinador",
+        |p| {
+            format!(
+                "[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{p}'\n\
+                 rpc = 'http://127.0.0.1:{rpc}'\nrpc_usuario = 'l2'\n\
+                 rpc_contrasena_archivo = '{d}/clave-rpc'\n[l2]\ndatos = '{d}/datos'\n\
+                 {comun}puente_inicial = '{ini}'\n{miembros}"
+            )
+        },
+    )
+    .await
+}
+
+async fn get(url: &str) -> Value {
+    let r = cliente().get(url).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK, "{url}");
+    r.json().await.unwrap()
+}
+
+async fn post(url: &str, cuerpo: String) -> (StatusCode, Value) {
+    let r = cliente().post(url).body(cuerpo).send().await.unwrap();
+    let s = r.status();
+    (s, r.json().await.unwrap_or(Value::Null))
+}
+
+/// Una petición firmada con la clave del miembro `i`, como la haría un coordinador. Comprueba
+/// la autenticación de la respuesta.
+async fn pedir(url: &str, i: usize, ruta: &str, cuerpo: &[u8], hora: u64) -> (StatusCode, Value) {
+    let c = clave(i);
+    let cab = aut::pedido(&c, "POST", ruta, hora, cuerpo);
+    let r = cliente()
+        .post(format!("{url}{ruta}"))
+        .header(aut::CABECERA, &cab)
+        .body(cuerpo.to_vec())
+        .send()
+        .await
+        .unwrap();
+    let s = r.status();
+    let a = r
+        .headers()
+        .get(aut::CABECERA)
+        .map(|v| v.to_str().unwrap().to_string());
+    let b = r.bytes().await.unwrap();
+    if s != StatusCode::UNAUTHORIZED {
+        aut::comprobar_respuesta(
+            &c,
+            &aut::mac_de(&cab).unwrap(),
+            s.as_u16(),
+            &b,
+            a.as_deref(),
+        )
+        .unwrap();
+    }
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+fn ahora() -> u64 {
+    quantic_web::ahora()
+}
+
+/// Miembros falsos, en esta misma prueba: uno lento (responde después de que el coordinador
+/// deja de esperar), uno que firma mal y uno que responde sin la autenticación correcta.
+async fn falso(tipo: &'static str, indice: usize) -> (String, tokio::task::JoinHandle<()>) {
+    use axum::{Router, body::Bytes, http::HeaderMap, routing::post as rpost};
+    let escucha = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", escucha.local_addr().unwrap());
+    let app = Router::new().route(
+        "/firmar",
+        rpost(move |h: HeaderMap, b: Bytes| async move {
+            let c = clave(indice);
+            let mac = aut::mac_de(h[aut::CABECERA].to_str().unwrap()).unwrap();
+            let firma = Firma {
+                indice,
+                partes: vec![hex::encode([7u8; 64 + 4627 + 32 + 2592]); 2],
+            };
+            let cuerpo = serde_json::to_vec(&firma).unwrap();
+            let _ = b;
+            let autenticacion = match tipo {
+                "lento" => {
+                    tokio::time::sleep(Duration::from_secs(25)).await;
+                    aut::respuesta(&c, &mac, 200, &cuerpo)
+                }
+                "firma_mala" => aut::respuesta(&c, &mac, 200, &cuerpo),
+                _ => aut::respuesta(&clave(99), &mac, 200, &cuerpo),
+            };
+            ([(aut::CABECERA, autenticacion)], cuerpo)
+        }),
+    );
+    let h = tokio::spawn(async move {
+        let _ = axum::serve(escucha, app).await;
+    });
+    (url, h)
+}
+
+fn pago(de: u8, a: u8, monto: u64, nonce: u64, fed: &Hash48) -> Firmada {
+    let tx = Tx::Transferencia {
+        de: id(de),
+        a: id(a),
+        monto,
+        tarifa: 1_000,
+        nonce,
+    };
+    Firmada::firmar(tx, &llave(de), fed).unwrap()
+}
+
+fn hx(f: &Firmada) -> String {
+    hex::encode(codigo::firmada_a_bytes(f))
+}
+
+fn lineas(log: &Path, que: &str) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .matches(que)
+        .count()
+}
+
+/// Espera a que el miembro tenga publicado el lote `n`.
+async fn al_dia(url: &str, n: u64) {
+    let fin = Instant::now() + Duration::from_secs(30);
+    while get(&format!("{url}/estado")).await["lote"] != json!(n) {
+        assert!(Instant::now() < fin, "{url} no llegó al lote {n}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
+    let dir = Carpeta::new("todo");
+    let usuarios: Vec<String> = std::iter::once("l2".to_string())
+        .chain((0..15).map(|i| format!("m{i}")))
+        .collect();
+    let extra = format!(
+        "rpcauth = [{}]\nrpcwhitelist = [{}]\ntxindex = true\n",
+        usuarios
+            .iter()
+            .map(|u| format!("'{}'", rpcauth(u)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        usuarios
+            .iter()
+            .map(|u| format!("'{u}:{}'", METODOS.join(",")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let n = Nodo::arrancar_libre(&quanticd(), &dir.0, puerto_libre(), &extra).await;
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cartera = c;
+    n.minar(110, &minero).await;
+    let p = params();
+    let fed = p.id();
+    let mut pagar = async |compromiso: Hash48, monto: u64| {
+        let a = address::encode(ChainParams::regtest().hrp, &compromiso).unwrap();
+        let envio = cartera
+            .preparar_envio(&n.rpc, &a, monto, None)
+            .await
+            .unwrap();
+        cartera::enviar(&n.rpc, &envio).await.unwrap();
+        let vout = envio
+            .tx
+            .outputs
+            .iter()
+            .position(|o| o.commitment == compromiso && o.value.0 == monto)
+            .unwrap();
+        OutPoint {
+            txid: ids::txid(&envio.tx),
+            vout: u32::try_from(vout).unwrap(),
+        }
+    };
+    let inicial = pagar(p.compromiso_puente(), QTIC).await;
+    n.minar(1, &minero).await;
+
+    // Un miembro con dos llaves no arranca.
+    let dos = format!("{}\n{}\n", hex::encode([1u8; 32]), hex::encode([2u8; 32]));
+    privado(&dir.0.join("llave-dos"), &dos);
+    let cfg_dos = dir.0.join("dos.toml");
+    std::fs::write(
+        &cfg_dos,
+        format!(
+            "[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{}'\nrpc = 'http://127.0.0.1:{}'\n\
+             rpc_usuario = 'm0'\nrpc_contrasena_archivo = '{d}/clave-rpc'\n[miembro]\n\
+             datos = '{d}/datos-dos'\nllave_archivo = '{d}/llave-dos'\n\
+             clave_coordinador_archivo = '{d}/hmac-0'\n{}puente_inicial = '{}'\n",
+            puerto_libre(),
+            n.rpc_port,
+            comun(&dir.0),
+            inicial_txt(&inicial),
+            d = dir.0.display()
+        ),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_quantic-l2-miembro"))
+        .arg("--config")
+        .arg(&cfg_dos)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("exactamente una llave"));
+
+    // 11 miembros de verdad (0 a 10). El 11 está caído, el 12 es lento, el 13 firma mal y el
+    // 14 responde sin la autenticación correcta.
+    let mut reales = Vec::new();
+    for i in 0..11 {
+        reales.push(miembro(&dir.0, i, n.rpc_port, &inicial).await);
+    }
+    let caido = format!("http://127.0.0.1:{}", puerto_libre());
+    let (lento, _h1) = falso("lento", 12).await;
+    let (firma_mala, _h2) = falso("firma_mala", 13).await;
+    let (sin_aut, _h3) = falso("sin_aut", 14).await;
+    let mut urls: Vec<String> = reales.iter().map(|m| m.url.clone()).collect();
+    urls.extend([caido.clone(), lento, firma_mala, sin_aut]);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    // El coordinador no tiene llaves: no hay archivo de firmantes en su configuración.
+    let cfg = std::fs::read_to_string(dir.0.join("coordinador.toml")).unwrap();
+    assert!(!cfg.contains("firmantes_archivo") && !cfg.contains("llave-"));
+
+    // Depósito y barrido: lote 0, con 11 firmas válidas de 15.
+    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    n.minar(1, &minero).await;
+    let dep = json!({ "origen": inicial_txt(&origen), "cuenta": hex::encode(id(201).0) });
+    let (st, v) = post(&format!("{}/deposito", s.url), dep.to_string()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let t0 = Instant::now();
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    assert!(t0.elapsed() >= Duration::from_secs(19), "esperó al lento");
+    assert_eq!(lineas(&s.log, "miembro 13: firma inválida"), 1);
+    assert_eq!(
+        lineas(&s.log, "miembro 14: respuesta con autenticación inválida"),
+        1
+    );
+    assert!(lineas(&s.log, "miembro 11:") >= 1 && lineas(&s.log, "miembro 12:") >= 1);
+    n.minar(1, &minero).await;
+    for m in &reales {
+        al_dia(&m.url, 0).await;
+    }
+    // El depósito barrido sale de la lista al publicar (no espera al lote siguiente).
+    assert_eq!(get(&format!("{}/estado", s.url)).await["depositos"], 0);
+    // Ese depósito ya está barrido (y sin acreditar): registrarlo otra vez no vale.
+    let (st, v) = post(&format!("{}/deposito", s.url), dep.to_string()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("ya está registrado"),
+        "{v}"
+    );
+    // Cada miembro guarda y sirve el mismo lote que el coordinador (D7), con el mismo estado.
+    let e = get(&format!("{}/estado", s.url)).await;
+    let l0 = get(&format!("{}/lote/0", s.url)).await;
+    for m in &reales {
+        assert_eq!(get(&format!("{}/lote/0", m.url)).await["hex"], l0["hex"]);
+        assert_eq!(
+            get(&format!("{}/estado", m.url)).await["raiz_estado"],
+            e["raiz_estado"]
+        );
+    }
+
+    // Sin el lento, para no esperar 20 s en cada lote: se rearranca el coordinador con el 12
+    // caído también.
+    drop(s);
+    urls[12] = caido.clone();
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    n.minar(29, &minero).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
+    n.minar(1, &minero).await;
+    for m in &reales {
+        al_dia(&m.url, 1).await;
+    }
+
+    // Con 10 miembros no se publica nada.
+    let t1 = pago(201, 202, QTIC, 0, &fed);
+    assert_eq!(
+        post(&format!("{}/tx", s.url), hx(&t1)).await.0,
+        StatusCode::OK
+    );
+    let diez = reales.pop().unwrap();
+    drop(diez);
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
+    assert!(lineas(&s.log, "solo 10 firmas válidas") >= 1);
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(
+        (e["lote"].clone(), e["pendientes"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(n.rpc("getmempoolinfo", vec![]).await["size"], 0);
+    assert!(!dir.0.join("datos/lotes/00000002.bin").exists());
+
+    // Vuelve el miembro 10 (misma carpeta): se publica el lote 2, el mismo que se propuso,
+    // aunque entre tanto llegó otra transacción, que queda pendiente para el siguiente.
+    let propuesto = std::fs::read(dir.0.join("datos/propuesta.json")).unwrap();
+    let t1b = pago(201, 205, QTIC / 10, 1, &fed);
+    assert_eq!(
+        post(&format!("{}/tx", s.url), hx(&t1b)).await.0,
+        StatusCode::OK
+    );
+    reales.push(miembro(&dir.0, 10, n.rpc_port, &inicial).await);
+    urls[10] = reales[10].url.clone();
+    // Y entra el miembro 11, que no tiene ningún lote: responde que le faltan desde el 0, el
+    // coordinador se los manda (los verifica con su nodo) y después firma.
+    let atrasado = miembro(&dir.0, 11, n.rpc_port, &inicial).await;
+    assert_eq!(
+        get(&format!("{}/estado", atrasado.url)).await["lote"],
+        Value::Null
+    );
+    urls[11] = atrasado.url.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(2)), "{v}");
+    let pide: PideFirma = serde_json::from_slice(&propuesto).unwrap();
+    let pub2 = codigo::publicacion_de_bytes(
+        &std::fs::read(dir.0.join("datos/lotes/00000002.bin")).unwrap(),
+    )
+    .unwrap();
+    let mut sin_testigos = pub2.tx.clone();
+    for e in &mut sin_testigos.inputs {
+        e.witness = Default::default();
+    }
+    assert_eq!(pide.tx, hex::encode(sin_testigos.to_bytes()));
+    assert_eq!(pub2.lote.txs, vec![t1.clone()]);
+    assert!(!dir.0.join("datos/propuesta.json").exists());
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(
+        (e["pendientes"].clone(), e["depositos"].clone()),
+        (json!(1), json!(0))
+    );
+    n.minar(1, &minero).await;
+    for m in &reales {
+        al_dia(&m.url, 2).await;
+    }
+    al_dia(&atrasado.url, 2).await;
+    for dice in [
+        "lote 0 publicado y verificado",
+        "lote 1 publicado y verificado",
+        "lote 2 firmado",
+    ] {
+        assert_eq!(lineas(&atrasado.log, dice), 1, "{dice}");
+    }
+    assert_eq!(
+        get(&format!("{}/estado", atrasado.url)).await["raiz_estado"],
+        get(&format!("{}/estado", s.url)).await["raiz_estado"]
+    );
+    // Sale otra vez, para que en lo que sigue queden 11 miembros de verdad.
+    drop(atrasado);
+    urls[11] = caido.clone();
+
+    // Coordinador malicioso, con la clave del miembro 0. Arma sus propias propuestas para el
+    // lote 3 sobre el mismo estado.
+    let h = PorRpc(&n.rpc);
+    let mut propio = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
+    for k in 0..3 {
+        let b = std::fs::read(dir.0.join(format!("datos/lotes/{k:08}.bin"))).unwrap();
+        propio
+            .reaplicar(&codigo::publicacion_de_bytes(&b).unwrap(), &h)
+            .unwrap();
+    }
+    let tasa = Cartera::tasa_minima(&n.rpc).await.unwrap();
+    let pedido = |txs: Vec<Firmada>| {
+        let prop = propio.proponer(txs.clone(), &[], &h, tasa).unwrap();
+        (
+            PideFirma {
+                lote: 3,
+                tasa,
+                txs: txs.iter().map(hx).collect(),
+                barrer: vec![],
+                tx: hex::encode(prop.gasto.tx.to_bytes()),
+            },
+            prop,
+        )
+    };
+    let (pa, prop_a) = pedido(vec![pago(201, 203, QTIC / 10, 1, &fed)]);
+    let (pb, _) = pedido(vec![pago(201, 204, QTIC / 10, 1, &fed)]);
+    let m0 = reales[0].url.clone();
+    let cuerpo = |p: &PideFirma| serde_json::to_vec(p).unwrap();
+    let pk0 = llave(1).public();
+
+    // Sin autenticación, con otra clave o fuera de hora: 401.
+    let (st, _) = post(
+        &format!("{m0}/firmar"),
+        String::from_utf8(cuerpo(&pa)).unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        pedir(&m0, 1, "/firmar", &cuerpo(&pa), ahora()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        pedir(&m0, 0, "/firmar", &cuerpo(&pa), ahora() - 120)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Un lote inválido: una transacción sin saldo, o una con la firma de otro.
+    let sin_saldo = PideFirma {
+        txs: vec![hx(&pago(201, 203, 50 * QTIC, 1, &fed))],
+        ..pa.clone()
+    };
+    let mut ajena = pago(201, 203, QTIC / 10, 1, &fed);
+    ajena.firma = pago(203, 201, QTIC / 10, 0, &fed).firma;
+    let firma_ajena = PideFirma {
+        txs: vec![hx(&ajena)],
+        ..pa.clone()
+    };
+    for malo in [&sin_saldo, &firma_ajena] {
+        let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(malo), ahora()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("no vale para mí"),
+            "{v}"
+        );
+    }
+    // Una transacción que no es la que sale del lote, una tasa fuera de lo aceptado, o un
+    // número que no es el siguiente.
+    let otra_tx = PideFirma {
+        tx: pb.tx.clone(),
+        ..pa.clone()
+    };
+    let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&otra_tx), ahora()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("no la firmo"), "{v}");
+    for t in [tasa * 2 + 1, tasa * 3, tasa - 1] {
+        let fuera = PideFirma {
+            tasa: t,
+            ..pa.clone()
+        };
+        let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&fuera), ahora()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{t}: {v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .contains("fuera de lo aceptado"),
+            "{t}: {v}"
+        );
+    }
+    // Justo el doble de la mínima, sí (con el miembro 1, para no comprometer al 0).
+    let t_doble = pago(201, 203, QTIC / 10, 1, &fed);
+    let doble = propio
+        .proponer(vec![t_doble.clone()], &[], &h, tasa * 2)
+        .unwrap();
+    let p_doble = PideFirma {
+        tasa: tasa * 2,
+        txs: vec![hx(&t_doble)],
+        tx: hex::encode(doble.gasto.tx.to_bytes()),
+        ..pa.clone()
+    };
+    let (st, v) = pedir(&reales[1].url, 1, "/firmar", &cuerpo(&p_doble), ahora()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let f: Firma = serde_json::from_value(v).unwrap();
+    let partes = f.partes.iter().map(|p| hex::decode(p).unwrap()).collect();
+    doble
+        .gasto
+        .comprobar_firma(&llave(2).public(), &(f.indice, partes))
+        .unwrap();
+    for (lote, dice) in [(2, "ya se publicó"), (4, "falta_desde")] {
+        let (st, v) = pedir(
+            &m0,
+            0,
+            "/firmar",
+            &cuerpo(&PideFirma { lote, ..pa.clone() }),
+            ahora(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(v.to_string().contains(dice), "{v}");
+    }
+
+    // El lote A se firma (y la firma vale); el B, con el mismo número, no.
+    let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&pa), ahora()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let f: Firma = serde_json::from_value(v).unwrap();
+    let f = (
+        f.indice,
+        f.partes.iter().map(|p| hex::decode(p).unwrap()).collect(),
+    );
+    prop_a.gasto.comprobar_firma(&pk0, &f).unwrap();
+    let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&pb), ahora()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("no firmo dos"), "{v}");
+
+    // Tampoco después de reiniciarse.
+    let viejo = reales.remove(0);
+    drop(viejo);
+    let m0 = miembro(&dir.0, 0, n.rpc_port, &inicial).await;
+    let (st, v) = pedir(&m0.url, 0, "/firmar", &cuerpo(&pb), ahora()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert_eq!(get(&format!("{}/estado", m0.url)).await["firmados"], 4);
+    // El mismo A, sí: es la misma firma de antes.
+    assert_eq!(
+        pedir(&m0.url, 0, "/firmar", &cuerpo(&pa), ahora()).await.0,
+        StatusCode::OK
+    );
+
+    // No avanza con un lote que su nodo no conoce, aunque traiga las firmas de todos.
+    let firmas: Vec<_> = (1..=11)
+        .map(|k| prop_a.gasto.firmar(&llave(k)).unwrap())
+        .collect();
+    let tx = prop_a.gasto.completar(&firmas).unwrap();
+    let publicacion = prop_a.publicacion(tx);
+    let b = hex::encode(codigo::publicacion_a_bytes(&publicacion));
+    let (st, v) = pedir(&m0.url, 0, "/publicado", b.as_bytes(), ahora()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("no conoce"), "{v}");
+    assert_eq!(get(&format!("{}/estado", m0.url)).await["lote"], 2);
+    assert_eq!(
+        pedir(&m0.url, 0, "/publicado", b"zz", ahora()).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Un lote que ya tiene, otra vez: bien. Otro con ese número, o uno más adelante: no.
+    let b0 = std::fs::read(dir.0.join("datos/lotes/00000000.bin")).unwrap();
+    let (st, v) = pedir(
+        &m0.url,
+        0,
+        "/publicado",
+        hex::encode(&b0).as_bytes(),
+        ahora(),
+    )
+    .await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    let mut otro0 = codigo::publicacion_de_bytes(&b0).unwrap();
+    otro0.barridos.clear();
+    let otro0 = hex::encode(codigo::publicacion_a_bytes(&otro0));
+    let (st, v) = pedir(&m0.url, 0, "/publicado", otro0.as_bytes(), ahora()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("ya tengo otro lote 0"),
+        "{v}"
+    );
+    let mut futuro = publicacion.clone();
+    futuro.lote.encabezado.numero = 4;
+    let futuro = hex::encode(codigo::publicacion_a_bytes(&futuro));
+    let (st, v) = pedir(&m0.url, 0, "/publicado", futuro.as_bytes(), ahora()).await;
+    assert_eq!(
+        (st, v["falta_desde"].clone()),
+        (StatusCode::CONFLICT, json!(3)),
+        "{v}"
+    );
+    // El tope del cuerpo es de 24 MiB: con 2 MiB llega a la autenticación; con 25, no.
+    let r = cliente()
+        .post(format!("{}/firmar", m0.url))
+        .body(vec![b'a'; 2 << 20])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    let r = cliente()
+        .post(format!("{}/firmar", m0.url))
+        .body(vec![b'a'; 25 << 20])
+        .send()
+        .await;
+    assert!(r.is_err() || r.unwrap().status() == StatusCode::PAYLOAD_TOO_LARGE);
+
+    // Y el coordinador honesto, con el miembro 0 ya comprometido con A, no reúne 11 firmas
+    // para otro lote 3: no se publica nada.
+    drop(s);
+    urls[0] = m0.url.clone();
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    // (t1b sigue pendiente: el lote 3 del coordinador la lleva.)
+    assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 1);
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
+    assert!(lineas(&s.log, "miembro 0 no firma: 409") >= 1);
+    assert_eq!(get(&format!("{}/estado", s.url)).await["lote"], 2);
+    assert_eq!(n.rpc("getmempoolinfo", vec![]).await["size"], 0);
+}
+
+/// Con lotes ya firmes (más de 21 bloques encima), el coordinador los olvida de la memoria y,
+/// para poner al día a un miembro, los lee del disco por su número. Un miembro al que le falta
+/// uno y otro que empieza de cero se ponen al día y firman, y hacen falta para llegar a `k`. Si
+/// falta un lote en el disco, ese miembro no se da por puesto al día y no se publica nada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn miembros_atrasados_con_lotes_ya_olvidados() {
+    let dir = Carpeta::new("olvidados");
+    let usuarios: Vec<String> = std::iter::once("l2".to_string())
+        .chain((0..15).map(|i| format!("m{i}")))
+        .collect();
+    let extra = format!(
+        "rpcauth = [{}]\nrpcwhitelist = [{}]\ntxindex = true\n",
+        usuarios
+            .iter()
+            .map(|u| format!("'{}'", rpcauth(u)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        usuarios
+            .iter()
+            .map(|u| format!("'{u}:{}'", METODOS.join(",")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let n = Nodo::arrancar_libre(&quanticd(), &dir.0, puerto_libre(), &extra).await;
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cartera = c;
+    n.minar(110, &minero).await;
+    let p = params();
+    let fed = p.id();
+    let mut pagar = async |compromiso: Hash48, monto: u64| {
+        let a = address::encode(ChainParams::regtest().hrp, &compromiso).unwrap();
+        let envio = cartera
+            .preparar_envio(&n.rpc, &a, monto, None)
+            .await
+            .unwrap();
+        cartera::enviar(&n.rpc, &envio).await.unwrap();
+        let vout = envio
+            .tx
+            .outputs
+            .iter()
+            .position(|o| o.commitment == compromiso && o.value.0 == monto)
+            .unwrap();
+        OutPoint {
+            txid: ids::txid(&envio.tx),
+            vout: u32::try_from(vout).unwrap(),
+        }
+    };
+    let inicial = pagar(p.compromiso_puente(), QTIC).await;
+    n.minar(1, &minero).await;
+
+    // 12 miembros (0 a 11); el 12 todavía no existe.
+    let mut reales = Vec::new();
+    for i in 0..12 {
+        reales.push(Some(miembro(&dir.0, i, n.rpc_port, &inicial).await));
+    }
+    let caido = format!("http://127.0.0.1:{}", puerto_libre());
+    let mut urls: Vec<String> = reales
+        .iter()
+        .map(|m| m.as_ref().unwrap().url.clone())
+        .collect();
+    urls.push(caido.clone());
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+
+    // Lote 0 (barrido), con los 12.
+    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    n.minar(1, &minero).await;
+    let dep = json!({ "origen": inicial_txt(&origen), "cuenta": hex::encode(id(201).0) });
+    assert_eq!(
+        post(&format!("{}/deposito", s.url), dep.to_string())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    n.minar(1, &minero).await;
+    for m in reales.iter().flatten() {
+        al_dia(&m.url, 0).await;
+    }
+
+    // Lote 1 (crédito), sin el 11: se lo pierde.
+    reales[11] = None;
+    urls[11] = caido.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    n.minar(29, &minero).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
+    n.minar(1, &minero).await;
+    for m in reales.iter().flatten() {
+        al_dia(&m.url, 1).await;
+    }
+
+    // 21 bloques más: los dos lotes son firmes y, al arrancar, el coordinador los olvida.
+    n.minar(21, &minero).await;
+    // Vuelve el 11 (con el lote 0) y entra el 12, de cero. Se van el 9 y el 10: sin el 11 y
+    // el 12 no hay 11 firmas.
+    for j in [9, 10] {
+        reales[j] = None;
+        urls[j] = caido.clone();
+    }
+    let once = miembro(&dir.0, 11, n.rpc_port, &inicial).await;
+    let doce = miembro(&dir.0, 12, n.rpc_port, &inicial).await;
+    assert_eq!(get(&format!("{}/estado", once.url)).await["lote"], 0);
+    assert_eq!(
+        get(&format!("{}/estado", doce.url)).await["lote"],
+        Value::Null
+    );
+    urls[11] = once.url.clone();
+    urls[12] = doce.url.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(
+        (e["lote"].clone(), e["lotes_en_vuelo"].clone()),
+        (json!(1), json!(0)),
+        "{e}"
+    );
+    let t = pago(201, 202, QTIC, 0, &fed);
+    assert_eq!(
+        post(&format!("{}/tx", s.url), hx(&t)).await.0,
+        StatusCode::OK
+    );
+
+    // Falta el lote 0 en el disco del coordinador: el 12 no se da por puesto al día y no se
+    // publica nada.
+    let lotes = dir.0.join("datos/lotes");
+    std::fs::rename(lotes.join("00000000.bin"), dir.0.join("lote-0-apartado")).unwrap();
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
+    assert!(!lotes.join("00000002.bin").exists());
+    assert_eq!(lineas(&s.log, "falta el lote 0 en el disco"), 1);
+    assert_eq!(
+        get(&format!("{}/estado", doce.url)).await["lote"],
+        Value::Null
+    );
+    assert_eq!(lineas(&doce.log, "firmado"), 0);
+    // El 11, que solo necesitaba el lote 1, sí se puso al día y firmó.
+    assert_eq!(lineas(&once.log, "lote 2 firmado"), 1);
+
+    // Con el lote de vuelta: los dos se ponen al día, firman y se publica el lote 2.
+    std::fs::rename(dir.0.join("lote-0-apartado"), lotes.join("00000000.bin")).unwrap();
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(2)), "{v}");
+    for dice in [
+        "lote 0 publicado y verificado",
+        "lote 1 publicado y verificado",
+        "lote 2 firmado",
+    ] {
+        assert_eq!(lineas(&doce.log, dice), 1, "{dice}");
+    }
+    assert_eq!(lineas(&once.log, "lote 1 publicado y verificado"), 1);
+    n.minar(1, &minero).await;
+    al_dia(&once.url, 2).await;
+    al_dia(&doce.url, 2).await;
+    let raiz = get(&format!("{}/estado", s.url)).await["raiz_estado"].clone();
+    for m in reales.iter().flatten().chain([&once, &doce]) {
+        al_dia(&m.url, 2).await;
+        assert_eq!(get(&format!("{}/estado", m.url)).await["raiz_estado"], raiz);
+    }
+}

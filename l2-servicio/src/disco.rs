@@ -37,6 +37,8 @@ use quantic_primitives::{Hash48, OutPoint};
 
 /// Tope de un archivo que se lee: nada de lo que guarda el servicio se acerca a esto.
 const MAX_ARCHIVO: u64 = 64 * 1024 * 1024;
+/// Propuesta de lote que espera firmas (con miembros separados).
+const PROPUESTA: &str = "propuesta.json";
 /// Registro de pendientes.
 const REGISTRO: &str = "pendientes.reg";
 /// El archivo de pendientes de antes, que se reescribía entero.
@@ -446,6 +448,24 @@ impl Disco {
         r.with_context(|| format!("no se pudo guardar en {REGISTRO}"))
     }
 
+    /// La propuesta de lote que espera firmas de los miembros, si hay.
+    pub fn propuesta(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        leer(&self.dir.join(PROPUESTA))
+    }
+
+    /// Guarda la propuesta de lote que se va a pedir firmar.
+    pub fn guardar_propuesta(&self, b: &[u8]) -> anyhow::Result<()> {
+        escribir(&self.dir.join(PROPUESTA), b)
+    }
+
+    /// Borra la propuesta: ya se publicó, o ya no corresponde.
+    pub fn borrar_propuesta(&self) -> anyhow::Result<()> {
+        match fs::remove_file(self.dir.join(PROPUESTA)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// Depósitos registrados sin barrer.
     pub fn depositos(&self) -> anyhow::Result<Vec<Deposito>> {
         let Some(b) = leer(&self.dir.join("depositos.bin"))? else {
@@ -482,6 +502,46 @@ mod tests {
         let d = std::env::temp_dir().join(format!("l2-disco-{n}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         Tmp(d)
+    }
+
+    #[test]
+    fn propuesta_ida_y_vuelta_y_borrar_dos_veces() {
+        let t = tmp("prop");
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(d.propuesta().unwrap(), None);
+        // Borrar sin que exista no es un error (ya se publicó o no hubo).
+        d.borrar_propuesta().unwrap();
+        d.guardar_propuesta(b"{\"lote\":3}").unwrap();
+        assert_eq!(
+            d.propuesta().unwrap().as_deref(),
+            Some(&b"{\"lote\":3}"[..])
+        );
+        d.borrar_propuesta().unwrap();
+        assert_eq!(d.propuesta().unwrap(), None);
+        d.borrar_propuesta().unwrap();
+    }
+
+    #[test]
+    fn un_registro_sano_no_deja_copia_de_descarte() {
+        let t = tmp("sano");
+        let d = Disco::abrir(&t.0).unwrap();
+        for n in 0..3 {
+            d.anadir_pendiente(&pendiente(n)).unwrap();
+        }
+        drop(d);
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(d.pendientes().unwrap().len(), 3);
+        let copias = fs::read_dir(&t.0)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("descartado")
+            })
+            .count();
+        assert_eq!(copias, 0);
     }
 
     #[test]
