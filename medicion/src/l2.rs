@@ -391,6 +391,38 @@ pub fn costo(archivo: &Path) -> anyhow::Result<Value> {
     }))
 }
 
+/// Reconstruye el estado desde las publicaciones `0.hex`, `1.hex`… de `lotes`, comprobando
+/// cada una contra el nodo (todo salvo las 21 confirmaciones de la última).
+pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str) -> anyhow::Result<Value> {
+    let o = quantic_l2_servicio::outpoint(inicial).context("--puente-inicial: txid:vout")?;
+    let mut p = quantic_l2_federada::puente::Puente::nuevo(
+        params()?,
+        ChainParams::regtest(),
+        (o, PUENTE_INICIAL),
+    )?;
+    let h = quantic_l2_servicio::PorRpc(r);
+    let mut txids = Vec::new();
+    let mut n = 0u64;
+    loop {
+        let ruta = lotes.join(format!("{n}.hex"));
+        let Ok(t) = std::fs::read_to_string(&ruta) else {
+            break;
+        };
+        let b = hex::decode(t.trim()).with_context(|| format!("{}", ruta.display()))?;
+        let publ = quantic_l2_federada::codigo::publicacion_de_bytes(&b)
+            .map_err(|_| anyhow::anyhow!("{}: publicación mal formada", ruta.display()))?;
+        p.reaplicar(&publ, &h)
+            .map_err(|e| anyhow::anyhow!("lote {n}: {e}"))?;
+        txids.extend(publ.lote.txs.iter().map(|t| hex::encode(t.txid().0)));
+        n += 1;
+    }
+    Ok(json!({
+        "lotes": n,
+        "raiz_estado": hex::encode(p.estado().raiz().0),
+        "txids": txids,
+    }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {

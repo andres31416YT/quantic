@@ -210,6 +210,10 @@ mod tests {
         let k = [7u8; 32];
         let c = pedido(&k, "POST", "/firmar", 1000, b"cuerpo");
         let m = comprobar_pedido(&k, "POST", "/firmar", b"cuerpo", Some(&c), 1030).unwrap();
+        // Justo en el borde de la ventana, sí.
+        for ahora in [1000 + VENTANA_S, 1000 - VENTANA_S] {
+            comprobar_pedido(&k, "POST", "/firmar", b"cuerpo", Some(&c), ahora).unwrap();
+        }
         assert_eq!(Some(m.clone()), mac_de(&c));
         // Otra clave, otro cuerpo, otra ruta, otro método, fuera de hora o sin cabecera: no.
         for (clave, metodo, ruta, cuerpo, ahora) in [
