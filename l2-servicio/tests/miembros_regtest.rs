@@ -528,8 +528,14 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     assert_eq!(n.rpc("getmempoolinfo", vec![]).await["size"], 0);
     assert!(!dir.0.join("datos/lotes/00000002.bin").exists());
 
-    // Vuelve el miembro 10 (misma carpeta): se publica el lote 2, el mismo que se propuso.
+    // Vuelve el miembro 10 (misma carpeta): se publica el lote 2, el mismo que se propuso,
+    // aunque entre tanto llegó otra transacción, que queda pendiente para el siguiente.
     let propuesto = std::fs::read(dir.0.join("datos/propuesta.json")).unwrap();
+    let t1b = pago(201, 205, QTIC / 10, 1, &fed);
+    assert_eq!(
+        post(&format!("{}/tx", s.url), hx(&t1b)).await.0,
+        StatusCode::OK
+    );
     reales.push(miembro(&dir.0, 10, n.rpc_port, &inicial).await);
     urls[10] = reales[10].url.clone();
     // Y entra el miembro 11, que no tiene ningún lote: responde que le faltan desde el 0, el
@@ -554,7 +560,13 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
         e.witness = Default::default();
     }
     assert_eq!(pide.tx, hex::encode(sin_testigos.to_bytes()));
+    assert_eq!(pub2.lote.txs, vec![t1.clone()]);
     assert!(!dir.0.join("datos/propuesta.json").exists());
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(
+        (e["pendientes"].clone(), e["depositos"].clone()),
+        (json!(1), json!(0))
+    );
     n.minar(1, &minero).await;
     for m in &reales {
         al_dia(&m.url, 2).await;
@@ -651,14 +663,40 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&otra_tx), ahora()).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"].as_str().unwrap().contains("no la firmo"), "{v}");
-    let cara = PideFirma {
-        tasa: tasa * 3,
+    for t in [tasa * 2 + 1, tasa * 3, tasa - 1] {
+        let fuera = PideFirma {
+            tasa: t,
+            ..pa.clone()
+        };
+        let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&fuera), ahora()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{t}: {v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .contains("fuera de lo aceptado"),
+            "{t}: {v}"
+        );
+    }
+    // Justo el doble de la mínima, sí (con el miembro 1, para no comprometer al 0).
+    let t_doble = pago(201, 203, QTIC / 10, 1, &fed);
+    let doble = propio
+        .proponer(vec![t_doble.clone()], &[], &h, tasa * 2)
+        .unwrap();
+    let p_doble = PideFirma {
+        tasa: tasa * 2,
+        txs: vec![hx(&t_doble)],
+        tx: hex::encode(doble.gasto.tx.to_bytes()),
         ..pa.clone()
     };
-    assert_eq!(
-        pedir(&m0, 0, "/firmar", &cuerpo(&cara), ahora()).await.0,
-        StatusCode::BAD_REQUEST
-    );
+    let (st, v) = pedir(&reales[1].url, 1, "/firmar", &cuerpo(&p_doble), ahora()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let f: Firma = serde_json::from_value(v).unwrap();
+    let partes = f.partes.iter().map(|p| hex::decode(p).unwrap()).collect();
+    doble
+        .gasto
+        .comprobar_firma(&llave(2).public(), &(f.indice, partes))
+        .unwrap();
     for (lote, dice) in [(2, "ya se publicó"), (4, "falta_desde")] {
         let (st, v) = pedir(
             &m0,
@@ -713,17 +751,60 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
         pedir(&m0.url, 0, "/publicado", b"zz", ahora()).await.0,
         StatusCode::BAD_REQUEST
     );
+    // Un lote que ya tiene, otra vez: bien. Otro con ese número, o uno más adelante: no.
+    let b0 = std::fs::read(dir.0.join("datos/lotes/00000000.bin")).unwrap();
+    let (st, v) = pedir(
+        &m0.url,
+        0,
+        "/publicado",
+        hex::encode(&b0).as_bytes(),
+        ahora(),
+    )
+    .await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    let mut otro0 = codigo::publicacion_de_bytes(&b0).unwrap();
+    otro0.barridos.clear();
+    let otro0 = hex::encode(codigo::publicacion_a_bytes(&otro0));
+    let (st, v) = pedir(&m0.url, 0, "/publicado", otro0.as_bytes(), ahora()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("ya tengo otro lote 0"),
+        "{v}"
+    );
+    let mut futuro = publicacion.clone();
+    futuro.lote.encabezado.numero = 4;
+    let futuro = hex::encode(codigo::publicacion_a_bytes(&futuro));
+    let (st, v) = pedir(&m0.url, 0, "/publicado", futuro.as_bytes(), ahora()).await;
+    assert_eq!(
+        (st, v["falta_desde"].clone()),
+        (StatusCode::CONFLICT, json!(3)),
+        "{v}"
+    );
+    // El tope del cuerpo es de 24 MiB: con 2 MiB llega a la autenticación; con 25, no.
+    let r = cliente()
+        .post(format!("{}/firmar", m0.url))
+        .body(vec![b'a'; 2 << 20])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    let r = cliente()
+        .post(format!("{}/firmar", m0.url))
+        .body(vec![b'a'; 25 << 20])
+        .send()
+        .await;
+    assert!(r.is_err() || r.unwrap().status() == StatusCode::PAYLOAD_TOO_LARGE);
 
     // Y el coordinador honesto, con el miembro 0 ya comprometido con A, no reúne 11 firmas
     // para otro lote 3: no se publica nada.
     drop(s);
     urls[0] = m0.url.clone();
     let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
-    let t2 = pago(201, 205, QTIC / 10, 1, &fed);
-    assert_eq!(
-        post(&format!("{}/tx", s.url), hx(&t2)).await.0,
-        StatusCode::OK
-    );
+    // (t1b sigue pendiente: el lote 3 del coordinador la lleva.)
+    assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 1);
     let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
     assert!(lineas(&s.log, "miembro 0 no firma: 409") >= 1);

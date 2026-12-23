@@ -499,7 +499,12 @@ mod tests {
                 "puente_inicial = \"PENDIENTE(usuario)\"",
                 &format!("puente_inicial = \"{}:0\"", "cd".repeat(48)),
             );
-        ConfigEspejo::de_texto(&t).unwrap();
+        assert_eq!(ConfigEspejo::de_texto(&t).unwrap().e.cada_s, 10);
+        // Sin cada_s, 10 s; con 0, no arranca.
+        let sin = t.replace("cada_s = 10\n", "");
+        assert_eq!(ConfigEspejo::de_texto(&sin).unwrap().e.cada_s, 10);
+        let cero = t.replace("cada_s = 10\n", "cada_s = 0\n");
+        assert!(ConfigEspejo::de_texto(&cero).is_err());
         assert!(ConfigEspejo::de_texto(ej).is_err());
     }
 }
