@@ -413,6 +413,7 @@ pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str, valor: u64) -> anyhow::
         quantic_l2_federada::puente::Puente::nuevo(params()?, ChainParams::regtest(), (o, valor))?;
     let h = quantic_l2_servicio::PorRpc(r);
     let mut txids = Vec::new();
+    let mut txids_lote = Vec::new();
     let mut n = 0u64;
     loop {
         let ruta = lotes.join(format!("{n}.hex"));
@@ -425,12 +426,15 @@ pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str, valor: u64) -> anyhow::
         p.reaplicar(&publ, &h)
             .map_err(|e| anyhow::anyhow!("lote {n}: {e}"))?;
         txids.extend(publ.lote.txs.iter().map(|t| hex::encode(t.txid().0)));
+        txids_lote.push(hex::encode(ids::txid(&publ.tx).0));
         n += 1;
     }
     Ok(json!({
         "lotes": n,
         "raiz_estado": hex::encode(p.estado().raiz().0),
         "txids": txids,
+        // La transacción de la cadena base de cada lote, en orden.
+        "txids_lote": txids_lote,
     }))
 }
 

@@ -339,6 +339,8 @@ class Federada(r.Prueba):
     # -- chequeos
     def chequear_l2(self, final: bool) -> dict:
         res = super().chequear_l2(final)
+        if final:
+            res.update(self.tamanos_lote())
         res.update(self.chequear_firmas())
         res.update(self.chequear_espejos())
         try:
@@ -351,6 +353,20 @@ class Federada(r.Prueba):
         except Exception as ex:  # noqa: BLE001
             self.fallo(f"no se pudo leer el estado del coordinador: {ex}")
         return res
+
+    def tamanos_lote(self) -> dict:
+        """vsize de la transacción de cada lote publicado, para el peor caso de la tarifa."""
+        tam = []
+        for t in getattr(self, "txids_lote", []):
+            try:
+                tam.append(int(self.nodos[0].llamar("getrawtransaction", t, True)["vsize"]))
+            except Exception:  # noqa: BLE001
+                pass
+        if not tam:
+            return {}
+        tam.sort()
+        return {"lote_vsize_min": tam[0], "lote_vsize_mediana": tam[len(tam) // 2],
+                "lote_vsize_max": tam[-1], "lote_vsize_n": len(tam)}
 
     def chequear_firmas(self) -> dict:
         """Una sola huella (o un solo hash, en líneas de antes) por número, en todos los

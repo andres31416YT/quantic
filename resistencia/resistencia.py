@@ -637,6 +637,7 @@ class Prueba:
         if perdidas:
             self.fallo(f"L2: {perdidas} transacciones aceptadas que no están ni en un lote ni "
                        f"pendientes ({len(faltan)} sin lote, {e['pendientes']} pendientes)")
+        self.txids_lote = rec.get("txids_lote", [])
         return {"l2_lote": e["lote"], "l2_aceptadas": len(self.aceptadas),
                 "l2_incluidas": len(incluidas), "l2_pendientes": e["pendientes"],
                 "l2_perdidas": perdidas, "l2_raiz_ok": raiz_ok}
