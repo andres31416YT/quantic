@@ -1311,7 +1311,7 @@ mod tests {
     fn el_margen_de_td_se_cumple_justo() {
         // Con T_d = 60 y C_dep = 30 hace falta T_d − confirmaciones ≥ 30 + 20 + 1.
         let (puente, d, h) = con_deposito(10 * QTIC);
-        let margen = 30 + u32::from(MAX_REORG) + 1;
+        let margen = 30 + MAX_REORG + 1;
         let con = |confs: u32| Fija {
             salida: h.salida.clone(),
             confs,
