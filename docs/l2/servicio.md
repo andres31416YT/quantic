@@ -134,14 +134,34 @@ mismo verificó) y su nodo:
 - firma solo si esa transacción es **byte a byte** la que le mandaron, el número es el siguiente
   al último que verificó y la tasa está entre la mínima de su nodo y el doble.
 
-Nunca firma dos lotes distintos con el mismo número. Anota cada firma (número y hash de la
-transacción) en `firmados.reg` y la sincroniza antes de darla, así que tampoco lo hace después de
-reiniciarse. Si el corte llega a mitad de una línea, esa firma no se había dado y la línea se
-descarta. Cualquier otra duda sobre el registro detiene al miembro, en lugar de tomarse como
-«no firmé nada»:
-- **Al arrancar.** No arranca si no puede leer `firmados.reg` (permisos o disco), si el archivo
-  no es texto o si tiene una línea dañada en medio. Que no exista solo vale en una carpeta nueva:
-  entonces lo crea vacío y sincronizado antes de nada.
+Nunca firma dos lotes distintos con el mismo número. Anota cada firma en `firmados.reg` y la
+sincroniza antes de darla, así que tampoco lo hace después de reiniciarse.
+
+Cada línea es `n hash suma` (una firma de una sola transacción, o un número dudoso) o
+`v n huella hash tarifa suma` (una versión de un lote, con el reemplazo por tarifa de
+`docs/l2/federada.md` § 11). La suma son 16 bytes de SHA3-384 etiquetado sobre todos los campos,
+el número incluido, y la suma de la línea anterior. Cada clase de línea tiene su etiqueta. Así, un dígito cambiado en el número (que dejaría firmar otra vez ese lote),
+un byte cambiado en cualquier otra parte o una línea quitada del medio se notan al arrancar.
+
+Si el corte llega a mitad de una línea, esa firma no se había dado, y la línea se descarta.
+Cualquier otra duda sobre el registro detiene al miembro, en lugar de tomarse como «no firmé
+nada»:
+- **Al arrancar.** No arranca:
+  - si no puede leer `firmados.reg` (permisos o disco), o si el archivo no es texto;
+  - si una línea completa está mal formada o su suma no cuadra, también si es la última;
+  - si la última línea no está terminada y no es el comienzo de una línea bien formada (por
+    ejemplo, si su salto se cambió por otro byte). Una línea entera y buena a la que solo le
+    falta el salto se da por anotada.
+
+  Que no exista solo vale en una carpeta nueva: entonces lo crea vacío y sincronizado antes de
+  nada.
+- **Registros del formato anterior** (`n hash` o `v n huella hash tarifa`, sin suma): el miembro no arranca, porque en esas
+  líneas un dígito cambiado no se nota. El operador revisa el registro (cada número tiene que ser
+  el de un lote que ese miembro firmó) y lo convierte una vez con
+  `quantic-l2-miembro --config … --migrar-firmados`. La conversión bloquea la carpeta, así que no
+  corre con el miembro en marcha. Guarda el original en `firmados.reg.sin-suma` y termina sin
+  atender. Solo convierte un archivo que sea entero del formato anterior y que, ya convertido,
+  pase las mismas comprobaciones que al arrancar. Si no, no toca nada.
 - **Si falta en una carpeta ya usada**, el miembro pudo haber firmado el lote siguiente al
   último que guardó sin verlo publicado, y no arranca. La salida es explícita:
   `quantic-l2-miembro --rehacer-firmados` crea el registro con ese número marcado como

@@ -210,8 +210,204 @@ struct Firmados {
     /// hash de su transacción y su tarifa, en el orden en que se firmaron. Un número está en
     /// `mapa` o aquí, nunca en los dos.
     versiones: BTreeMap<u64, (Hash48, Vec<(Hash48, u64)>)>,
+    /// Suma de comprobación de la última línea (ceros si no hay ninguna).
+    cadena: [u8; MARCA_BYTES],
     /// Una anotación falló y no se pudo deshacer: no se firma nada más hasta reiniciar.
     roto: bool,
+}
+
+/// Bytes de la suma de comprobación de cada línea de `firmados.reg`.
+const MARCA_BYTES: usize = 16;
+
+/// Largo en hexadecimal de la suma de una línea de `firmados.reg`.
+const SUMA_HEX: usize = 2 * MARCA_BYTES;
+
+/// Una línea de `firmados.reg`, sin su suma.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Linea {
+    /// `n hash suma`: una firma de una sola transacción (o un número dudoso).
+    Simple(u64, Hash48),
+    /// `v n huella hash tarifa suma`: una versión de un lote.
+    Version(u64, Version),
+}
+
+impl Linea {
+    /// Suma de comprobación: 16 bytes de SHA3-384 etiquetado sobre la suma de la línea
+    /// anterior y todos los campos, también el número. Cada clase de línea tiene su etiqueta,
+    /// así que una no puede pasar por la otra. Cambiar un byte de cualquier línea, o quitar una
+    /// que no sea la última, se nota al abrir.
+    fn suma(&self, anterior: &[u8; MARCA_BYTES]) -> [u8; MARCA_BYTES] {
+        let mut b = Vec::with_capacity(32 + MARCA_BYTES + 8 + 48 * 2 + 8);
+        match self {
+            Linea::Simple(n, h) => {
+                b.extend_from_slice(b"QTC-L2-FIRMADOS-MARCA-v1");
+                b.extend_from_slice(anterior);
+                b.extend_from_slice(&n.to_le_bytes());
+                b.extend_from_slice(&h.0);
+            }
+            Linea::Version(n, v) => {
+                b.extend_from_slice(b"QTC-L2-FIRMADOS-VERSION-v1");
+                b.extend_from_slice(anterior);
+                b.extend_from_slice(&n.to_le_bytes());
+                b.extend_from_slice(&v.huella.0);
+                b.extend_from_slice(&v.tx.0);
+                b.extend_from_slice(&v.tarifa.to_le_bytes());
+            }
+        }
+        let d = sha3_384(&b);
+        let mut m = [0; MARCA_BYTES];
+        m.copy_from_slice(&d.0[..MARCA_BYTES]);
+        m
+    }
+
+    /// Los campos, sin la suma.
+    fn campos(&self) -> String {
+        match self {
+            Linea::Simple(n, h) => format!("{n} {}", hex::encode(h.0)),
+            Linea::Version(n, v) => format!(
+                "v {n} {} {} {}",
+                hex::encode(v.huella.0),
+                hex::encode(v.tx.0),
+                v.tarifa
+            ),
+        }
+    }
+
+    /// La línea completa, con su suma y el salto.
+    fn texto(&self, anterior: &[u8; MARCA_BYTES]) -> String {
+        format!("{} {}\n", self.campos(), hex::encode(self.suma(anterior)))
+    }
+
+    /// Lee los campos de una línea sin suma, solo en forma canónica.
+    fn de_campos(l: &str) -> Option<Self> {
+        let c: Vec<&str> = l.split(' ').collect();
+        let numero = |s: &str| s.parse::<u64>().ok().filter(|v| v.to_string() == s);
+        let hash = |s: &str| h48(s).filter(|x| hex::encode(x.0) == s);
+        match c.as_slice() {
+            [n, h] => Some(Linea::Simple(numero(n)?, hash(h)?)),
+            ["v", n, huella, tx, tarifa] => Some(Linea::Version(
+                numero(n)?,
+                Version {
+                    huella: hash(huella)?,
+                    tx: hash(tx)?,
+                    tarifa: numero(tarifa)?,
+                },
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Lee la línea `numero`-ésima de `firmados.reg`, con `anterior` la suma de la línea de antes.
+/// Exige la forma canónica y que la suma cuadre.
+fn leer_linea(
+    l: &str,
+    anterior: &[u8; MARCA_BYTES],
+    numero: usize,
+) -> anyhow::Result<(Linea, [u8; MARCA_BYTES])> {
+    if Linea::de_campos(l).is_some() {
+        anyhow::bail!(
+            "{FIRMADOS}: la línea {numero} es del formato anterior, sin suma de comprobación. No se \
+             arranca: un dígito cambiado en esas líneas no se nota. Revísalas y conviértelas una \
+             vez con quantic-l2-miembro --migrar-firmados (docs/l2/servicio.md, «Miembros \
+             separados»)"
+        );
+    }
+    let mala = || format!("{FIRMADOS}: línea {numero} mal formada: no se arranca");
+    let (campos, suma) = l.rsplit_once(' ').with_context(mala)?;
+    let linea = Linea::de_campos(campos).with_context(mala)?;
+    let m = linea.suma(anterior);
+    ensure!(
+        suma == hex::encode(m),
+        "{FIRMADOS}: la suma de la línea {numero} no cuadra: el registro está dañado y este \
+         miembro podría firmar dos lotes con el mismo número. No se arranca. Si no se puede \
+         recuperar, apártalo y arranca una vez con --rehacer-firmados (docs/l2/servicio.md, \
+         «Miembros separados»)"
+    );
+    Ok((linea, m))
+}
+
+/// Si `t` puede ser el comienzo de una línea con suma cortada al escribirla: los primeros
+/// campos de una línea bien formada, el último quizás incompleto, y menos hexadecimal que una
+/// suma entera.
+fn comienzo_de_linea(t: &str) -> bool {
+    #[derive(Clone, Copy)]
+    enum Campo {
+        V,
+        Digitos,
+        Hash,
+        Suma,
+    }
+    let es_hex = |s: &str| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let digitos = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let encaja = |forma: &[Campo]| {
+        let c: Vec<&str> = t.split(' ').collect();
+        if c.len() > forma.len() {
+            return false;
+        }
+        c.iter().enumerate().all(|(i, s)| {
+            let ultimo = i + 1 == c.len();
+            match forma[i] {
+                Campo::V => *s == "v" || (ultimo && s.is_empty()),
+                Campo::Digitos => digitos(s) && (ultimo || !s.is_empty()),
+                Campo::Hash => es_hex(s) && (s.len() == 96 || (ultimo && s.len() < 96)),
+                Campo::Suma => es_hex(s) && s.len() < SUMA_HEX,
+            }
+        })
+    };
+    use Campo::*;
+    encaja(&[Digitos, Hash, Suma]) || encaja(&[V, Digitos, Hash, Hash, Digitos, Suma])
+}
+
+/// Convierte un `firmados.reg` del formato anterior (líneas sin suma) al de ahora, una vez y a
+/// pedido del operador (`quantic-l2-miembro --migrar-firmados`). Guarda el original en
+/// `firmados.reg.sin-suma`. No arregla nada: si el archivo no es entero del formato anterior,
+/// bien formado, no lo toca. Lo que diga ese archivo se da por bueno, así que el operador tiene
+/// que revisarlo antes (cada número tiene que ser el de un lote que firmó). El archivo nuevo se
+/// vuelve a leer como al arrancar antes de reemplazar el original.
+fn migrar_firmados(dir: &Path) -> anyhow::Result<usize> {
+    let ruta = dir.join(FIRMADOS);
+    let copia = dir.join(format!("{FIRMADOS}.sin-suma"));
+    ensure!(
+        !copia.exists(),
+        "{} ya existe: ¿ya se migró? No se toca nada",
+        copia.display()
+    );
+    let t = std::fs::read_to_string(&ruta)
+        .with_context(|| format!("no se pudo leer {}", ruta.display()))?;
+    ensure!(
+        t.is_empty() || t.ends_with('\n'),
+        "{FIRMADOS} no termina en un salto de línea: no se migra"
+    );
+    let mut nuevo = String::new();
+    let mut cadena = [0; MARCA_BYTES];
+    let mut n = 0;
+    for (i, l) in t.lines().enumerate() {
+        let linea = Linea::de_campos(l).with_context(|| {
+            format!(
+                "{FIRMADOS}: la línea {} no es del formato anterior: no se migra",
+                i + 1
+            )
+        })?;
+        nuevo.push_str(&linea.texto(&cadena));
+        cadena = linea.suma(&cadena);
+        n += 1;
+    }
+    // Las mismas comprobaciones que al arrancar (números repetidos, huellas, versiones).
+    let prueba = dir.join(format!("{FIRMADOS}.nuevo"));
+    let _ = std::fs::remove_file(&prueba);
+    crear_sincronizado(&prueba, nuevo.as_bytes())?;
+    if let Err(e) = Firmados::leer(&prueba, &nuevo) {
+        let _ = std::fs::remove_file(&prueba);
+        return Err(e.context("no se migra"));
+    }
+    std::fs::copy(&ruta, &copia)
+        .with_context(|| format!("no se pudo copiar a {}", copia.display()))?;
+    std::fs::rename(&prueba, &ruta)
+        .with_context(|| format!("no se pudo reemplazar {}", ruta.display()))?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(n)
 }
 
 /// Versiones como mucho de un mismo lote: la original y tres reemplazos por tarifa
@@ -243,9 +439,7 @@ enum NoFirmo {
 }
 
 impl Firmados {
-    /// Lee el registro. Una última línea sin terminar es una firma que no se llegó a dar (se
-    /// anota y se sincroniza antes de darla): se corta. Cualquier otra cosa mal formada, o
-    /// cualquier error al leer, impide arrancar.
+    /// Abre el registro y lo lee con [`Firmados::leer`]. Cualquier error al leer impide arrancar.
     ///
     /// Que no exista solo vale en una carpeta nueva (`nueva`): entonces se crea vacío y
     /// sincronizado. En una carpeta ya usada, falta porque se perdió, y el miembro pudo haber
@@ -265,6 +459,7 @@ impl Firmados {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut mapa = BTreeMap::new();
+                let mut cadena = [0; MARCA_BYTES];
                 let texto = if nueva {
                     String::new()
                 } else if rehacer {
@@ -273,7 +468,9 @@ impl Firmados {
                          este miembro no lo firmará"
                     );
                     mapa.insert(siguiente, DUDOSO);
-                    format!("{siguiente} {}\n", hex::encode(DUDOSO.0))
+                    let l = Linea::Simple(siguiente, DUDOSO);
+                    cadena = l.suma(&cadena);
+                    l.texto(&[0; MARCA_BYTES])
                 } else {
                     anyhow::bail!(
                         "falta {} en una carpeta que ya se usó: este miembro pudo haber firmado \
@@ -289,6 +486,7 @@ impl Firmados {
                     ruta,
                     mapa,
                     versiones: BTreeMap::new(),
+                    cadena,
                     roto: false,
                 });
             }
@@ -299,62 +497,92 @@ impl Firmados {
         };
         let t = String::from_utf8(b)
             .map_err(|_| anyhow::anyhow!("{FIRMADOS} no es texto válido: no se arranca"))?;
-        let mut mapa = BTreeMap::new();
-        let mut versiones: BTreeMap<u64, (Hash48, Vec<(Hash48, u64)>)> = BTreeMap::new();
-        let completo = t.ends_with('\n') || t.is_empty();
+        Self::leer(&ruta, &t)
+    }
+
+    /// Lee el texto `t` del registro en `ruta`: cada línea es `n hash suma` o
+    /// `v n huella hash tarifa suma` (ver [`Linea::suma`]). Una línea completa mal formada o
+    /// cuya suma no cuadra impide arrancar, también si es la última. Una última línea sin
+    /// terminar solo se corta si puede ser una escritura cortada (el comienzo de una línea bien
+    /// formada): esa firma no se llegó a dar, porque se anota y se sincroniza antes. Si es una
+    /// línea entera y buena sin el salto, se da por anotada. Las líneas del formato anterior,
+    /// sin suma, impiden arrancar (ver [`migrar_firmados`]).
+    fn leer(ruta: &Path, t: &str) -> anyhow::Result<Self> {
+        let mut f = Self {
+            ruta: ruta.to_path_buf(),
+            mapa: BTreeMap::new(),
+            versiones: BTreeMap::new(),
+            cadena: [0; MARCA_BYTES],
+            roto: false,
+        };
         let lineas: Vec<&str> = t.split('\n').collect();
         let hasta = lineas.len() - 1; // la última es la parte tras el último '\n'
         for (i, l) in lineas[..hasta].iter().enumerate() {
-            let mala = || format!("{FIRMADOS}: línea {} mal formada", i + 1);
-            if let Some(resto) = l.strip_prefix("v ") {
-                let c: Vec<&str> = resto.split(' ').collect();
-                ensure!(c.len() == 4, "{}", mala());
-                let n = c[0].parse::<u64>().ok().with_context(mala)?;
-                let huella = h48(c[1]).with_context(mala)?;
-                let tx = h48(c[2]).with_context(mala)?;
-                let tarifa = c[3].parse::<u64>().ok().with_context(mala)?;
+            let (linea, m) = leer_linea(l, &f.cadena, i + 1)?;
+            f.cargar(linea)?;
+            f.cadena = m;
+        }
+        let cola = lineas[hasta];
+        if !cola.is_empty() {
+            if let Ok((linea, m)) = leer_linea(cola, &f.cadena, hasta + 1) {
+                // Una línea entera y buena a la que le falta el salto: se da por anotada (no se
+                // firma otra cosa con ese número) y se le pone el salto.
+                f.cargar(linea)?;
+                f.cadena = m;
+                let mut a = OpenOptions::new().write(true).open(ruta)?;
+                a.seek(std::io::SeekFrom::End(0))?;
+                a.write_all(b"\n")?;
+                a.sync_all()?;
+            } else {
+                // Solo se descarta lo que puede ser una escritura cortada. Cualquier otra cosa
+                // (un salto cambiado, bytes de más) es un daño y no se arranca: si no, se
+                // perdería la firma de la última línea.
                 ensure!(
-                    !mapa.contains_key(&n),
+                    comienzo_de_linea(cola),
+                    "{FIRMADOS}: la última línea no está terminada y no es una escritura cortada: \
+                     el registro está dañado. No se arranca (docs/l2/servicio.md, «Miembros \
+                     separados»)"
+                );
+                let sano = t.len() - cola.len();
+                let a = OpenOptions::new().write(true).open(ruta)?;
+                a.set_len(sano as u64)?;
+                a.sync_all()?;
+            }
+        }
+        Ok(f)
+    }
+
+    /// Añade a la memoria una línea leída del registro, con las comprobaciones de siempre.
+    fn cargar(&mut self, linea: Linea) -> anyhow::Result<()> {
+        match linea {
+            Linea::Version(n, v) => {
+                ensure!(
+                    !self.mapa.contains_key(&n),
                     "{FIRMADOS}: el lote {n} aparece con y sin versiones"
                 );
-                let (h, vs) = versiones.entry(n).or_insert((huella, Vec::new()));
+                let (h, vs) = self.versiones.entry(n).or_insert((v.huella, Vec::new()));
                 ensure!(
-                    *h == huella,
+                    *h == v.huella,
                     "{FIRMADOS}: el lote {n} aparece con dos huellas distintas"
                 );
                 ensure!(
-                    !vs.iter().any(|(t, _)| *t == tx),
+                    !vs.iter().any(|(t, _)| *t == v.tx),
                     "{FIRMADOS}: una versión del lote {n} aparece dos veces"
                 );
                 ensure!(
                     vs.len() < MAX_VERSIONES,
                     "{FIRMADOS}: el lote {n} tiene más de {MAX_VERSIONES} versiones"
                 );
-                vs.push((tx, tarifa));
-                continue;
+                vs.push((v.tx, v.tarifa));
             }
-            let (n, h) = l
-                .split_once(' ')
-                .and_then(|(n, h)| Some((n.parse::<u64>().ok()?, h48(h)?)))
-                .with_context(mala)?;
-            ensure!(
-                !versiones.contains_key(&n) && mapa.insert(n, h).is_none(),
-                "{FIRMADOS}: el lote {n} aparece dos veces"
-            );
+            Linea::Simple(n, h) => {
+                ensure!(
+                    !self.versiones.contains_key(&n) && self.mapa.insert(n, h).is_none(),
+                    "{FIRMADOS}: el lote {n} aparece dos veces"
+                );
+            }
         }
-        if !completo {
-            // Se corta lo que sobra para que la próxima línea empiece bien.
-            let sano = t.len() - lineas[hasta].len();
-            let f = OpenOptions::new().write(true).open(&ruta)?;
-            f.set_len(sano as u64)?;
-            f.sync_all()?;
-        }
-        Ok(Self {
-            ruta,
-            mapa,
-            versiones,
-            roto: false,
-        })
+        Ok(())
     }
 
     /// Cuántas versiones del lote `n` firmó (0 si ninguna).
@@ -435,13 +663,7 @@ impl Firmados {
                 "ya firmé el lote {despues}, posterior al {n}: no firmo otra versión del {n}"
             )));
         }
-        let linea = format!(
-            "v {n} {} {} {}\n",
-            hex::encode(v.huella.0),
-            hex::encode(v.tx.0),
-            v.tarifa
-        );
-        self.anotar(&linea, escribir)?;
+        self.anotar(Linea::Version(n, v), escribir)?;
         self.versiones
             .entry(n)
             .or_insert((v.huella, Vec::new()))
@@ -482,20 +704,21 @@ impl Firmados {
         }
     }
 
-    /// Añade `linea` al final del registro y la sincroniza. Si falla, la deshace; si ni eso
-    /// se puede, no se firma nada más hasta reiniciar.
+    /// Añade `linea`, con su suma, al final del registro y la sincroniza. Si falla, la deshace;
+    /// si ni eso se puede, no se firma nada más hasta reiniciar.
     fn anotar(
         &mut self,
-        linea: &str,
+        linea: Linea,
         escribir: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
     ) -> Result<(), NoFirmo> {
+        let texto = linea.texto(&self.cadena);
         let r = (|| {
             // Sin `create`: si el registro desapareció, no se firma. Sin `append`: en Windows
             // quita el permiso de escritura que necesita `set_len` para deshacer, así que se
             // abre para escribir y se escribe al final (un solo proceso usa la carpeta, #136).
             let mut f = OpenOptions::new().write(true).open(&self.ruta)?;
             let largo = f.seek(std::io::SeekFrom::End(0))?;
-            if let Err(e) = escribir(&mut f, linea.as_bytes()) {
+            if let Err(e) = escribir(&mut f, texto.as_bytes()) {
                 // Pudo quedar una línea a medias: se corta donde estaba. Si ni eso se puede, no
                 // se firma nada más hasta reiniciar (al abrir, una línea sin terminar se corta).
                 let deshecho = f.set_len(largo).and_then(|()| f.sync_data()).is_ok();
@@ -505,7 +728,9 @@ impl Firmados {
             Ok(())
         })();
         r.with_context(|| format!("no se pudo anotar la firma en {}", self.ruta.display()))
-            .map_err(NoFirmo::Disco)
+            .map_err(NoFirmo::Disco)?;
+        self.cadena = linea.suma(&self.cadena);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -528,7 +753,7 @@ impl Firmados {
                 )))
             };
         }
-        self.anotar(&format!("{n} {}\n", hex::encode(h.0)), escribir)?;
+        self.anotar(Linea::Simple(n, h), escribir)?;
         self.mapa.insert(n, h);
         Ok(())
     }
@@ -948,6 +1173,14 @@ async fn estado(State(s): State<Servido>) -> Response {
     respuesta(StatusCode::OK, v.to_string().into_bytes(), None)
 }
 
+/// `quantic-l2-miembro --migrar-firmados`: convierte `firmados.reg` al formato con suma (ver
+/// [`migrar_firmados`]) con la carpeta bloqueada, así que no corre con el miembro en marcha.
+/// Devuelve cuántas líneas convirtió.
+pub fn migrar(cfg: &ConfigMiembro) -> anyhow::Result<usize> {
+    let _bloqueo = Disco::abrir(&cfg.m.datos)?;
+    migrar_firmados(&cfg.m.datos)
+}
+
 /// Lee la configuración, reconstruye su estado desde sus propios lotes y atiende.
 ///
 /// `rehacer_firmados`: ver [`Firmados::abrir`]; solo cuando falta `firmados.reg` en una carpeta
@@ -1144,11 +1377,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Las líneas `campos`, cada una con su suma encadenada. Una que no se pueda leer lleva una
+    /// suma de ceros.
+    fn con_sumas(campos: &[String]) -> String {
+        let mut c = [0; MARCA_BYTES];
+        let mut t = String::new();
+        for l in campos {
+            match Linea::de_campos(l) {
+                Some(x) => {
+                    t.push_str(&x.texto(&c));
+                    c = x.suma(&c);
+                }
+                None => t.push_str(&format!("{l} {}\n", "0".repeat(SUMA_HEX))),
+            }
+        }
+        t
+    }
+
     #[test]
     fn un_registro_de_antes_no_admite_reemplazos() {
         let d = tmp("antes");
         let h = hex::encode([1u8; 48]);
-        std::fs::write(d.join(FIRMADOS), format!("0 {h}\n")).unwrap();
+        std::fs::write(d.join(FIRMADOS), con_sumas(&[format!("0 {h}")])).unwrap();
         let mut f = Firmados::abrir(&d, false, 1, false).unwrap();
         // La misma transacción: sí. Otra, aunque diga ser del mismo lote: no.
         f.reservar_version(0, version(9, 1, 100)).unwrap();
@@ -1193,11 +1443,16 @@ mod tests {
                 .map(|i| format!("v 0 {a} {} {i}\n", hex::encode([10 + i as u8; 48])))
                 .collect(),
         ] {
-            std::fs::write(d.join(FIRMADOS), &malo).unwrap();
-            assert!(Firmados::abrir(&d, false, 1, false).is_err(), "{malo}");
+            // Con sumas que cuadran: lo que falla es el contenido.
+            let campos: Vec<String> = malo.lines().map(str::to_string).collect();
+            let t = con_sumas(&campos);
+            std::fs::write(d.join(FIRMADOS), &t).unwrap();
+            assert!(Firmados::abrir(&d, false, 1, false).is_err(), "{t}");
         }
         // Una versión cortada al final es una firma que no se llegó a dar: se descarta.
-        std::fs::write(d.join(FIRMADOS), format!("v 0 {a} {b} 10\nv 0 {a} {c}")).unwrap();
+        let mut t = con_sumas(&[format!("v 0 {a} {b} 10")]);
+        t.push_str(&format!("v 0 {a} {c}"));
+        std::fs::write(d.join(FIRMADOS), t).unwrap();
         let mut f = Firmados::abrir(&d, false, 1, false).unwrap();
         assert_eq!(f.cuantas(0), 1);
         f.reservar_version(0, version(1, 3, 11)).unwrap();
@@ -1220,6 +1475,119 @@ mod tests {
         let f = Firmados::abrir(&d, false, 1, false).unwrap();
         assert_eq!(f.cuantas(0), 2);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un registro dañado nunca deja firmar otro lote con un número ya firmado. Cambiar cualquier
+    /// byte de un registro válido (con una línea dudosa, firmas simples y versiones) a cualquier
+    /// otro valor, también en la última línea y en su salto, o no deja arrancar o deja todos los
+    /// números protegidos: ni otra transacción ni otra versión. Quitar una línea del medio no
+    /// deja arrancar. (Que falte la última línea entera no se puede distinguir de una firma que
+    /// nunca se dio; por eso se anota y se sincroniza antes de firmar.)
+    #[test]
+    fn un_registro_danado_nunca_deja_firmar_dos_veces() {
+        let d = tmp("danado");
+        let mut f = Firmados::abrir(&d, false, 6, true).unwrap();
+        f.reservar(7, Hash48([1; 48])).unwrap();
+        f.reservar_version(8, version(9, 2, 100)).unwrap();
+        f.reservar_version(8, version(9, 3, 150)).unwrap();
+        f.reservar_version(9, version(10, 4, 100)).unwrap();
+        let numeros = [6u64, 7, 8, 9];
+        let bueno = std::fs::read(d.join(FIRMADOS)).unwrap();
+        let protegido = |b: &[u8]| -> bool {
+            std::fs::write(d.join(FIRMADOS), b).unwrap();
+            let Ok(mut f) = Firmados::abrir(&d, false, 9, false) else {
+                return true;
+            };
+            numeros.iter().all(|n| {
+                f.reservar(*n, Hash48([0xee; 48])).is_err()
+                    && f.reservar_version(*n, version(0xdd, 0xee, u64::MAX)).is_err()
+            })
+        };
+        assert!(protegido(&bueno));
+        for i in 0..bueno.len() {
+            for x in 0..=255u8 {
+                if bueno[i] == x {
+                    continue;
+                }
+                let mut b = bueno.clone();
+                b[i] = x;
+                assert!(
+                    protegido(&b),
+                    "byte {i} a {x}: {}",
+                    String::from_utf8_lossy(&b)
+                );
+            }
+        }
+        // Quitar la línea del medio no deja arrancar.
+        let lineas: Vec<&[u8]> = bueno.split_inclusive(|b| *b == b'\n').collect();
+        let sin_medio: Vec<u8> = lineas
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 2)
+            .flat_map(|(_, l)| l.iter().copied())
+            .collect();
+        std::fs::write(d.join(FIRMADOS), &sin_medio).unwrap();
+        assert!(Firmados::abrir(&d, false, 9, false).is_err());
+        // Una escritura cortada de la línea siguiente se descarta, y lo anterior sigue protegido.
+        for cola in [&b"10 abc"[..], b"v 10 ab", b"v"] {
+            let mut cortada = bueno.clone();
+            cortada.extend_from_slice(cola);
+            assert!(protegido(&cortada));
+            std::fs::write(d.join(FIRMADOS), &cortada).unwrap();
+            Firmados::abrir(&d, false, 10, false).unwrap();
+            assert_eq!(std::fs::read(d.join(FIRMADOS)).unwrap(), bueno);
+        }
+        // La última línea entera sin su salto se da por anotada.
+        std::fs::write(d.join(FIRMADOS), &bueno[..bueno.len() - 1]).unwrap();
+        let mut f = Firmados::abrir(&d, false, 10, false).unwrap();
+        assert!(f.reservar_version(9, version(10, 5, 999)).is_ok());
+        assert!(f.reservar_version(9, version(11, 6, 9999)).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Las líneas del formato anterior, sin suma (simples o versiones), no se aceptan: el
+    /// miembro no arranca hasta que el operador las convierte con `--migrar-firmados`, que
+    /// guarda el original.
+    #[test]
+    fn el_formato_anterior_no_arranca_hasta_migrarlo() {
+        let d = tmp("anterior");
+        let (a, b) = (hex::encode([5u8; 48]), hex::encode([6u8; 48]));
+        let viejo = format!("3 {a}\nv 4 {a} {b} 10\nv 4 {a} {a} 20\n");
+        std::fs::write(d.join(FIRMADOS), &viejo).unwrap();
+        let e = Firmados::abrir(&d, false, 5, false)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("--migrar-firmados"), "{e}");
+        // Mezclado con líneas con suma, tampoco, y la migración no lo toca.
+        let d2 = tmp("anterior-mezcla");
+        let mut t = con_sumas(&[format!("0 {a}")]);
+        t.push_str(&format!("1 {b}\n"));
+        std::fs::write(d2.join(FIRMADOS), &t).unwrap();
+        assert!(Firmados::abrir(&d2, false, 2, false).is_err());
+        assert!(migrar_firmados(&d2).is_err());
+        assert_eq!(std::fs::read_to_string(d2.join(FIRMADOS)).unwrap(), t);
+        // Uno del formato anterior pero con un número repetido no se migra.
+        let d3 = tmp("anterior-repetido");
+        std::fs::write(d3.join(FIRMADOS), format!("3 {a}\n3 {b}\n")).unwrap();
+        assert!(migrar_firmados(&d3).is_err());
+        assert!(!d3.join(format!("{FIRMADOS}.sin-suma")).exists());
+        // Y convierte uno bueno, guardando el original.
+        assert_eq!(migrar_firmados(&d).unwrap(), 3);
+        assert_eq!(
+            std::fs::read_to_string(d.join(format!("{FIRMADOS}.sin-suma"))).unwrap(),
+            viejo
+        );
+        let mut f = Firmados::abrir(&d, false, 5, false).unwrap();
+        assert!(f.reservar(3, Hash48([7; 48])).is_err());
+        assert_eq!(f.cuantas(4), 2);
+        assert!(f.reservar_version(4, version(5, 7, 15)).is_err());
+        f.reservar_version(4, version(5, 7, 25)).unwrap();
+        // Una segunda migración no se hace.
+        assert!(migrar_firmados(&d).is_err());
+        for x in [&d, &d2, &d3] {
+            let _ = std::fs::remove_dir_all(x);
+        }
     }
 
     /// No firma el lote `n` con otra transacción.
