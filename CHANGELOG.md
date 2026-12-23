@@ -33,6 +33,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
+  `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
+  sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
+  una publicación sin la raíz, el margen de `T_d`, el retiro mínimo, las firmas de más o mal
+  formadas, la tarifa estimada, la reutilización de la propuesta guardada, un miembro
+  atrasado, la ventana de tasa en sus bordes, `/publicado` con otro lote del mismo número y el
+  tope del cuerpo del miembro. El documento explica por qué los demás no importan. Solo
+  pruebas: no cambia el código.
 - **L2: espejos de los lotes** (solo regtest; `docs/l2/servicio.md`, «Espejos»; D7). Nuevo
   `quantic-l2-espejo`: sin llaves, copia cada lote de varias fuentes y lo verifica por su cuenta
   antes de guardarlo (transacción en un bloque de su nodo y `Puente::reaplicar`). Lo sirve con el
