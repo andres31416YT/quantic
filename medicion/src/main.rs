@@ -111,6 +111,16 @@ enum Orden {
         #[arg(long)]
         archivo: PathBuf,
     },
+    /// Reconstruye el estado de la L2 desde publicaciones (`<dir>/<n>.hex`, de `GET /lote/<n>`),
+    /// comprobándolas contra el nodo (`Puente::reaplicar`), con los parámetros de `l2-preparar`.
+    /// Da la raíz del estado y los ids de las transacciones incluidas.
+    L2Reconstruir {
+        #[arg(long)]
+        lotes: PathBuf,
+        /// La salida puente inicial, `txid:vout`.
+        #[arg(long)]
+        puente_inicial: String,
+    },
 }
 
 /// Llaves de PRUEBA de las salidas repartidas: hoja A (la que se gasta) y hoja B.
@@ -352,6 +362,10 @@ async fn main() -> anyhow::Result<()> {
         } => l2::firmar(*n, *nonce, *retiro, salida)?,
         Orden::L2Motor { n, repeticiones } => l2::motor(*n, *repeticiones)?,
         Orden::Costo { archivo } => l2::costo(archivo)?,
+        Orden::L2Reconstruir {
+            lotes,
+            puente_inicial,
+        } => l2::reconstruir(&rpc(&a).await?, lotes, puente_inicial)?,
     };
     println!("{v}");
     Ok(())
