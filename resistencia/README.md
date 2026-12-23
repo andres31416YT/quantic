@@ -1,0 +1,71 @@
+# Prueba de resistencia (regtest)
+
+`resistencia.py` levanta 4 nodos `quanticd` regtest y el servicio de la L2, y los hace trabajar
+durante horas con tráfico constante, cortes y reorganizaciones. Al final comprueba que todo
+sigue cuadrando. Solo usa 127.0.0.1, carpetas temporales y datos de PRUEBA. Todo se apaga al
+terminar, también con Ctrl-C. **No es una red pública** y no toca testnet ni mainnet.
+
+## Qué hace
+
+- **Tráfico.** Transferencias de la L2 por `POST /tx` (firmadas de antemano en tandas con
+  `quantic-medicion l2-firmar`), lotes con `POST /armar`, transacciones de la L1 a nodos al azar
+  y un bloque cada pocos segundos.
+- **Eventos** cada `--evento-min` a `--evento-max` minutos, al azar:
+  - matar un nodo o el servicio (SIGKILL) y volver a arrancarlo;
+  - reiniciar un nodo con SIGTERM;
+  - partir la red en dos y forzar una reorganización de 1 a 20 bloques (`max_reorg_depth`), con
+    cualquiera de las dos mitades como perdedora.
+
+  Los nodos van en anillo a través de puentes TCP propios, así que cortar la red es cerrar dos
+  puentes.
+- **Comprobaciones** cada `--chequeo-min` minutos y al final:
+  - misma punta en los 4 nodos y ninguno en modo seguro;
+  - el conjunto UTXO, reconstruido bloque a bloque desde el nodo 0, está entero en los 4 nodos
+    (`gettxout` de cada salida) y una muestra de 300 salidas gastadas no está;
+  - emisión: ninguna coinbase cobra más que subsidio más tarifas; la suma de las coinbase es el
+    subsidio teórico; y el valor del UTXO es la suma de las coinbase menos las tarifas, que se
+    queman;
+  - L2: ninguna transacción aceptada (respuesta 200) se perdió, y la raíz del servicio es la que
+    se reconstruye desde los lotes publicados (`quantic-medicion l2-reconstruir`, que los
+    vuelve a aplicar contra el nodo).
+- **Recursos.** Cada minuto se anotan en `recursos.csv` la memoria (RSS), los descriptores
+  abiertos y el disco de cada proceso.
+- **Topes.** `--horas` de tráfico más `--margen-min` para cerrar, y `--disco-gb` para la carpeta
+  de trabajo. Al pasar un tope cierra en orden y lo anota.
+
+## Cómo se corre
+
+Hace falta `quanticd` con RocksDB (`--features production`): el de por defecto guarda la cadena
+en memoria y no ejercita el disco.
+
+```sh
+cargo build --release -p quantic-node --features production
+cargo build --release -p quantic-medicion -p quantic-l2-servicio
+python3.11 resistencia/resistencia.py \
+    --quanticd target/release/quanticd \
+    --medicion target/release/quantic-medicion \
+    --servicio target/release/quantic-l2-servicio \
+    --horas 3 --semilla 20261223 --salida /tmp/resistencia
+python3.11 resistencia/informe.py /tmp/resistencia --md /tmp/resistencia/informe.md
+```
+
+La semilla queda en `plan.json`. Los eventos tienen su propio generador: con la misma semilla se
+repite la misma secuencia (tipo, nodo, tiempo fuera, profundidad y lado de cada reorganización,
+y los minutos entre eventos). El tráfico depende del reloj, así que la secuencia de
+transacciones y bloques es parecida pero no idéntica, y un evento no cae siempre en el mismo
+bloque.
+
+## Qué deja
+
+- `bitacora.txt`: cada evento y cada comprobación, con la hora.
+- `recursos.csv`: `t_s,rol,pid,rss_kib,fds,disco_bytes` por minuto.
+- `resumen.json`: fallos, eventos, comprobaciones y contadores de tráfico.
+- `plan.json`: los argumentos, con la semilla.
+
+`informe.py` lo resume en Markdown. Para ver si algo crece sin parar, toma de cada proceso el
+tramo más largo sin reinicio y calcula la pendiente y la mediana de cada cuarto. Dice que crece
+si la mediana sube en los cuatro cuartos y el último supera al primero en más de un 10 %.
+
+## Resultados
+
+En [`resultados/`](resultados/), una carpeta por corrida, con su informe.

@@ -306,7 +306,10 @@ def recursos(pid: int) -> tuple[int, int]:
 class Prueba:
     def __init__(self, a):
         self.a = a
+        # Dos generadores: el tráfico depende del reloj (cuántas veces se le pide), así que los
+        # eventos tienen el suyo y con la misma semilla se repite la misma secuencia de eventos.
         self.rng = random.Random(a.semilla)
+        self.rng_ev = random.Random(f"{a.semilla}-eventos")
         self.sal = a.salida
         self.trab = a.salida / "trabajo"
         self.b = Bitacora(a.salida / "bitacora.txt")
@@ -456,8 +459,8 @@ class Prueba:
 
     # -- eventos
     def evento(self):
-        tipo = self.rng.choice(["matar_nodo", "matar_servicio", "reiniciar_nodo", "reorg",
-                                "reorg"])
+        tipo = self.rng_ev.choice(["matar_nodo", "matar_servicio", "reiniciar_nodo", "reorg",
+                                   "reorg"])
         with self.lock:
             t0 = time.time()
             det = getattr(self, f"ev_{tipo}")()
@@ -466,16 +469,16 @@ class Prueba:
             self.b("evento", tipo, det)
 
     def ev_matar_nodo(self):
-        i = self.rng.randrange(4)
+        i = self.rng_ev.randrange(4)
         parar_proc(self.nodos[i].proc, signal.SIGKILL)
-        fuera = self.rng.uniform(5, 30)
+        fuera = self.rng_ev.uniform(5, 30)
         time.sleep(fuera)
         self.nodos[i].arrancar()
         self.converger(f"tras matar n{i}")
         return {"nodo": i, "fuera_s": round(fuera, 1)}
 
     def ev_reiniciar_nodo(self):
-        i = self.rng.randrange(4)
+        i = self.rng_ev.randrange(4)
         parar_proc(self.nodos[i].proc, signal.SIGTERM)
         self.nodos[i].arrancar()
         self.converger(f"tras reiniciar n{i}")
@@ -483,14 +486,14 @@ class Prueba:
 
     def ev_matar_servicio(self):
         parar_proc(self.serv.proc, signal.SIGKILL)
-        fuera = self.rng.uniform(1, 10)
+        fuera = self.rng_ev.uniform(1, 10)
         time.sleep(fuera)
         self.serv.arrancar(self.b)
         return {"fuera_s": round(fuera, 1)}
 
     def ev_reorg(self):
-        prof = self.rng.randint(1, MAX_REORG)
-        pierde = self.rng.choice([(0, 1), (2, 3)])
+        prof = self.rng_ev.randint(1, MAX_REORG)
+        pierde = self.rng_ev.choice([(0, 1), (2, 3)])
         gana = (2, 3) if pierde == (0, 1) else (0, 1)
         self.partir()
         fin = time.time() + 30
@@ -503,7 +506,7 @@ class Prueba:
             pass
         for _ in range(prof):
             self.minar(pierde[0], 1)
-        self.minar(gana[0], prof + self.rng.randint(1, 3))
+        self.minar(gana[0], prof + self.rng_ev.randint(1, 3))
         time.sleep(1)
         self.unir()
         ok = self.converger(f"reorg de {prof}")
@@ -673,7 +676,8 @@ class Prueba:
                     prox["bloque"] = t + self.rng.uniform(5, 20)
                 if t >= prox["evento"]:
                     self.evento()
-                    prox["evento"] = time.time() + self.rng.uniform(a.evento_min, a.evento_max) * 60
+                    prox["evento"] = (time.time()
+                                      + self.rng_ev.uniform(a.evento_min, a.evento_max) * 60)
                 if t >= prox["chequeo"]:
                     self.chequear()
                     prox["chequeo"] = time.time() + a.chequeo_min * 60
