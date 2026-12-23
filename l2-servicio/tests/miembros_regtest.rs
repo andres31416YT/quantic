@@ -485,6 +485,8 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     for m in &reales {
         al_dia(&m.url, 0).await;
     }
+    // El depósito barrido sale de la lista al publicar (no espera al lote siguiente).
+    assert_eq!(get(&format!("{}/estado", s.url)).await["depositos"], 0);
     // Ese depósito ya está barrido (y sin acreditar): registrarlo otra vez no vale.
     let (st, v) = post(&format!("{}/deposito", s.url), dep.to_string()).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
