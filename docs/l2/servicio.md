@@ -38,10 +38,13 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
 5. **Al arrancar**, vuelve a aplicar los lotes guardados (`Puente::reaplicar`, con todas las
    comprobaciones salvo las 21 confirmaciones) y vuelve a mandar cualquier transacción de lote que
    no esté en un bloque ni en la mempool. Repite esto cada 10 s, por si una reorganización se
-   llevó alguna.
+   llevó alguna. Solo vigila los lotes que todavía se pueden deshacer: los que tienen más de
+   `MAX_REORG` (20) confirmaciones son firmes y salen de la memoria. Siguen en disco y se sirven
+   por `GET /lote/<n>`. Así, la memoria y las consultas al nodo de cada vuelta no crecen con toda
+   la historia de la L2. `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 
 Consultas: `GET /estado` (red y aviso, último lote, raíz del estado, salida puente y su valor,
-deuda, pendientes), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
+deuda, pendientes, lotes en vuelo), `GET /cuenta/<id>` (saldo y nonce) y `GET /lote/<n>` (el lote publicado, en
 hexadecimal, para que cualquiera reconstruya el estado).
 
 ## Topes
@@ -118,4 +121,6 @@ En `src/pendientes.rs` y `src/disco.rs`:
 - No reparte las llaves: un servicio de verdad tendría a cada miembro firmando por su cuenta (§ 9.1
   del diseño). Aquí una sola máquina tiene `k` llaves de PRUEBA.
 - No sirve los datos a espejos independientes (D7): solo los guarda y los da por `GET /lote/<n>`.
-- No hay que correr dos instancias sobre la misma carpeta de datos: no se bloquea a sí misma.
+- Dos instancias no pueden usar la misma carpeta de datos: la primera la bloquea (un bloqueo
+  exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar el proceso, también si
+  se corta), y la segunda no arranca y lo dice.

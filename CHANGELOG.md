@@ -536,6 +536,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
   describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
   testnet. Solo documentación: no se programa nada.
+- **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
+  carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
+  el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
 - **Documentación al día con el código** (solo docs). `especificacion-repositorio.md`: 13
   objetivos de fuzzing (decía 5), full-RBF y CPFP ya implementados (#17, decía pendiente), y el
   árbol y los trabajos de CI de hoy. `architecture.md`: los servicios fuera del nodo y la L2.
@@ -661,6 +664,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
+  punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
+  el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su
+  memoria pasó de 52 a 87 MiB en 68 minutos sin reinicios, y al final eran 368 consultas por
+  vuelta. Ahora olvida los que tienen más de `MAX_REORG`
+  confirmaciones, que ninguna reorganización puede deshacer; siguen en disco y en `GET /lote/<n>`.
+  `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
 - **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
   `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
   `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
