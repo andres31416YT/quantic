@@ -41,6 +41,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   descriptores. Tiene tope de tiempo y de disco, y una semilla para repetirla. El informe de la
   primera corrida de 3 h está en `resistencia/resultados/`. Solo 127.0.0.1 y carpetas
   temporales: no levanta ninguna red.
+- **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
+  `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
+  sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
+  una publicación sin la raíz, el margen de `T_d`, el retiro mínimo, las firmas de más o mal
+  formadas, la tarifa estimada, la reutilización de la propuesta guardada, un miembro
+  atrasado, la ventana de tasa en sus bordes, `/publicado` con otro lote del mismo número y el
+  tope del cuerpo del miembro. El documento explica por qué los demás no importan. Solo
+  pruebas: no cambia el código.
+- **L2: espejos de los lotes** (solo regtest; `docs/l2/servicio.md`, «Espejos»; D7). Nuevo
+  `quantic-l2-espejo`: sin llaves, copia cada lote de varias fuentes y lo verifica por su cuenta
+  antes de guardarlo (transacción en un bloque de su nodo y `Puente::reaplicar`). Lo sirve con el
+  mismo formato que el servicio. Detecta y anota a la fuente que miente: lote ilegible, de otro
+  número, que no se aplica, o distinto del verificado con ese número. Un fallo del disco o del
+  nodo propios no cuenta como mentira (`fallos_propios`): el lote se reintenta. Con el servicio
+  apagado, el
+  estado se reconstruye solo desde un espejo. Solo escucha y copia en loopback.
 - **L2: miembros separados** (solo regtest, llaves de PRUEBA; `docs/l2/servicio.md`, «Miembros
   separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
   conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,

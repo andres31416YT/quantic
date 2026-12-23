@@ -12,6 +12,7 @@
 
 pub mod autenticacion;
 pub mod disco;
+pub mod espejo;
 pub mod miembro;
 pub mod pendientes;
 

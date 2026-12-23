@@ -1215,4 +1215,367 @@ mod tests {
         assert_eq!((reembolso.k, reembolso.keys.clone()), (1, vec![a]));
         assert_eq!(reembolso.older, Some(T_D_DECIDIDO));
     }
+
+    // --- Huecos que encontró cargo-mutants (docs/pruebas-mutacion.md) ---
+
+    const QTIC: u64 = 100_000_000;
+
+    fn sk(n: u8) -> hybrid::SecretKey {
+        hybrid::SecretKey {
+            schnorr: schnorr::SecretKey::from_bytes(&[n; 32]).unwrap(),
+            mldsa: mldsa::SecretKey::from_seed(&[n; 32]),
+        }
+    }
+
+    /// Una cadena inventada en la que, además, el barrido tiene `conf_tx` confirmaciones.
+    struct Cadena {
+        salida: TxOut,
+        confs: u32,
+        conf_tx: Option<u32>,
+    }
+
+    impl Hechos for Cadena {
+        fn confirmaciones(&self, _: &Hash48) -> Option<u32> {
+            self.conf_tx
+        }
+        fn sin_gastar(&self, _: &OutPoint) -> Option<(TxOut, u32)> {
+            Some((self.salida.clone(), self.confs))
+        }
+        fn salida(&self, _: &OutPoint) -> Option<TxOut> {
+            Some(self.salida.clone())
+        }
+    }
+
+    const VIGENTE: u64 = 100 * QTIC;
+
+    fn vigente() -> OutPoint {
+        OutPoint {
+            txid: Hash48([3; 48]),
+            vout: 0,
+        }
+    }
+
+    fn origen() -> OutPoint {
+        OutPoint {
+            txid: Hash48([2; 48]),
+            vout: 0,
+        }
+    }
+
+    fn regtest_td60() -> Parametros {
+        Parametros {
+            t_d: 60,
+            ..decididos()
+        }
+    }
+
+    /// Un puente regtest y un depósito de `valor` para la cuenta de `llave(201)`, sin barrer.
+    fn con_deposito(valor: u64) -> (Puente, Deposito, Cadena) {
+        let p = regtest_td60();
+        let cuenta = crate::tx::id_de(&llave(201));
+        let salida = TxOut::pay(Amount(valor), p.compromiso_deposito(&cuenta));
+        let puente = Puente::nuevo(p, ChainParams::regtest(), (vigente(), VIGENTE)).unwrap();
+        let d = Deposito {
+            origen: origen(),
+            valor,
+            cuenta,
+        };
+        let h = Cadena {
+            salida,
+            confs: 1,
+            conf_tx: Some(30),
+        };
+        (puente, d, h)
+    }
+
+    /// El mismo, con el depósito ya barrido y acreditado.
+    fn con_saldo(valor: u64) -> (Puente, Deposito, Cadena) {
+        let (puente, d, h) = con_deposito(valor);
+        let barrido = puente.proponer(vec![], &[d], &h, 1).unwrap();
+        let credito = Firmada {
+            tx: Tx::Deposito {
+                a: d.cuenta,
+                origen: d.origen,
+                monto: valor,
+            },
+            firma: None,
+        };
+        let acreditado = barrido
+            .siguiente()
+            .proponer(vec![credito], &[], &h, 1)
+            .unwrap();
+        (acreditado.siguiente().clone(), d, h)
+    }
+
+    #[test]
+    fn el_margen_de_td_se_cumple_justo() {
+        // Con T_d = 60 y C_dep = 30 hace falta T_d − confirmaciones ≥ 30 + 20 + 1.
+        let (puente, d, h) = con_deposito(10 * QTIC);
+        let margen = 30 + MAX_REORG + 1;
+        let con = |confs: u32| Fija {
+            salida: h.salida.clone(),
+            confs,
+        };
+        puente.puede_barrer(&d, &con(60 - margen), 1).unwrap();
+        for confs in [60 - margen + 1, 0] {
+            assert!(matches!(
+                puente.puede_barrer(&d, &con(confs), 1),
+                Err(PuenteError::FueraDePlazo(..))
+            ));
+        }
+        // Una salida que no es la del depósito: ausente.
+        let otra = Fija {
+            salida: TxOut::pay(Amount(d.valor - 1), h.salida.commitment),
+            confs: 1,
+        };
+        assert!(matches!(
+            puente.puede_barrer(&d, &otra, 1),
+            Err(PuenteError::DepositoAusente(..))
+        ));
+    }
+
+    #[test]
+    fn deposito_justo_en_el_minimo_y_uno_menos() {
+        let p = regtest_td60();
+        let cuenta = crate::tx::id_de(&llave(201));
+        let (hn, hr) = p.hojas_deposito(&cuenta);
+        let (_, prueba, _) = policy::tree2(&hn, &hr);
+        let costo = (testigo_de_relleno(&hn, &prueba).encoded_len().div_ceil(4) + 60) as u64;
+        let tasa = 3;
+        let minimo = (costo * tasa * 100).max(MINIMO_SALIDA);
+        let puente =
+            Puente::nuevo(p.clone(), ChainParams::regtest(), (vigente(), VIGENTE)).unwrap();
+        for (valor, vale) in [(minimo, true), (minimo - 1, false)] {
+            let d = Deposito {
+                origen: origen(),
+                valor,
+                cuenta,
+            };
+            let salida = TxOut::pay(Amount(valor), p.compromiso_deposito(&cuenta));
+            let r = puente.puede_barrer(&d, &Fija { salida, confs: 1 }, tasa);
+            if vale {
+                r.unwrap();
+            } else {
+                assert!(matches!(r, Err(PuenteError::MontoChico { .. })), "{r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn retiro_justo_en_el_minimo_y_uno_menos() {
+        let (puente, d, h) = con_saldo(10 * QTIC);
+        assert_eq!(puente.estado().cuenta(&d.cuenta).saldo, 10 * QTIC);
+        let fed = puente.params().id();
+        let bytes = TxOut::pay(Amount(0), Hash48([0; 48])).to_bytes().len() as u64;
+        let min = minimo_retiro(1);
+        assert_eq!(min, (bytes * 100).max(MINIMO_SALIDA));
+        assert_eq!(minimo_retiro(50), bytes * 50 * 100);
+        let retiro = |monto| {
+            Firmada::firmar(
+                Tx::Retiro {
+                    de: d.cuenta,
+                    destino: Hash48([5; 48]),
+                    monto,
+                    tarifa: 1_000,
+                    nonce: 0,
+                },
+                &sk(201),
+                &fed,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            puente.proponer(vec![retiro(min - 1)], &[], &h, 1),
+            Err(PuenteError::MontoChico { .. })
+        ));
+        let p = puente.proponer(vec![retiro(min)], &[], &h, 1).unwrap();
+        assert_eq!(p.lote.retiros, vec![(Hash48([5; 48]), min)]);
+    }
+
+    #[test]
+    fn el_reparto_de_emergencia_deja_fuera_las_cuentas_sin_saldo_y_paga_el_sobrante() {
+        let (puente, d, h) = con_saldo(10 * QTIC);
+        let suya = compromiso_de_cuenta(&d.cuenta);
+        assert_eq!(puente.reparto(), vec![(suya, 10 * QTIC)]);
+        // Retira todo: su cuenta queda con nonce y sin saldo, y no entra en el reparto.
+        let fed = puente.params().id();
+        let todo = Firmada::firmar(
+            Tx::Retiro {
+                de: d.cuenta,
+                destino: Hash48([5; 48]),
+                monto: 10 * QTIC - 1_000,
+                tarifa: 1_000,
+                nonce: 0,
+            },
+            &sk(201),
+            &fed,
+        )
+        .unwrap();
+        let vacio = puente.proponer(vec![todo], &[], &h, 1).unwrap();
+        let despues = vacio.siguiente();
+        assert_eq!(despues.estado().cuenta(&d.cuenta).saldo, 0);
+        let tarifas = compromiso_de_cuenta(&despues.params().cuenta_tarifas);
+        assert_eq!(despues.reparto(), vec![(tarifas, 1_000)]);
+        // La emergencia paga el reparto y devuelve el resto, menos la tarifa, al sobrante.
+        let reparto = puente.reparto();
+        let g = puente.emergencia(&reparto, Hash48([6; 48]), 1).unwrap();
+        assert_eq!(g.tx.outputs.len(), reparto.len() + 1);
+        assert_eq!(g.tx.outputs[0], TxOut::pay(Amount(10 * QTIC), suya));
+        let sobrante = &g.tx.outputs[reparto.len()];
+        assert_eq!(sobrante.commitment, Hash48([6; 48]));
+        assert!(sobrante.value.0 >= MINIMO_SALIDA);
+    }
+
+    #[test]
+    fn completar_con_firmas_de_mas_de_menos_o_mal_formadas_y_la_tarifa_estimada() {
+        let (puente, d, h) = con_deposito(10 * QTIC);
+        let prop = puente.proponer(vec![], &[d], &h, 1).unwrap();
+        let g = &prop.gasto;
+        let firmas: Vec<_> = (1..=13).map(|n| g.firmar(&sk(n)).unwrap()).collect();
+        // Con 13 se usan 11, y la transacción mide lo que se estimó para la tarifa.
+        let tx = g.completar(&firmas).unwrap();
+        assert_eq!(tx.vsize() as u64, g.vsize());
+        assert_eq!(
+            g.completar(&firmas[..11]).unwrap().vsize() as u64,
+            g.vsize()
+        );
+        let insuficientes = |f: &[(usize, Vec<Vec<u8>>)]| {
+            matches!(
+                g.completar(f),
+                Err(PuenteError::FirmasInsuficientes {
+                    tiene: 10,
+                    pide: 11
+                })
+            )
+        };
+        assert!(insuficientes(&firmas[..10]));
+        // Una repetida no cuenta dos veces; una con partes de menos o con un índice fuera de
+        // la hoja, tampoco.
+        let con = |extra: (usize, Vec<Vec<u8>>)| {
+            let mut f = firmas[..10].to_vec();
+            f.push(extra);
+            f
+        };
+        assert!(insuficientes(&con(firmas[0].clone())));
+        assert!(insuficientes(&con((
+            firmas[10].0,
+            vec![firmas[10].1[0].clone()]
+        ))));
+        assert!(insuficientes(&con((15, firmas[10].1.clone()))));
+    }
+
+    #[test]
+    fn un_verificador_rechaza_una_transaccion_sin_la_raiz_de_otra_version_o_que_paga_de_mas() {
+        let (puente, d, h) = con_deposito(10 * QTIC);
+        let prop = puente.proponer(vec![], &[d], &h, 1).unwrap();
+        let bien = prop.publicacion(prop.gasto.tx.clone());
+        puente.clone().reaplicar(&bien, &h).unwrap();
+        let mut sin_raiz = bien.clone();
+        sin_raiz.tx.extensions.clear();
+        let mut otra_raiz = bien.clone();
+        otra_raiz.tx.extensions = vec![Extension::compromiso_l2([8; 32])];
+        let mut version = bien.clone();
+        version.tx.version = 1;
+        let mut de_mas = bien.clone();
+        let n = de_mas.tx.outputs.len() - 1;
+        de_mas.tx.outputs[n].value = Amount(VIGENTE + d.valor + 1);
+        for (mala, dice) in [
+            (sin_raiz, "versión o extensión"),
+            (otra_raiz, "versión o extensión"),
+            (version, "versión o extensión"),
+            (de_mas, "paga más de lo que gasta"),
+        ] {
+            let r = puente.clone().reaplicar(&mala, &h);
+            assert!(
+                matches!(&r, Err(PuenteError::TxNoCorresponde(m)) if m == dice),
+                "{dice}: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn un_verificador_no_acepta_barrer_dos_veces_el_mismo_deposito() {
+        let (puente, d, h) = con_deposito(10 * QTIC);
+        assert!(puente.ultimo().is_none());
+        let barrido = puente.proponer(vec![], &[d], &h, 1).unwrap();
+        let pendiente = barrido.siguiente().clone();
+        assert_eq!(pendiente.ultimo().unwrap().numero, 0);
+        assert_eq!(
+            pendiente.barridos().map(|b| b.deposito).collect::<Vec<_>>(),
+            vec![d]
+        );
+        let credito = Firmada {
+            tx: Tx::Deposito {
+                a: d.cuenta,
+                origen: d.origen,
+                monto: d.valor,
+            },
+            firma: None,
+        };
+        let acreditado = pendiente.proponer(vec![credito], &[], &h, 1).unwrap();
+        let despues = acreditado.siguiente().clone();
+        assert_eq!(despues.ultimo().unwrap().numero, 1);
+        assert_eq!(despues.barridos().count(), 0);
+        // Una publicación que, además, vuelve a barrer el depósito: pendiente (lote 1) o ya
+        // acreditado (lote 2).
+        let otra = |puente: &Puente, txs: Vec<Firmada>| {
+            let prop = puente.proponer(txs, &[], &h, 1).unwrap();
+            let mut p = prop.publicacion(prop.gasto.tx.clone());
+            p.barridos.push(d);
+            p.tx.inputs.push(TxIn {
+                prevout: d.origen,
+                sequence: 0,
+                witness: Witness::default(),
+            });
+            p
+        };
+        let fed = puente.params().id();
+        let pago = Firmada::firmar(
+            Tx::Transferencia {
+                de: d.cuenta,
+                a: Hash48([4; 48]),
+                monto: QTIC,
+                tarifa: 1_000,
+                nonce: 0,
+            },
+            &sk(201),
+            &fed,
+        )
+        .unwrap();
+        for (base, mala) in [
+            (
+                &pendiente,
+                otra(&pendiente, vec![acreditado.lote.txs[0].clone()]),
+            ),
+            (&despues, otra(&despues, vec![pago])),
+        ] {
+            let r = base.clone().reaplicar(&mala, &h);
+            assert!(matches!(r, Err(PuenteError::DepositoYaBarrido(_))), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn c_dep_minimo_y_plazos_por_tiempo_en_bloques() {
+        let red = ChainParams::regtest();
+        assert!(!falla(
+            &Parametros {
+                c_dep: CONFIRMACIONES_MIN,
+                ..regtest_td60()
+            },
+            &red
+        ));
+        assert!(falla(
+            &Parametros {
+                c_dep: CONFIRMACIONES_MIN - 1,
+                ..regtest_td60()
+            },
+            &red
+        ));
+        let testnet = ChainParams::testnet();
+        assert_eq!(
+            Parametros::bloques(T_D_DECIDIDO, &testnet),
+            2_363 * 512 / testnet.target_spacing
+        );
+        assert_eq!(Parametros::bloques(60, &testnet), 60);
+    }
 }
