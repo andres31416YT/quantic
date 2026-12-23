@@ -199,6 +199,6 @@ pub fn espejo(data: &[u8]) {
     }
     let mut nuevo = puente().clone();
     if nuevo.reaplicar(&p, &Todo).is_ok() {
-        assert!(u128::from(nuevo.vigente().1) >= u128::from(nuevo.deuda()));
+        assert!(u128::from(nuevo.vigente().1) >= nuevo.deuda());
     }
 }
