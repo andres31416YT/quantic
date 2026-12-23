@@ -515,7 +515,7 @@ async fn lote(State(s): State<Servido>, Ruta(n): Ruta<String>) -> Response {
     let r = match n.parse::<u64>() {
         Err(_) => Err(mala("número de lote inválido")),
         Ok(n) => match s.disco.lote(n) {
-            Ok(Some(b)) => Ok(json!({ "lote": n, "hex": hex::encode(b) })),
+            Ok(Some(b)) => Ok(json!({ "numero": n, "hex": hex::encode(b) })),
             Ok(None) => Err(Falla(StatusCode::NOT_FOUND, "no existe".into())),
             Err(e) => Err(Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))),
         },
