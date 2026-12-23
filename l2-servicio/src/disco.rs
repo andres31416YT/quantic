@@ -405,6 +405,15 @@ impl Disco {
     /// Añade una transacción al final del registro y la sincroniza: cuando vuelve `Ok`, ya está
     /// en disco.
     pub fn anadir_pendiente(&self, t: &Firmada) -> anyhow::Result<()> {
+        self.anadir_pendiente_con(t, |f, b| f.write_all(b).and_then(|()| f.sync_data()))
+    }
+
+    /// [`Disco::anadir_pendiente`] con la escritura dada (las pruebas la hacen fallar a medias).
+    fn anadir_pendiente_con(
+        &self,
+        t: &Firmada,
+        escribir_y_sincronizar: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+    ) -> anyhow::Result<()> {
         let mut abierto = self
             .registro
             .lock()
@@ -435,9 +444,7 @@ impl Disco {
             anyhow::bail!("registro de pendientes sin abrir");
         };
         let largo = f.metadata()?.len();
-        let r = f
-            .write_all(&entrada(&codigo::firmada_a_bytes(t)))
-            .and_then(|()| f.sync_data());
+        let r = escribir_y_sincronizar(f, &entrada(&codigo::firmada_a_bytes(t)));
         if r.is_err() {
             // Pudo quedar una entrada a medias: se corta el archivo donde estaba. Si ni eso se
             // puede, no se añade nada más hasta reescribirlo.
@@ -579,6 +586,53 @@ mod tests {
         assert_eq!(
             d.pendientes().unwrap(),
             vec![pendiente(4), pendiente(5), pendiente(9)]
+        );
+    }
+
+    /// También en Windows: una escritura que falla a medias se deshace (el archivo queda como
+    /// estaba), la siguiente se acepta, y al reabrir están todas las aceptadas y ninguna más.
+    #[test]
+    fn una_escritura_a_medias_se_deshace_y_se_sigue_aceptando() {
+        let t = tmp("medias");
+        let ruta = t.0.join(REGISTRO);
+        {
+            let d = Disco::abrir(&t.0).unwrap();
+            for n in 0..3 {
+                d.anadir_pendiente(&pendiente(n)).unwrap();
+            }
+            let antes = fs::read(&ruta).unwrap();
+            let r = d.anadir_pendiente_con(&pendiente(9), |f, b| {
+                f.write_all(&b[..b.len() / 2])?;
+                f.sync_data()?;
+                Err(std::io::Error::other("disco lleno"))
+            });
+            assert!(r.is_err(), "no se responde «aceptada»");
+            assert_eq!(fs::read(&ruta).unwrap(), antes, "no se deshizo");
+            assert!(!d.registro.lock().unwrap().roto);
+            // La siguiente se acepta, y otra más con el archivo ya abierto.
+            d.anadir_pendiente(&pendiente(3)).unwrap();
+            d.anadir_pendiente(&pendiente(4)).unwrap();
+            assert_eq!(
+                d.pendientes().unwrap(),
+                (0..5).map(pendiente).collect::<Vec<_>>()
+            );
+        }
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(
+            d.pendientes().unwrap(),
+            (0..5).map(pendiente).collect::<Vec<_>>()
+        );
+        // Una que falla antes de escribir nada tampoco deja rastro.
+        let antes = fs::read(&ruta).unwrap();
+        let r = d.anadir_pendiente_con(&pendiente(8), |_, _| Err(std::io::Error::other("no")));
+        assert!(r.is_err());
+        assert_eq!(fs::read(&ruta).unwrap(), antes);
+        d.anadir_pendiente(&pendiente(5)).unwrap();
+        drop(d);
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(
+            d.pendientes().unwrap(),
+            (0..6).map(pendiente).collect::<Vec<_>>()
         );
     }
 
