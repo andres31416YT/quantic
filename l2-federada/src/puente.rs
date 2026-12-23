@@ -1164,12 +1164,13 @@ mod tests {
         };
         let cuenta = Hash48([1; 48]);
         let salida = TxOut::pay(Amount(10 * 100_000_000), p.compromiso_deposito(&cuenta));
+        let valor = salida.value.0;
         let d = |b: u8| Deposito {
             origen: OutPoint {
                 txid: Hash48([b; 48]),
                 vout: 0,
             },
-            valor: salida.value.0,
+            valor,
             cuenta,
         };
         let vigente = OutPoint {
@@ -1197,7 +1198,10 @@ mod tests {
         let cambios: [fn(&mut Transaction); 6] = [
             |t| t.inputs[0].prevout.vout = 1,
             |t| t.inputs[0].sequence = 0,
-            |t| t.outputs.insert(0, TxOut::pay(Amount(1_000), Hash48([7; 48]))),
+            |t| {
+                t.outputs
+                    .insert(0, TxOut::pay(Amount(1_000), Hash48([7; 48])))
+            },
             |t| t.outputs.last_mut().unwrap().commitment = Hash48([8; 48]),
             |t| t.extensions[0].data[0] ^= 1,
             |t| t.lock_time = 1,
@@ -1216,7 +1220,16 @@ mod tests {
             puente.proponer(vec![], &[d(2)], &h, 1_000_000),
             Err(PuenteError::Insolvente { .. })
         ));
-        assert!(huella_lote(0, &Transaction { outputs: vec![], ..a.gasto.tx.clone() }).is_none());
+        assert!(
+            huella_lote(
+                0,
+                &Transaction {
+                    outputs: vec![],
+                    ..a.gasto.tx.clone()
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]

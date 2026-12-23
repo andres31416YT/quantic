@@ -37,8 +37,7 @@ use quantic_crypto::{hybrid, mldsa, schnorr};
 use quantic_l2_federada::{
     LoteError, MAX_REORG, codigo,
     puente::{
-        Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, huella_lote,
-        minimo_retiro,
+        Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, huella_lote, minimo_retiro,
     },
     tx::{Firmada, Tx},
 };
@@ -479,9 +478,10 @@ impl Servicio {
         {
             return;
         }
-        let Some(otra) = txs.into_iter().find(|t| {
-            *t != ultima.tx && h.confirmaciones(&quantic_crypto::ids::txid(t)).is_some()
-        }) else {
+        let Some(otra) = txs
+            .into_iter()
+            .find(|t| *t != ultima.tx && h.confirmaciones(&quantic_crypto::ids::txid(t)).is_some())
+        else {
             return;
         };
         let p = Publicacion {
@@ -497,7 +497,10 @@ impl Servicio {
             return;
         }
         if let Err(e) = self.disco.reemplazar_lote(v.lote, &p) {
-            eprintln!("lote {}: no se pudo guardar la versión confirmada: {e:#}", v.lote);
+            eprintln!(
+                "lote {}: no se pudo guardar la versión confirmada: {e:#}",
+                v.lote
+            );
             return;
         }
         eprintln!(
@@ -608,8 +611,7 @@ impl Servicio {
             // encima. Si su tasa quedó por debajo de la mínima, se pide otra versión.
             if let Some(u) = i.publicadas.last().cloned() {
                 let txid = quantic_crypto::ids::txid(&u.tx);
-                if self.hechos().confirmaciones(&txid).is_none() && !self.en_mempool(&txid).await
-                {
+                if self.hechos().confirmaciones(&txid).is_none() && !self.en_mempool(&txid).await {
                     let tasa = self.tasa().await?;
                     match Self::tasa_pagada(i, &u) {
                         Some(pagada) if pagada < tasa => {
@@ -772,7 +774,9 @@ impl Servicio {
             .context("propuesta: transacción de lote mal formada")?;
         let (txs, barrer) = Self::decodificar(&p)?;
         let base = if publicado {
-            i.anterior.clone().context("no está el puente de antes del lote")?
+            i.anterior
+                .clone()
+                .context("no está el puente de antes del lote")?
         } else {
             i.puente.clone()
         };
@@ -868,7 +872,9 @@ impl Servicio {
         };
         let (txs, barrer) = Self::decodificar(&p)?;
         let base = if publicado {
-            i.anterior.clone().context("no está el puente de antes del lote")?
+            i.anterior
+                .clone()
+                .context("no está el puente de antes del lote")?
         } else {
             i.puente.clone()
         };
@@ -1024,8 +1030,7 @@ impl Servicio {
         // Primero al disco; después al nodo. Una versión nueva se anota antes de mandarla:
         // cualquiera de las publicadas puede confirmarse.
         if let Some(v) = i.versiones.as_mut().filter(|v| v.lote == numero) {
-            v.publicadas
-                .push(hex::encode(publicacion.tx.to_bytes()));
+            v.publicadas.push(hex::encode(publicacion.tx.to_bytes()));
             self.disco.guardar_versiones(&serde_json::to_vec(v)?)?;
         }
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
@@ -1210,10 +1215,8 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         servicio.republicar(&mut i).await;
         // Con varias versiones del último lote, se vuelve a avisar a los miembros cuál se sigue:
         // un corte entre guardarla y avisar los dejaría con otra.
-        if i.versiones.is_some() {
-            if let Some(u) = i.publicadas.last() {
-                servicio.avisar(Arc::new(hex::encode(codigo::publicacion_a_bytes(u))));
-            }
+        if let Some(u) = i.publicadas.last().filter(|_| i.versiones.is_some()) {
+            servicio.avisar(Arc::new(hex::encode(codigo::publicacion_a_bytes(u))));
         }
     }
     servicio.vigilar_punta().await;

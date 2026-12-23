@@ -679,10 +679,12 @@ impl Miembro {
                 .tarifa()
                 .ok_or_else(|| mala("la transacción de lote paga más de lo que gasta"))?,
         };
-        i.firmados.reservar_version(p.lote, version).map_err(|e| match e {
-            NoFirmo::Otro(m) => conflicto(json!({ "error": m })),
-            NoFirmo::Disco(e) => Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
-        })?;
+        i.firmados
+            .reservar_version(p.lote, version)
+            .map_err(|e| match e {
+                NoFirmo::Otro(m) => conflicto(json!({ "error": m })),
+                NoFirmo::Disco(e) => Falla(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+            })?;
         let (indice, partes) = prop
             .gasto
             .firmar(&self.llave)
@@ -690,7 +692,10 @@ impl Miembro {
         debug_assert_eq!(indice, self.indice);
         if reemplazo {
             crate::punto_de_prueba("firmado-otra-vez");
-            eprintln!("lote {} firmado otra vez, con tarifa {}", p.lote, version.tarifa);
+            eprintln!(
+                "lote {} firmado otra vez, con tarifa {}",
+                p.lote, version.tarifa
+            );
         } else {
             eprintln!("lote {} firmado", p.lote);
         }
@@ -1102,7 +1107,10 @@ mod tests {
         f.reservar_version(0, version(9, 4, 250)).unwrap();
         assert_eq!(f.cuantas(0), MAX_VERSIONES);
         let e = f.reservar_version(0, version(9, 5, 300)).err().unwrap();
-        assert!(matches!(e, NoFirmo::Otro(ref t) if t.contains("no firmo más")), "{e:?}");
+        assert!(
+            matches!(e, NoFirmo::Otro(ref t) if t.contains("no firmo más")),
+            "{e:?}"
+        );
         // Las anteriores siguen valiendo (por si hay que volver a mandar la firma).
         f.reservar_version(0, version(9, 1, 100)).unwrap();
         // El formato de antes, para el mismo número: solo una de las ya firmadas.
@@ -1114,7 +1122,10 @@ mod tests {
         assert!(matches!(e, NoFirmo::Otro(_)), "{e:?}");
         // Al reabrir, todo sigue igual.
         let mut f = Firmados::abrir(&d, false, 2, false).unwrap();
-        assert_eq!((f.cuantas(0), f.cuantas(1), f.anotados()), (MAX_VERSIONES, 1, 2));
+        assert_eq!(
+            (f.cuantas(0), f.cuantas(1), f.anotados()),
+            (MAX_VERSIONES, 1, 2)
+        );
         assert!(f.reservar_version(0, version(9, 6, 999)).is_err());
         assert!(f.reservar_version(1, version(12, 13, 999)).is_err());
         f.reservar_version(1, version(10, 13, 101)).unwrap();
