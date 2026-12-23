@@ -505,6 +505,46 @@ mod tests {
     }
 
     #[test]
+    fn propuesta_ida_y_vuelta_y_borrar_dos_veces() {
+        let t = tmp("prop");
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(d.propuesta().unwrap(), None);
+        // Borrar sin que exista no es un error (ya se publicó o no hubo).
+        d.borrar_propuesta().unwrap();
+        d.guardar_propuesta(b"{\"lote\":3}").unwrap();
+        assert_eq!(
+            d.propuesta().unwrap().as_deref(),
+            Some(&b"{\"lote\":3}"[..])
+        );
+        d.borrar_propuesta().unwrap();
+        assert_eq!(d.propuesta().unwrap(), None);
+        d.borrar_propuesta().unwrap();
+    }
+
+    #[test]
+    fn un_registro_sano_no_deja_copia_de_descarte() {
+        let t = tmp("sano");
+        let d = Disco::abrir(&t.0).unwrap();
+        for n in 0..3 {
+            d.anadir_pendiente(&pendiente(n)).unwrap();
+        }
+        drop(d);
+        let d = Disco::abrir(&t.0).unwrap();
+        assert_eq!(d.pendientes().unwrap().len(), 3);
+        let copias = fs::read_dir(&t.0)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("descartado")
+            })
+            .count();
+        assert_eq!(copias, 0);
+    }
+
+    #[test]
     fn depositos_ida_y_vuelta_y_vacio() {
         let t = tmp("dep");
         let d = Disco::abrir(&t.0).unwrap();
