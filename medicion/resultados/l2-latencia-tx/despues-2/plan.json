@@ -1,0 +1,17 @@
+{
+ "semilla": 2,
+ "reps": 1,
+ "n_l1": 500,
+ "lotes": [
+  1000
+ ],
+ "tope_por_minuto": 1000,
+ "espaciado_por_minuto": 990,
+ "plan": [
+  [
+   "l2",
+   1000,
+   1
+  ]
+ ]
+}
