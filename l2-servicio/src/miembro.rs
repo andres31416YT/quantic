@@ -651,33 +651,45 @@ impl Miembro {
                 sig - 1
             ) })));
         }
+        // Para un lote ya publicado, cualquier rechazo sigue siendo un conflicto que lo dice,
+        // como antes de que hubiera versiones.
+        let rechazo = |m: String| {
+            if reemplazo {
+                conflicto(json!({ "error": format!(
+                    "el lote {} ya se publicó y esta no es otra versión suya: {m}",
+                    p.lote
+                ) }))
+            } else {
+                mala(m)
+            }
+        };
         let base = if reemplazo {
-            i.anterior.clone().ok_or_else(|| {
-                conflicto(json!({ "error": "no tengo el estado anterior al lote" }))
-            })?
+            i.anterior
+                .clone()
+                .ok_or_else(|| rechazo("no tengo el estado anterior al lote".into()))?
         } else {
             i.puente.clone()
         };
         let prop = base
             .proponer(txs, &barrer, &h, p.tasa)
-            .map_err(|e| mala(format!("el lote no vale para mí: {e}")))?;
+            .map_err(|e| rechazo(format!("el lote no vale para mí: {e}")))?;
         if prop.lote.encabezado.numero != p.lote {
-            return Err(mala("el número del lote no es el que sigue"));
+            return Err(rechazo("el número del lote no es el que sigue".into()));
         }
         let mia = prop.gasto.tx.to_bytes();
         if mia != pedida.to_bytes() {
-            return Err(mala(
-                "la transacción de lote no es la que resulta del lote: no la firmo",
+            return Err(rechazo(
+                "la transacción de lote no es la que resulta del lote: no la firmo".into(),
             ));
         }
         let version = Version {
             huella: huella_lote(p.lote, &prop.gasto.tx)
-                .ok_or_else(|| mala("la transacción de lote no tiene salidas"))?,
+                .ok_or_else(|| rechazo("la transacción de lote no tiene salidas".into()))?,
             tx: sha3_384(&mia),
             tarifa: prop
                 .gasto
                 .tarifa()
-                .ok_or_else(|| mala("la transacción de lote paga más de lo que gasta"))?,
+                .ok_or_else(|| rechazo("la transacción de lote paga más de lo que gasta".into()))?,
         };
         i.firmados
             .reservar_version(p.lote, version)
