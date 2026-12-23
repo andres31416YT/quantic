@@ -33,7 +33,9 @@ async fn main() -> anyhow::Result<()> {
     let cfg = ConfigMiembro::leer(&a.config)?;
     if a.migrar_firmados {
         let n = migrar(&cfg)?;
-        eprintln!("firmados.reg convertido: {n} líneas con suma; el original quedó en firmados.reg.sin-suma");
+        eprintln!(
+            "firmados.reg convertido: {n} líneas con suma; el original quedó en firmados.reg.sin-suma"
+        );
         return Ok(());
     }
     servir_miembro(cfg, a.rehacer_firmados).await

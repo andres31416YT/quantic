@@ -1572,6 +1572,16 @@ mod tests {
         std::fs::write(d3.join(FIRMADOS), format!("3 {a}\n3 {b}\n")).unwrap();
         assert!(migrar_firmados(&d3).is_err());
         assert!(!d3.join(format!("{FIRMADOS}.sin-suma")).exists());
+        // Ni uno sin el salto final, ni uno no canónico; no queda ningún archivo a medias.
+        for malo in [format!("3 {a}"), format!("03 {a}\n"), format!("v 4 {a} {b} 010\n")] {
+            let e = tmp("anterior-malo");
+            std::fs::write(e.join(FIRMADOS), &malo).unwrap();
+            assert!(migrar_firmados(&e).is_err(), "{malo:?}");
+            assert_eq!(std::fs::read_to_string(e.join(FIRMADOS)).unwrap(), malo);
+            assert!(!e.join(format!("{FIRMADOS}.sin-suma")).exists());
+            assert!(!e.join(format!("{FIRMADOS}.nuevo")).exists());
+            let _ = std::fs::remove_dir_all(&e);
+        }
         // Y convierte uno bueno, guardando el original.
         assert_eq!(migrar_firmados(&d).unwrap(), 3);
         assert_eq!(
