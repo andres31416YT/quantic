@@ -738,7 +738,7 @@ class Prueba:
             "fallos": self.fallos, "eventos": self.eventos, "chequeos": self.chequeos,
             "l2_aceptadas": len(self.aceptadas), "l2_dudosas": len(self.dudosas),
             "l2_rechazos_inesperados": self.l2_rechazos_inesperados,
-            "l2_saldo_agotado_en": self.l2_agotada_en,
+            "l2_saldo_agotado_en": getattr(self, "l2_agotada_en", None),
             "l2_lotes_armados": self.lotes_armados,
             "l1_enviadas": self.l1_enviadas, "l1_rechazadas": self.l1_rechazadas,
             "arranques_nodos": [n.arranques for n in getattr(self, "nodos", [])],

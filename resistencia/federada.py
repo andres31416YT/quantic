@@ -170,6 +170,9 @@ class Federada(r.Prueba):
         self.ok("POST", "/deposito", json.dumps({"origen": prep["deposito"], "cuenta": prep["cuenta"]}))
         self.ok("POST", "/armar")
         self.minar(0, 30)
+        # Los miembros miran sus propios nodos: si alguno no llegó a la punta, ve el depósito
+        # con menos de 30 confirmaciones y no firma el barrido.
+        self.converger("depósito confirmado en los 4 nodos")
         self.ok("POST", "/armar")
         self.minar(0, 1)
         self.converger("L2 lista")
