@@ -63,11 +63,17 @@ fn autenticacion(data: &[u8]) {
     let r = aut::comprobar_pedido(CLAVE, "POST", "/firmar", cuerpo, Some(&cab), HORA);
     if r.is_ok() {
         // Solo pasa la que coincide con la buena en hora y MAC (mayúsculas o minúsculas).
-        assert_eq!(cab.to_ascii_lowercase(), buena.to_ascii_lowercase(), "MAC aceptada");
+        assert_eq!(
+            cab.to_ascii_lowercase(),
+            buena.to_ascii_lowercase(),
+            "MAC aceptada"
+        );
     }
     let mac = aut::comprobar_pedido(CLAVE, "POST", "/firmar", cuerpo, Some(&buena), HORA)
         .expect("la buena vale");
-    assert!(aut::comprobar_pedido(CLAVE, "POST", "/publicado", cuerpo, Some(&buena), HORA).is_err());
+    assert!(
+        aut::comprobar_pedido(CLAVE, "POST", "/publicado", cuerpo, Some(&buena), HORA).is_err()
+    );
     assert!(aut::comprobar_pedido(CLAVE, "GET", "/firmar", cuerpo, Some(&buena), HORA).is_err());
     let mut otro = cuerpo.to_vec();
     otro.push(0);
@@ -77,7 +83,11 @@ fn autenticacion(data: &[u8]) {
     assert!(aut::comprobar_respuesta(CLAVE, &mac, 200, cuerpo, Some(&resp)).is_ok());
     assert!(aut::comprobar_respuesta(CLAVE, &mac, 409, cuerpo, Some(&resp)).is_err());
     if aut::comprobar_respuesta(CLAVE, &mac, 200, cuerpo, Some(&cab)).is_ok() {
-        assert_eq!(cab.to_ascii_lowercase(), resp.to_ascii_lowercase(), "respuesta aceptada");
+        assert_eq!(
+            cab.to_ascii_lowercase(),
+            resp.to_ascii_lowercase(),
+            "respuesta aceptada"
+        );
     }
     let _ = aut::mac_de(&cab);
 }
@@ -89,15 +99,24 @@ pub fn propuesta(data: &[u8]) {
         return;
     };
     for t in &p.txs {
-        if let Some(f) = hex::decode(t).ok().and_then(|b| codigo::firmada_de_bytes(&b).ok()) {
-            assert_eq!(hex::encode(codigo::firmada_a_bytes(&f)), t.to_ascii_lowercase());
+        if let Some(f) = hex::decode(t)
+            .ok()
+            .and_then(|b| codigo::firmada_de_bytes(&b).ok())
+        {
+            assert_eq!(
+                hex::encode(codigo::firmada_a_bytes(&f)),
+                t.to_ascii_lowercase()
+            );
         }
     }
     for d in &p.barrer {
         let _ = crate::outpoint(&d.origen);
         let _ = crate::h48(&d.cuenta);
     }
-    if let Some(t) = hex::decode(&p.tx).ok().and_then(|b| Transaction::from_bytes(&b).ok()) {
+    if let Some(t) = hex::decode(&p.tx)
+        .ok()
+        .and_then(|b| Transaction::from_bytes(&b).ok())
+    {
         assert!(t.to_bytes().len() <= data.len());
     }
 }

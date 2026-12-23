@@ -776,7 +776,10 @@ pub mod fuzz {
                 .ok()
                 .and_then(|b| codigo::firmada_de_bytes(&b).ok())
             {
-                assert_eq!(hex::encode(codigo::firmada_a_bytes(&f)), t.to_ascii_lowercase());
+                assert_eq!(
+                    hex::encode(codigo::firmada_a_bytes(&f)),
+                    t.to_ascii_lowercase()
+                );
             }
         }
         for d in &p.barrer {
@@ -816,11 +819,17 @@ pub mod fuzz {
             if *h == DUDOSO {
                 assert!(f.reservar(*n, *h).is_err(), "firmó el lote dudoso {n}");
             } else {
-                assert!(f.reservar(*n, *h).is_ok(), "no repite la firma del lote {n}");
+                assert!(
+                    f.reservar(*n, *h).is_ok(),
+                    "no repite la firma del lote {n}"
+                );
             }
         }
         assert_eq!(f.mapa, antes);
-        let nuevo = antes.keys().next_back().map_or(sig, |m| m.saturating_add(1));
+        let nuevo = antes
+            .keys()
+            .next_back()
+            .map_or(sig, |m| m.saturating_add(1));
         let h = Hash48([0x42; 48]);
         if antes.contains_key(&nuevo) {
             return;
