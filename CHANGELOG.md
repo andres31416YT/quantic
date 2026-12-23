@@ -531,6 +531,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
+  carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
+  el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
+- **Documentación al día con el código** (solo docs). `especificacion-repositorio.md`: 13
+  objetivos de fuzzing (decía 5), full-RBF y CPFP ya implementados (#17, decía pendiente), y el
+  árbol y los trabajos de CI de hoy. `architecture.md`: los servicios fuera del nodo y la L2.
+  `threat-model.md`: defensas que ya estaban en main (cuerpo de bloque que no envenena su id,
+  baneo de pares, topes de la mempool, acceso al RPC, servicios web, riesgo de la federación).
+  `docs/l2/federada.md` y el README de `l2-federada` enlazan el servicio. `rpc.md`:
+  `submitpackage`.
 - **Servicio de la L2: `POST /tx` ya no vuelve a aplicar todas las pendientes ni reescribe su
   archivo en cada petición.** El estado del último lote con las pendientes aplicadas se guarda en
   memoria y se recalcula desde cero al arrancar, al armar un lote y cuando cambia la punta de la

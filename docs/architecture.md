@@ -6,6 +6,24 @@ Las capas sombreadas (`quantic-consensus`, `quantic-script`, `quantic-crypto`, `
 
 En ejecución, `quanticd` (`quantic-node`) integra P2P, RPC, mempool y estado de cadena; `quantic-cli` habla con él por JSON-RPC sobre HTTP.
 
+## Fuera del nodo
+
+Estos servicios son procesos aparte que hablan con `quanticd` por RPC. Cada uno usa un usuario de
+`rpcauth` limitado a sus métodos (`rpcwhitelist`), salvo `medicion`, que usa la cookie de un
+nodo regtest efímero. Ninguno cambia el consenso y el nodo no depende de ellos:
+
+| Servicio | Crate | Redes | Doc |
+| --- | --- | --- | --- |
+| Faucet | `faucet` | testnet, regtest | [faucet.md](faucet.md) |
+| Cartera web | `cartera-web/nucleo` (WebAssembly) y `cartera-web/servidor` | testnet, regtest | [cartera-web.md](cartera-web.md) |
+| Explorador de bloques (solo lectura) | `explorador` | testnet, regtest | [explorador.md](explorador.md) |
+| Servicio de la L2 federada | `l2-servicio`, sobre el prototipo `l2-federada` | solo regtest, solo loopback | [l2/servicio.md](l2/servicio.md) |
+| Carga y medición para la tesis | `medicion` | regtest | [medicion/README.md](../medicion/README.md) |
+
+Los servicios web comparten `quantic-web`: comprobación de red (ninguno arranca en mainnet), RPC
+por loopback, límite de peticiones y cabeceras de seguridad. `quantic-ckp` es la herramienta sin
+conexión de los custodios de checkpoints y `quantic-seeder`, el sembrador DNS.
+
 Reglas de dependencia (las hace cumplir la revisión de PR; `cargo tree -i <crate>` muestra quién depende de cada crate):
 
 1. `quantic-consensus` no depende de red, disco ni reloj: recibe todo por parámetros y traits.
@@ -36,7 +54,10 @@ Lo que usan las capas 2 vive en las capas de consenso y en la cartera. Diseño c
   `combine`.
 
 No hay estado de canal en el nodo: los canales, la federación y los HTLC son lógica de la
-cartera o de un daemon L2 aparte, sobre las mismas tx de la L1.
+cartera o de un servicio aparte, sobre las mismas tx de la L1. La L2 federada ya tiene un
+prototipo (`l2-federada`: estado, lotes y puente) y un servicio local solo para regtest
+(`l2-servicio`), los dos fuera del nodo ([l2/federada.md](l2/federada.md),
+[l2/servicio.md](l2/servicio.md)).
 
 ## Flujo de un bloque
 
