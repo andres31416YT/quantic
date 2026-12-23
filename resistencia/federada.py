@@ -461,7 +461,8 @@ def main() -> int:
     ap.add_argument("--evento-max", type=float, default=7.0)
     ap.add_argument("--mempool-mb", type=int, default=2)
     ap.add_argument("--estadisticas-almacen-s", type=int, default=0,
-                    help="si > 0, los nodos anotan la memoria de RocksDB cada tantos segundos")
+                    help="si > 0, los nodos anotan la memoria de RocksDB cada tantos segundos "
+                         "(necesita un quanticd con estadisticas_almacen_s, de #146)")
     ap.add_argument("--tx-tasa", type=int, default=400, help="transacciones por subida de tasa")
     ap.add_argument("--deposito-qtic", type=float, default=None,
                     help="por defecto, una transferencia por segundo durante --horas, ×1,5")
