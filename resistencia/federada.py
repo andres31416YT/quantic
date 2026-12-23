@@ -199,9 +199,10 @@ class Federada(r.Prueba):
 
     # -- eventos
     def evento(self):
-        tipo = self.rng_ev.choice(["matar_nodo", "matar_servicio", "reiniciar_nodo", "reorg",
-                                   "reorg", "miembros", "miembros", "cinco_caidos", "espejo",
-                                   "tasa"])
+        tipos = ([t for t in self.a.tipos.split(",") if t] or
+                 ["matar_nodo", "matar_servicio", "reiniciar_nodo", "reorg", "reorg", "miembros",
+                  "miembros", "cinco_caidos", "espejo", "tasa"])
+        tipo = self.rng_ev.choice(tipos)
         with self.lock:
             t0 = time.time()
             det = getattr(self, f"ev_{tipo}")()
@@ -430,6 +431,8 @@ def main() -> int:
                     help="por defecto, una transferencia por segundo durante --horas, ×1,5")
     ap.add_argument("--puente-qtic", type=float, default=50.0)
     ap.add_argument("--semilla", type=int, default=None)
+    ap.add_argument("--tipos", default="",
+                   help="solo estos eventos, separados por comas (para corridas cortas de prueba)")
     ap.add_argument("--salida", type=Path, required=True)
     ap.add_argument("--conservar", action="store_true")
     a = ap.parse_args()
