@@ -501,9 +501,11 @@ mod tests {
             );
         assert_eq!(ConfigEspejo::de_texto(&t).unwrap().e.cada_s, 10);
         // Sin cada_s, 10 s; con 0, no arranca.
-        let sin = t.replace("cada_s = 10\n", "");
+        // Sin depender del fin de línea (en Windows el ejemplo puede tener CRLF).
+        assert!(t.contains("cada_s = 10"));
+        let sin = t.replace("cada_s = 10", "");
         assert_eq!(ConfigEspejo::de_texto(&sin).unwrap().e.cada_s, 10);
-        let cero = t.replace("cada_s = 10\n", "cada_s = 0\n");
+        let cero = t.replace("cada_s = 10", "cada_s = 0");
         assert!(ConfigEspejo::de_texto(&cero).is_err());
         assert!(ConfigEspejo::de_texto(ej).is_err());
     }
