@@ -1118,10 +1118,11 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
     let minero = c.texto(&c.direcciones()[0]).unwrap();
     let mut cartera = c;
-    red.minar(0, 110, &minero, &todos).await;
-    // Monedas para llenar las mempools dos veces.
+    // Monedas para llenar las mempools dos veces. `fondear` usa las primeras coinbase, así que
+    // va antes de minar para la cartera.
     let mut f = Firmante::new(Cuenta::quantic());
     let mut monedas = f.fondear(&red, 500).await;
+    red.minar(0, 110, &minero, &todos).await;
     let tanda1 = f.preparar(n, &plan_fijo(220, 1, 1, 40), &mut monedas).await;
     let tanda2 = f
         .preparar(n, &plan_fijo(220, 1, 1, 120), &mut monedas)
@@ -1146,10 +1147,13 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
             vout: u32::try_from(vout).unwrap(),
         }
     };
+    // Un bloque después de cada pago: la cartera no sigue lo que gastó en la mempool, y dos
+    // pagos seguidos podrían gastar la misma moneda (full-RBF se quedaría con el segundo).
     let inicial = pagar(p.compromiso_puente(), QTIC).await;
-    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
-    let otro = pagar(p.compromiso_deposito(&id(202)), 2 * QTIC).await;
     red.minar(0, 1, &minero, &todos).await;
+    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+
     let caido = format!("http://127.0.0.1:{}", puerto_libre());
     let mut ms: Vec<Option<Atiende>> = Vec::new();
     for i in 0..15 {
@@ -1229,58 +1233,11 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         assert_eq!(k, if i < 10 { 2 } else { 1 }, "miembro {i}");
     }
 
-    // 4. Un reemplazo del lote 0 con otra raíz (barre otro depósito) o con otra salida puente
-    //    no se firma. Se pide como lo haría un coordinador, con la clave del miembro 0.
-    let l0 = {
-        let l = get(&format!("{}/lote/0", s.url)).await;
-        codigo::publicacion_de_bytes(&hex::decode(l["hex"].as_str().unwrap()).unwrap()).unwrap()
-    };
-    let h = PorRpc(&n.rpc);
-    let base = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
-    let tasa_ahora = Cartera::tasa_minima(&n.rpc).await.unwrap();
-    let pide = |prop: &quantic_l2_federada::puente::Propuesta, lote: u64, tasa: u64| PideFirma {
-        lote,
-        tasa,
-        txs: prop.lote.txs.iter().map(hx).collect(),
-        barrer: prop
-            .barridos
-            .iter()
-            .map(quantic_l2_servicio::miembro::DepositoJson::de)
-            .collect(),
-        tx: hex::encode(prop.gasto.tx.to_bytes()),
-    };
-    let dep_otro = quantic_l2_federada::puente::Deposito {
-        origen: otro,
-        valor: 2 * QTIC,
-        cuenta: id(202),
-    };
-    let mut barrer = l0.barridos.clone();
-    barrer.push(dep_otro);
-    let otra_raiz = base
-        .proponer(l0.lote.txs.clone(), &barrer, &h, tasa_ahora + 1)
-        .unwrap();
-    let misma = base
-        .proponer(l0.lote.txs.clone(), &l0.barridos, &h, tasa_ahora + 1)
-        .unwrap();
-    let mut otro_puente = pide(&misma, 0, tasa_ahora + 1);
-    {
-        let mut t = misma.gasto.tx.clone();
-        t.outputs.last_mut().unwrap().commitment = Hash48([0x5a; 48]);
-        otro_puente.tx = hex::encode(t.to_bytes());
-    }
-    let url0 = ms[0].as_ref().unwrap().url.clone();
-    for (que, pf) in [
-        ("otra raíz", pide(&otra_raiz, 0, tasa_ahora + 1)),
-        ("otra salida puente", otro_puente),
-    ] {
-        let antes = firmados(&dir.0, 0);
-        let b = serde_json::to_vec(&pf).unwrap();
-        let (st, v) = pedir(&url0, 0, "/firmar", &b, ahora()).await;
-        assert_ne!(st, StatusCode::OK, "{que}: {v}");
-        assert_eq!(firmados(&dir.0, 0), antes, "{que}: no anota nada");
-    }
-
-    // 5. El lote 1 espera a que el 0 sea firme.
+    // 5. El lote 1 espera a que el 0 sea firme: con un depósito por barrer, no se arma. (Un
+    //    barrido solo empieza con menos de T_D − C_dep − 21 = 9 confirmaciones, así que ese
+    //    depósito se descarta mientras tanto, y el lote 1 barre otro nuevo.)
+    let otro = pagar(p.compromiso_deposito(&id(202)), 2 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
     let (st, v) = post(&format!("{}/deposito", s.url), dep(&otro, 202)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
@@ -1289,9 +1246,23 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         (StatusCode::OK, Value::Null),
         "{v}"
     );
+    assert_eq!(get(&format!("{}/estado", s.url)).await["depositos"], 1);
     red.minar(0, 21, &minero, &todos).await;
+    let nuevo = pagar(p.compromiso_deposito(&id(205)), 5 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    // Y otro, sin registrar, para el paso 7.
+    let tercero = pagar(p.compromiso_deposito(&id(204)), 5 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let (st, v) = post(&format!("{}/deposito", s.url), dep(&nuevo, 205)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
     let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
-    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
+    assert_eq!(
+        (st, v["lote"].clone()),
+        (StatusCode::OK, json!(1)),
+        "{v}\n{}\n{}",
+        get(&format!("{}/estado", s.url)).await,
+        std::fs::read_to_string(&s.log).unwrap_or_default()
+    );
     assert!(get(&format!("{}/estado", s.url)).await["versiones"].is_null());
     let tx_a = v["txid"].as_str().unwrap().to_string();
     for m in &ms {
@@ -1316,6 +1287,88 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         !en_mempool(n, &tx_a).await,
         "el lote 1 sigue en la mempool de n0"
     );
+
+    // 7. Con el lote 1 fuera de la mempool, otra versión con otra raíz (barre otro depósito),
+    //    con otro retiro o con otra salida puente no se firma. Se pide como lo haría un
+    //    coordinador, con la clave del miembro 2, que firmó la versión A.
+    {
+        let h = PorRpc(&n.rpc);
+        let publicada = |k: u64| {
+            let url = s.url.clone();
+            async move {
+                let l = get(&format!("{url}/lote/{k}")).await;
+                codigo::publicacion_de_bytes(&hex::decode(l["hex"].as_str().unwrap()).unwrap())
+                    .unwrap()
+            }
+        };
+        let p0 = publicada(0).await;
+        let p1 = publicada(1).await;
+        let mut b1 = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
+        b1.reaplicar(&p0, &h).unwrap();
+        let t1 = Cartera::tasa_minima(&n.rpc).await.unwrap();
+        let pide = |prop: &quantic_l2_federada::puente::Propuesta| PideFirma {
+            lote: 1,
+            tasa: t1,
+            txs: prop.lote.txs.iter().map(hx).collect(),
+            barrer: prop
+                .barridos
+                .iter()
+                .map(quantic_l2_servicio::miembro::DepositoJson::de)
+                .collect(),
+            tx: hex::encode(prop.gasto.tx.to_bytes()),
+        };
+        let misma = b1
+            .proponer(p1.lote.txs.clone(), &p1.barridos, &h, t1)
+            .unwrap();
+        let mut barrer = p1.barridos.clone();
+        barrer.push(quantic_l2_federada::puente::Deposito {
+            origen: tercero,
+            valor: 5 * QTIC,
+            cuenta: id(204),
+        });
+        let otra_raiz = b1.proponer(p1.lote.txs.clone(), &barrer, &h, t1).unwrap();
+        let mut otro_puente = pide(&misma);
+        let mut tx = misma.gasto.tx.clone();
+        tx.outputs.last_mut().unwrap().commitment = Hash48([0x5a; 48]);
+        otro_puente.tx = hex::encode(tx.to_bytes());
+        let retiro = Firmada::firmar(
+            Tx::Retiro {
+                de: id(201),
+                destino: Hash48([0x33; 48]),
+                monto: QTIC / 2,
+                tarifa: 100_000,
+                nonce: 0,
+            },
+            &llave(201),
+            &fed,
+        )
+        .unwrap();
+        let mut txs = p1.lote.txs.clone();
+        txs.push(retiro);
+        let otro_retiro = match b1.proponer(txs.clone(), &p1.barridos, &h, t1) {
+            Ok(prop) => pide(&prop),
+            // Si el retiro no vale sobre ese estado, se pide igual: tampoco se firma.
+            Err(e) => {
+                eprintln!("el retiro no vale sobre el estado del lote 0: {e}");
+                PideFirma {
+                    txs: txs.iter().map(hx).collect(),
+                    ..pide(&misma)
+                }
+            }
+        };
+        let url2 = ms[2].as_ref().unwrap().url.clone();
+        for (que, pf) in [
+            ("otra raíz", pide(&otra_raiz)),
+            ("otra salida puente", otro_puente),
+            ("otro retiro", otro_retiro),
+        ] {
+            let antes = firmados(&dir.0, 2);
+            let b = serde_json::to_vec(&pf).unwrap();
+            let (st, v) = pedir(&url2, 2, "/firmar", &b, ahora()).await;
+            assert_ne!(st, StatusCode::OK, "{que}: {v}");
+            assert_eq!(firmados(&dir.0, 2), antes, "{que}: no anota nada");
+        }
+    }
     ms[0] = None;
     ms[1] = None;
     ms[0] = Some(
@@ -1397,49 +1450,6 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         }
     }
 
-    // 7. Un reemplazo del lote 1 con otro retiro no se firma.
-    {
-        let l = get(&format!("{}/lote/0", s.url)).await;
-        let p0 = codigo::publicacion_de_bytes(&hex::decode(l["hex"].as_str().unwrap()).unwrap())
-            .unwrap();
-        let mut b1 = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
-        b1.reaplicar(&p0, &h).unwrap();
-        let l = get(&format!("{}/lote/1", s.url)).await;
-        let p1 = codigo::publicacion_de_bytes(&hex::decode(l["hex"].as_str().unwrap()).unwrap())
-            .unwrap();
-        let retiro = Firmada::firmar(
-            Tx::Retiro {
-                de: id(201),
-                destino: Hash48([0x33; 48]),
-                monto: QTIC / 2,
-                tarifa: 100_000,
-                nonce: 0,
-            },
-            &llave(201),
-            &fed,
-        )
-        .unwrap();
-        let mut txs = p1.lote.txs.clone();
-        txs.push(retiro);
-        let tasa_ahora = Cartera::tasa_minima(&n.rpc).await.unwrap();
-        let antes = firmados(&dir.0, 2);
-        let pf = match b1.proponer(txs, &p1.barridos, &h, tasa_ahora + 1) {
-            Ok(prop) => pide(&prop, 1, tasa_ahora + 1),
-            // Si el retiro no vale contra ese estado, igual se pide: tampoco se firma.
-            Err(_) => PideFirma {
-                lote: 1,
-                tasa: tasa_ahora + 1,
-                txs: p1.lote.txs.iter().map(hx).collect(),
-                barrer: vec![],
-                tx: String::new(),
-            },
-        };
-        let b = serde_json::to_vec(&pf).unwrap();
-        let (st, v) = pedir(&ms[2].as_ref().unwrap().url, 2, "/firmar", &b, ahora()).await;
-        assert_ne!(st, StatusCode::OK, "otro retiro: {v}");
-        assert_eq!(firmados(&dir.0, 2), antes, "otro retiro: no anota nada");
-    }
-
     // 8. En la otra mitad (n2 y n3) se confirma la versión A, en una rama más larga. Al unir,
     //    la red se queda con A: el coordinador y los miembros la siguen.
     let ganadora = red.minar(2, 3, &minero, &[2, 3]).await;
@@ -1467,6 +1477,7 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
         );
     }
     // Lo que reconstruye cualquiera desde lo publicado coincide.
+    let h = PorRpc(&n.rpc);
     let mut v = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
     for k in 0..=1 {
         let l = get(&format!("{}/lote/{k}", s.url)).await;
@@ -1483,7 +1494,12 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     // 9. Con A firme, sigue el lote 2 (acredita el primer depósito).
     red.minar(0, 21, &minero, &todos).await;
     let (st, r) = post(&format!("{}/armar", s.url), String::new()).await;
-    assert_eq!((st, r["lote"].clone()), (StatusCode::OK, json!(2)), "{r}");
+    assert_eq!(
+        (st, r["lote"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{r}\n{}",
+        std::fs::read_to_string(&s.log).unwrap_or_default()
+    );
 }
 
 fn h48(t: &str) -> Hash48 {

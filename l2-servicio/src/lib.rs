@@ -596,9 +596,22 @@ impl Servicio {
                     }
                     return self.armar_propuesto(i, p, false).await.map(Some);
                 }
-                if p.lote + 1 == sig {
-                    // Otra versión del último lote publicado, pedida antes de un corte.
+                // Otra versión del último lote publicado, pedida antes de un corte. Si alguna
+                // versión de ese lote ya está en un bloque (`seguir_version` la acaba de
+                // adoptar), la propuesta sobra: se borra sin pedir firmas.
+                let en_cadena = i.publicadas.last().is_some_and(|u| {
+                    self.hechos()
+                        .confirmaciones(&quantic_crypto::ids::txid(&u.tx))
+                        .is_some()
+                });
+                if p.lote + 1 == sig && !en_cadena {
                     return self.armar_propuesto(i, p, true).await.map(Some);
+                }
+                if p.lote + 1 == sig {
+                    eprintln!(
+                        "lote {}: ya hay una versión en un bloque; se borra la propuesta de otra",
+                        p.lote
+                    );
                 }
                 self.disco.borrar_propuesta()?;
             }
