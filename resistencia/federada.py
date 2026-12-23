@@ -54,7 +54,7 @@ from resistencia import (  # noqa: E402
     METODOS_L2, Bitacora, Nodo, Puente, Servicio, ahora, medicion, parar_proc, recursos, tam_dir,
 )
 
-TASA_MAX_EVENTO = 40  # tasa más alta que pide una subida de tasa (ver ev_tasa)
+TASA_MAX_EVENTO = 30  # tasa más alta que pide una subida de tasa (ver ev_tasa)
 MIEMBROS = 15
 K = 11
 COIN = r.COIN
@@ -306,7 +306,7 @@ class Federada(r.Prueba):
     def ev_tasa(self):
         antes = self.tasa_minima()
         # `generar` gasta monedas de 200 000 quanta y exige que la tarifa no pase de la mitad: con
-        # transacciones de unos 2000 vbytes, una tasa de más de ~50 no se puede pagar. Tope 40.
+        # transacciones de unos 2000 vbytes, una tasa de más de ~50 no se puede pagar. Tope 30, con margen.
         tasa = min(antes * self.rng_ev.randint(3, 8), TASA_MAX_EVENTO)
         if tasa <= antes:
             return {"tasa_antes": antes, "nota": f"la mínima ya llega al tope {TASA_MAX_EVENTO}"}
