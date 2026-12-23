@@ -21,7 +21,7 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -426,9 +426,13 @@ impl Disco {
         if abierto.f.is_none() {
             let ruta = self.dir.join(REGISTRO);
             let nuevo = !ruta.exists();
+            // Sin `append`: en Windows quita el permiso de escritura que necesita `set_len` para
+            // deshacer. Se abre para escribir y cada entrada va al final (`seek` abajo); un solo
+            // proceso usa la carpeta (`.bloqueo`) y el mutex ordena las escrituras.
             let f = OpenOptions::new()
-                .append(true)
+                .write(true)
                 .create(true)
+                .truncate(false)
                 .open(&ruta)
                 .with_context(|| format!("{}", ruta.display()))?;
             // Un archivo recién creado queda en disco al sincronizar la carpeta (ver `escribir`).
@@ -443,7 +447,7 @@ impl Disco {
         let Some(f) = abierto.f.as_mut() else {
             anyhow::bail!("registro de pendientes sin abrir");
         };
-        let largo = f.metadata()?.len();
+        let largo = f.seek(SeekFrom::End(0))?;
         let r = escribir_y_sincronizar(f, &entrada(&codigo::firmada_a_bytes(t)));
         if r.is_err() {
             // Pudo quedar una entrada a medias: se corta el archivo donde estaba. Si ni eso se

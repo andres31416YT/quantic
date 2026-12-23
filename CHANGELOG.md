@@ -682,6 +682,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Servicio L2: `pendientes.reg` se puede deshacer también en Windows** (`l2-servicio/src/disco.rs`).
+  Se abría con `append`, que en Windows quita el permiso que `set_len` necesita. Una entrada
+  escrita a medias no se podía cortar, y no se aceptaban transacciones hasta el lote siguiente.
+  Ahora se abre para escribir y cada entrada va al final. La sincronización antes de responder
+  «aceptada» no cambia, y una prueba que corre también en Windows lo comprueba.
 - **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
   (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
   SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
