@@ -355,6 +355,77 @@ opción queda descartada: dejar que un miembro firme un segundo lote `n` porque 
 Mientras la primera transacción siga siendo válida, cualquiera de las dos podría confirmarse, y
 una reorganización podría cambiar una por otra.
 
+### D. Reemplazo por tarifa del mismo lote (diseño para regtest)
+
+Para el caso 1 hay una salida que no pide firmar otro lote: volver a firmar **el mismo** con más
+tarifa. Está programada solo para regtest, en un PR sin fusionar; para testnet falta decidirla.
+
+**Qué es «el mismo lote».** Dos versiones del lote `n` tienen la misma huella:
+`sha3_384("QTC-L2-HUELLA-v1" ‖ n ‖ tx)`, donde `tx` es la transacción de lote sin testigos y con
+el valor de la salida puente nueva puesto a 0. La huella fija:
+- el número, la raíz (extensión `0x0002`) y, con ella, todo el lote de la L2;
+- las entradas en orden: la misma salida puente vigente y los mismos barridos;
+- las salidas de los retiros, y el compromiso de la salida puente nueva;
+- versión, `lock_time` y `sequence`.
+
+Solo quedan libres la tarifa y el cambio del puente, que suman lo mismo. Como todas las versiones
+gastan la misma salida puente, **en la cadena solo puede confirmarse una**.
+
+**Lo que comprueba cada miembro, por su cuenta y antes de firmar:**
+- que rehace la transacción pedida desde el lote, con su propio nodo, como siempre;
+- que su huella es la del lote `n` que ya firmó, si firmó alguno; si cambia cualquier otra
+  cosa, no firma;
+- que la tarifa es mayor que la de todas las versiones que firmó, que la tasa está entre la
+  mínima de su nodo y el doble, y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
+- que no firmó ningún lote después del `n`.
+
+Antes de responder, anota la versión en `firmados.reg` (huella, hash de la transacción y tarifa)
+y lo sincroniza. La tarifa sale del sobrante del puente, y el puente sigue solvente: si no
+alcanza, no hay reemplazo (§ 5, invariante). Nunca sale del saldo de los usuarios.
+
+**Registros de antes.** Una línea vieja de `firmados.reg` (`n hash`) se sigue leyendo igual. Solo
+permite firmar esa misma transacción. Un lote firmado antes de este cambio no admite reemplazos,
+así que la protección contra la doble firma no se debilita.
+
+**Cuándo se reemplaza.** El coordinador reemplaza solo el último lote, y solo si todavía no pidió
+firmas para el siguiente:
+- una propuesta guardada sin publicar, cuya tasa quedó por debajo de la mínima;
+- un lote publicado que no está en un bloque ni en la mempool, y que el nodo ya no acepta.
+
+Antes de pedir firmas guarda las versiones que firmaron los miembros (`versiones.json`). Si con
+la tasa nueva la propuesta deja de valer, no se reemplaza: se detiene con un aviso claro. Por
+ejemplo, si una reorganización se llevó un depósito, o un retiro o un barrido queda por debajo
+del mínimo de D5. Eso es el caso 2, que queda para las salidas A y B.
+
+**Cualquiera de las versiones puede confirmarse, incluida la primera.** El coordinador y los
+miembros siguen la versión que esté en la cadena. Si se confirma otra, rehacen el puente desde el
+estado anterior al lote `n` con esa versión y la guardan en disco. Los espejos solo copian lotes
+con `CONFIRMACIONES_MIN` (21) confirmaciones, más que `MAX_REORG`, así que no ven versiones que
+una reorganización pueda quitar.
+
+**Después de un reemplazo, el lote `n + 1` espera a que el `n` sea firme.** Es decir, a que la
+versión de la cadena tenga más de `MAX_REORG` confirmaciones. Lo exigen el coordinador al
+proponer y cada miembro al firmar. Sin esta regla, un `n + 1` armado sobre una versión podría
+quedar sin valor si una reorganización confirma la otra. Los miembros que ya lo hubieran firmado
+no podrían firmar otro `n + 1`, y la L2 se detendría.
+
+**Por qué no permite dos lotes distintos con el mismo número:**
+- Todas las versiones del `n` llevan el mismo lote de la L2 (misma huella, misma raíz) y gastan
+  la misma salida, así que se confirma una sola.
+- Para el `n + 1` la regla de siempre no cambia. Cada miembro firma un solo lote `n + 1`, porque
+  su huella incluye la salida puente que gasta. Si 11 firmaron uno, quedan 4 para cualquier otro.
+
+**Riesgos:**
+- Una versión vieja, con menos tarifa, puede confirmarse más tarde. Es válida y se acepta, como
+  si no hubiera habido reemplazo.
+- Si la tasa sube más del doble entre una vuelta y la siguiente, hacen falta varios reemplazos, y
+  `MAX_VERSIONES` puede no alcanzar. Entonces se detiene, como hoy.
+- El lote siguiente espera unos 21 bloques tras cada reemplazo: se pierde continuidad, no
+  seguridad.
+- Un coordinador malicioso podría juntar `k` firmas de dos versiones y publicar la que quiera.
+  Las dos llevan el mismo lote y pagan los mismos retiros; solo cambia cuánto del sobrante se va
+  en tarifa, con el tope de la tasa.
+
 ## Decisiones
 
 Todas fueron tomadas por el usuario el 2026-12-21 y se pueden revertir, porque nada de esto es
