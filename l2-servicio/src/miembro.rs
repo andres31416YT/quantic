@@ -52,8 +52,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::{
-    CSP, PorRpc, autenticacion as aut, c_dep, disco::Disco, tasa_maxima, tasa_tope, h48, leer_firmantes, leer_llaves,
-    outpoint, texto,
+    CSP, PorRpc, autenticacion as aut, c_dep, disco::Disco, h48, leer_firmantes, leer_llaves,
+    outpoint, tasa_maxima, tasa_tope, texto,
 };
 
 /// Tope del cuerpo de una petición: 1000 transacciones de unos 7,5 KB en hexadecimal.
@@ -122,7 +122,10 @@ impl ConfigMiembro {
             "el miembro de la L2 solo funciona en regtest: no arranca en {}",
             servidor.params.network.name()
         );
-        ensure!(t.miembro.tasa_tope > 0, "tasa_tope tiene que ser mayor que 0");
+        ensure!(
+            t.miembro.tasa_tope > 0,
+            "tasa_tope tiene que ser mayor que 0"
+        );
         ensure!(
             servidor.escuchar.ip().is_loopback(),
             "el miembro de la L2 solo escucha en loopback (127.0.0.1 o ::1), no en {}",

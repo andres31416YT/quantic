@@ -465,7 +465,9 @@ impl Servicio {
                         "miembro {quien}: tasa mínima {t} fuera de 1 a {} (el tope): se descarta",
                         self.tasa_tope
                     ),
-                    None => eprintln!("miembro {quien}: respuesta a /tasa mal formada: se descarta"),
+                    None => {
+                        eprintln!("miembro {quien}: respuesta a /tasa mal formada: se descarta")
+                    }
                 },
                 Ok(Ok((c, v))) => eprintln!("miembro {quien}: /tasa respondió {c} {v}"),
                 Ok(Err(e)) => eprintln!("miembro {quien}: /tasa: {e:#}"),

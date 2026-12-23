@@ -1592,7 +1592,14 @@ async fn tasa_entre_nodos_distintos() {
     // Un lote que barre un depósito nuevo (cuenta 210 + j): lo arma y lo confirma.
     let mut j = 0u8;
     let mut un_lote = async |red: &Red, cartera: &mut Cartera, que: &str| -> u64 {
-        let o = pagar(red, cartera, p.compromiso_deposito(&id(210 + j)), 5 * QTIC, &minero).await;
+        let o = pagar(
+            red,
+            cartera,
+            p.compromiso_deposito(&id(210 + j)),
+            5 * QTIC,
+            &minero,
+        )
+        .await;
         let d = json!({ "origen": inicial_txt(&o), "cuenta": hex::encode(id(210 + j).0) });
         j += 1;
         let (st, v) = post(&format!("{}/deposito", s.url), d.to_string()).await;
@@ -1656,14 +1663,20 @@ async fn tasa_entre_nodos_distintos() {
     red.reiniciar(0, qs, &extra).await;
     let t = tasas(&red).await;
     assert!(t[1] > 2 * t[0], "los nodos tienen que no coincidir: {t:?}");
-    assert_eq!(un_lote(&red, &mut cartera, "nodo del coordinador reiniciado").await, 2);
+    assert_eq!(
+        un_lote(&red, &mut cartera, "nodo del coordinador reiniciado").await,
+        2
+    );
 
     // 4. Sube otra vez en n0 (n1 sigue alto) y se reinicia el nodo de los miembros 8 a 14.
     subir_tasa(&red, 0, &todos, &tandas[2], &minero).await;
     red.reiniciar(1, qs, &extra).await;
     let t = tasas(&red).await;
     assert!(t[0] > 2 * t[1], "los nodos tienen que no coincidir: {t:?}");
-    assert_eq!(un_lote(&red, &mut cartera, "nodo de miembros reiniciado").await, 3);
+    assert_eq!(
+        un_lote(&red, &mut cartera, "nodo de miembros reiniciado").await,
+        3
+    );
 
     // 5. Un coordinador que pide más que el tope (y que el doble de cada mínima): nadie firma,
     //    y nadie anota nada.
@@ -1679,7 +1692,10 @@ async fn tasa_entre_nodos_distintos() {
         let antes = firmados(&dir.0, i);
         let (st, v) = pedir(&m.as_ref().unwrap().url, i, "/firmar", &cuerpo, ahora()).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "miembro {i}: {v}");
-        assert!(v.to_string().contains("fuera de lo aceptado"), "miembro {i}: {v}");
+        assert!(
+            v.to_string().contains("fuera de lo aceptado"),
+            "miembro {i}: {v}"
+        );
         assert_eq!(firmados(&dir.0, i), antes, "miembro {i}");
     }
 }
