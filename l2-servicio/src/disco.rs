@@ -11,9 +11,12 @@
 //!
 //! Lo que se reescribe entero va primero a un temporal, se sincroniza y se renombra: después de
 //! un corte queda la versión vieja o la nueva, nunca una a medias. En el registro, cada entrada
-//! lleva una marca, su largo y una suma de comprobación: si un corte dejó la última a medias,
-//! se descarta (no se había respondido «aceptada»); si hay daño antes del final, el servicio no
-//! arranca y lo dice. El estado de la L2 no se guarda: se reconstruye aplicando los lotes en
+//! lleva una marca, su largo y una suma de comprobación. Si el final no forma una entrada sana,
+//! se copia a `pendientes.reg.descartado-<segundos>-<n>` (sincronizada, sin pisar copias
+//! anteriores; si no se puede, el servicio no arranca) y se descarta. Si viene de un corte a
+//! mitad de escritura, todavía no se había respondido «aceptada»; si la última entrada se dañó
+//! después de escribirla, puede ser una transacción ya aceptada, y la copia permite revisarla.
+//! Si hay daño antes del final, el servicio no arranca y lo dice. El estado de la L2 no se guarda: se reconstruye aplicando los lotes en
 //! orden.
 
 use std::{
@@ -89,6 +92,17 @@ fn entrada_valida(b: &[u8]) -> Option<&[u8]> {
     (b[8 + n..SOBRE + n] == suma(&largo, datos)).then_some(datos)
 }
 
+/// El aviso al descartar el final del registro.
+fn aviso_descarte(n: usize, copia: &Path) -> String {
+    format!(
+        "{REGISTRO}: se descartan {n} bytes del final que no forman una entrada sana; copia \
+         guardada en {}. Si vienen de un corte a mitad de escritura, no se había respondido \
+         «aceptada»; si la última entrada se dañó después de escribirla, puede ser una \
+         transacción ya aceptada: revise la copia",
+        copia.display()
+    )
+}
+
 /// Lo leído del registro: las transacciones y el largo de la parte sana.
 struct Leido<'a> {
     entradas: Vec<&'a [u8]>,
@@ -114,7 +128,9 @@ fn leer_registro(b: &[u8]) -> anyhow::Result<Leido<'_>> {
                     .any(|i| entrada_valida(&resto[i..]).is_some());
                 ensure!(
                     !mas_adelante,
-                    "{REGISTRO} está dañado en el byte {pos} (después de {} entradas sanas), y                      hay entradas sanas más adelante: no se arranca para no perder                      transacciones aceptadas. Revise el archivo o restáurelo de una copia",
+                    "{REGISTRO} está dañado en el byte {pos} (después de {} entradas sanas), y \
+                     hay entradas sanas más adelante: no se arranca para no perder \
+                     transacciones aceptadas. Revise el archivo o restáurelo de una copia",
                     entradas.len()
                 );
                 break;
@@ -277,10 +293,8 @@ impl Disco {
         if let Some(b) = leer(&self.dir.join(REGISTRO))? {
             let l = leer_registro(&b)?;
             if l.sano < b.len() {
-                eprintln!(
-                    "{REGISTRO}: se descartan {} bytes del final, de una escritura que un corte                      dejó a medias (no se había respondido «aceptada»)",
-                    b.len() - l.sano
-                );
+                let copia = self.guardar_descartado(&b[l.sano..])?;
+                eprintln!("{}", aviso_descarte(b.len() - l.sano, &copia));
             }
             return l
                 .entradas
@@ -297,6 +311,46 @@ impl Disco {
         partes(&b)
             .and_then(|v| v.into_iter().map(codigo::firmada_de_bytes).collect())
             .context("pendientes.bin mal formado")
+    }
+
+    /// Guarda `bytes` (el final descartado del registro) en un archivo nuevo de la carpeta,
+    /// sincronizado, sin pisar copias anteriores. Devuelve su ruta.
+    fn guardar_descartado(&self, bytes: &[u8]) -> anyhow::Result<PathBuf> {
+        let hace = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        for n in 0..1000u32 {
+            let ruta = self.dir.join(format!("{REGISTRO}.descartado-{hace}-{n}"));
+            let mut f = match OpenOptions::new().write(true).create_new(true).open(&ruta) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!(
+                            "no se pudo guardar la copia del final de {REGISTRO} en {}: no se \
+                             arranca",
+                            ruta.display()
+                        )
+                    });
+                }
+            };
+            f.write_all(bytes)
+                .and_then(|()| f.sync_all())
+                .with_context(|| {
+                    format!(
+                        "no se pudo guardar la copia del final de {REGISTRO} en {}: no se arranca",
+                        ruta.display()
+                    )
+                })?;
+            #[cfg(unix)]
+            File::open(&self.dir)?.sync_all()?;
+            return Ok(ruta);
+        }
+        anyhow::bail!(
+            "demasiadas copias del final de {REGISTRO} en {}",
+            self.dir.display()
+        )
     }
 
     /// Reescribe el registro entero con `v` (al armar un lote y al arrancar), y borra el archivo
@@ -508,18 +562,102 @@ mod tests {
         for resto in restos {
             fs::write(&ruta, [&sanas[..], &resto].concat()).unwrap();
             let d = Disco::abrir(&t.0).unwrap();
+            let copias_antes = copias(&t.0);
             assert_eq!(
                 d.pendientes().unwrap(),
                 aceptadas,
                 "resto de {}",
                 resto.len()
             );
+            // Lo descartado queda en una copia nueva, con los bytes exactos.
+            let nuevas: Vec<_> = copias(&t.0)
+                .into_iter()
+                .filter(|c| !copias_antes.contains(c))
+                .collect();
+            assert_eq!(nuevas.len(), 1);
+            assert_eq!(fs::read(&nuevas[0]).unwrap(), resto);
             // Al arrancar se reescribe, y después se puede seguir añadiendo.
             d.guardar_pendientes(&aceptadas).unwrap();
             d.anadir_pendiente(&pendiente(5)).unwrap();
             let mut seis = aceptadas.clone();
             seis.push(pendiente(5));
             assert_eq!(d.pendientes().unwrap(), seis);
+        }
+    }
+
+    fn copias(dir: &Path) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&format!("{REGISTRO}.descartado-")))
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Sin tiras de espacios ni saltos de línea en medio de una frase.
+    fn bien_escrito(m: &str) {
+        assert!(!m.contains("  ") && !m.contains('\n'), "{m:?}");
+    }
+
+    #[test]
+    fn la_ultima_entrada_danada_se_descarta_y_su_copia_conserva_los_bytes() {
+        let t = tmp("ultima");
+        let ruta = t.0.join(REGISTRO);
+        let d = Disco::abrir(&t.0).unwrap();
+        for n in 0..4 {
+            d.anadir_pendiente(&pendiente(n)).unwrap();
+        }
+        let mut b = fs::read(&ruta).unwrap();
+        let largo = b.len() / 4;
+        let ultima = b.len() - largo;
+        // Un byte cambiado en los datos de la última entrada, completa.
+        b[ultima + 40] ^= 0x10;
+        let esperado = b[ultima..].to_vec();
+        fs::write(&ruta, &b).unwrap();
+        assert_eq!(
+            d.pendientes().unwrap(),
+            (0..3).map(pendiente).collect::<Vec<_>>()
+        );
+        let c = copias(&t.0);
+        assert_eq!(c.len(), 1);
+        assert_eq!(fs::read(&c[0]).unwrap(), esperado);
+        // Una segunda lectura no pisa la primera copia.
+        assert_eq!(d.pendientes().unwrap().len(), 3);
+        assert_eq!(copias(&t.0).len(), 2);
+        assert_eq!(fs::read(&c[0]).unwrap(), esperado);
+        // El aviso nombra la copia y no afirma que no se había respondido.
+        let aviso = aviso_descarte(esperado.len(), &c[0]);
+        bien_escrito(&aviso);
+        assert!(aviso.contains(&c[0].display().to_string()));
+        assert!(aviso.contains("puede ser una transacción ya aceptada"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn si_no_se_puede_guardar_la_copia_no_arranca() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tmp("sincopia");
+        let ruta = t.0.join(REGISTRO);
+        let d = Disco::abrir(&t.0).unwrap();
+        d.anadir_pendiente(&pendiente(0)).unwrap();
+        let mut b = fs::read(&ruta).unwrap();
+        b.extend_from_slice(&[1, 2, 3]);
+        fs::write(&ruta, &b).unwrap();
+        fs::set_permissions(&t.0, fs::Permissions::from_mode(0o500)).unwrap();
+        // Como superusuario la carpeta sigue escribible: ahí no hay nada que probar.
+        let escribible = File::create(t.0.join("prueba")).is_ok();
+        let r = d.pendientes();
+        fs::set_permissions(&t.0, fs::Permissions::from_mode(0o700)).unwrap();
+        if !escribible {
+            let e = format!("{:#}", r.unwrap_err());
+            assert!(e.contains("no se arranca"), "{e}");
+            bien_escrito(&e);
         }
     }
 
@@ -547,6 +685,7 @@ mod tests {
             let e = format!("{:#}", d.pendientes().unwrap_err());
             assert!(e.contains("dañado en el byte"), "{e}");
             assert!(e.contains("después de 2 entradas sanas"), "{e}");
+            bien_escrito(&e);
         }
     }
 }

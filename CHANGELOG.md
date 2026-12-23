@@ -536,8 +536,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   memoria y se recalcula desde cero al arrancar, al armar un lote y cuando cambia la punta de la
   cadena (también en una reorganización). Cada transacción nueva se añade a un registro
   (`pendientes.reg`, con marca, largo y suma por entrada) y se sincroniza antes de responder
-  «aceptada»; una última entrada cortada se descarta, y un daño en medio detiene el arranque con un
-  error claro. No cambian las reglas de `quantic-l2-federada`, los topes ni las comprobaciones de
+  «aceptada». Un final que no forma una entrada sana se copia a un archivo aparte (sincronizado, sin
+  pisar copias; si no se puede, no arranca) y se descarta; un daño en medio detiene el arranque con
+  un error claro. No cambian las reglas de `quantic-l2-federada`, los topes ni las comprobaciones de
   firma, nonce y saldo.
 - **ADR 0009 aceptado** (minería de testnet al principio), por decisión del dueño. Aceptarlo **no
   autoriza a lanzar testnet ni a levantar ninguna red:** el génesis sigue en pausa. No cambia el

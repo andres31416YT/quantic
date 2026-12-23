@@ -28,9 +28,13 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
    depósitos registrados. Cada archivo se escribe en uno temporal, se sincroniza y se renombra,
    salvo las pendientes: cada una se **añade** al registro `pendientes.reg` y se sincroniza antes
    de responder «aceptada». El registro se reescribe entero al armar un lote y al arrancar. Cada
-   entrada lleva una marca, su largo y una suma de comprobación: si un corte dejó la última a
-   medias, se descarta (todavía no se había respondido); si hay daño antes del final, el servicio
-   no arranca y dice en qué byte. Un `pendientes.bin` de una versión anterior se lee una vez.
+   entrada lleva una marca, su largo y una suma de comprobación. Si el final no forma una entrada
+   sana, sus bytes se copian a `pendientes.reg.descartado-<segundos>-<n>` en la misma carpeta
+   (sincronizada y sin pisar copias anteriores; si la copia no se puede guardar, el servicio no
+   arranca), el aviso nombra la copia y el final se descarta. Si viene de un corte a mitad de
+   escritura, todavía no se había respondido «aceptada»; si la última entrada se dañó después de
+   escribirla, puede ser una transacción ya aceptada: por eso se guarda la copia. Si hay daño
+   antes del final, el servicio no arranca y dice en qué byte. Un `pendientes.bin` de una versión anterior se lee una vez.
 5. **Al arrancar**, vuelve a aplicar los lotes guardados (`Puente::reaplicar`, con todas las
    comprobaciones salvo las 21 confirmaciones) y vuelve a mandar cualquier transacción de lote que
    no esté en un bloque ni en la mempool. Repite esto cada 10 s, por si una reorganización se
@@ -103,7 +107,10 @@ En `src/pendientes.rs` y `src/disco.rs`:
 - un corte a mitad de escritura del registro, en cualquier byte (o con ceros, o con la entrada
   entera sin sus datos), no pierde ninguna transacción ya aceptada;
 - un daño antes del final (en la marca, el largo, los datos o la suma, o una entrada cortada con
-  otras detrás) detiene la lectura con un error que dice el byte.
+  otras detrás) detiene la lectura con un error que dice el byte;
+- la última entrada completa con un byte cambiado se descarta, y su copia conserva los bytes
+  exactos (otra lectura hace otra copia, sin pisar la primera); si la copia no se puede guardar,
+  no arranca; los mensajes no llevan tiras de espacios en medio de la frase.
 
 ## Lo que no hace
 
