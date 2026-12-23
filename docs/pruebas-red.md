@@ -121,3 +121,21 @@ ni propagación.** La propagación de bloques de 8 MB entre nodos no está medid
 
 - Todo corre en una máquina: no hay latencia ni ancho de banda reales, y los nodos se reparten la CPU.
 - Es una sola corrida por cadena. Los tiempos cambian entre corridas; el plan, no.
+
+## Resistencia: horas con cortes y reorganizaciones
+
+`resistencia/resistencia.py` corre durante horas 4 nodos regtest y el servicio de la L2, con tráfico
+constante de la L1 y de la L2. Mata nodos y el servicio con SIGKILL, reinicia nodos y fuerza
+reorganizaciones de hasta 20 bloques. Cada 20 minutos comprueba:
+- la misma punta en los 4 nodos;
+- el UTXO entero en los 4;
+- la emisión exacta;
+- que ninguna transacción que la L2 aceptó se perdió, con la raíz de la L2 igual a la reconstruida
+  desde los lotes.
+
+Cada minuto anota la memoria, los descriptores y el disco de cada proceso. `resistencia/informe.py`
+dice si algo crece sin parar.
+
+La corrida de 3 h, con su semilla, su informe y sus notas, está en `resistencia/resultados/`. No
+encontró fallos de la cadena ni de la L2. Cómo repetirla está en
+[`resistencia/README.md`](../resistencia/README.md).

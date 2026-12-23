@@ -85,7 +85,7 @@ Lo siguiente **se auditará en una segunda ronda**:
 | Herramienta de custodios (`quantic-ckp`) | `crates/quantic-ckp/` |
 | Semillero DNS (`quantic-seeder`) | `crates/quantic-seeder/` |
 | Faucet de testnet | `faucet/` |
-| L2 federada: prototipo, puente y servicio local, solo regtest (el nodo no lo usa) | `l2-federada/`, `l2-servicio/` |
+| L2 federada: prototipo, puente y servicio local (coordinador, miembros y espejos), solo regtest (el nodo no lo usa) | `l2-federada/`, `l2-servicio/` |
 | Monitoreo (exportador, Prometheus y Grafana) | `monitoreo/` |
 | Intercambio atómico con BTC | `scripts/intercambio_btc.py` |
 
@@ -233,7 +233,13 @@ En alcance:
 | `quantic-testkit` | `canal_l2.rs` | canal, HTLC y federación sobre la cadena real |
 | `quantic-node` | `reorg_red.rs` | 4 nodos reales: 20 bloques se deshacen, 21 activan el modo seguro (C16) y un doble gasto perdido no queda en el UTXO |
 
-De referencia (segunda ronda): la del borrado de memoria de la cartera
+De referencia (segunda ronda), para la L2: `l2-servicio/tests/servicio_regtest.rs`,
+`l2-servicio/tests/miembros_regtest.rs` y `l2-servicio/tests/espejos_regtest.rs` (servicio, miembros
+separados con fallas y un coordinador malicioso, y espejos ante una fuente que miente), las pruebas
+de mutación de [`pruebas-mutacion.md`](pruebas-mutacion.md) y la prueba de resistencia de horas
+con reorganizaciones y cortes (`resistencia/`, [`pruebas-red.md`](pruebas-red.md) § Resistencia).
+
+También de referencia (segunda ronda): la del borrado de memoria de la cartera
 (`crates/quantic-wallet/tests/borrado_de_memoria.rs`) y las de la línea de comandos,
 `crates/quantic-cli/tests/htlc.rs` y `crates/quantic-cli/tests/firmar.rs`. Las firmas que produce
 `quantic-cli firmar` se verifican ahí con las reglas de consenso.
