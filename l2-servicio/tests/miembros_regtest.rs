@@ -707,3 +707,166 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     assert_eq!(get(&format!("{}/estado", s.url)).await["lote"], 2);
     assert_eq!(n.rpc("getmempoolinfo", vec![]).await["size"], 0);
 }
+
+/// Con lotes ya firmes (más de 21 bloques encima), el coordinador los olvida de la memoria y,
+/// para poner al día a un miembro, los lee del disco por su número. Un miembro al que le falta
+/// uno y otro que empieza de cero se ponen al día y firman, y hacen falta para llegar a `k`. Si
+/// falta un lote en el disco, ese miembro no se da por puesto al día y no se publica nada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn miembros_atrasados_con_lotes_ya_olvidados() {
+    let dir = Carpeta::new("olvidados");
+    let usuarios: Vec<String> = std::iter::once("l2".to_string())
+        .chain((0..15).map(|i| format!("m{i}")))
+        .collect();
+    let extra = format!(
+        "rpcauth = [{}]\nrpcwhitelist = [{}]\ntxindex = true\n",
+        usuarios
+            .iter()
+            .map(|u| format!("'{}'", rpcauth(u)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        usuarios
+            .iter()
+            .map(|u| format!("'{u}:{}'", METODOS.join(",")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let n = Nodo::arrancar_libre(&quanticd(), &dir.0, puerto_libre(), &extra).await;
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cartera = c;
+    n.minar(110, &minero).await;
+    let p = params();
+    let fed = p.id();
+    let mut pagar = async |compromiso: Hash48, monto: u64| {
+        let a = address::encode(ChainParams::regtest().hrp, &compromiso).unwrap();
+        let envio = cartera
+            .preparar_envio(&n.rpc, &a, monto, None)
+            .await
+            .unwrap();
+        cartera::enviar(&n.rpc, &envio).await.unwrap();
+        let vout = envio
+            .tx
+            .outputs
+            .iter()
+            .position(|o| o.commitment == compromiso && o.value.0 == monto)
+            .unwrap();
+        OutPoint {
+            txid: ids::txid(&envio.tx),
+            vout: u32::try_from(vout).unwrap(),
+        }
+    };
+    let inicial = pagar(p.compromiso_puente(), QTIC).await;
+    n.minar(1, &minero).await;
+
+    // 12 miembros (0 a 11); el 12 todavía no existe.
+    let mut reales = Vec::new();
+    for i in 0..12 {
+        reales.push(Some(miembro(&dir.0, i, n.rpc_port, &inicial).await));
+    }
+    let caido = format!("http://127.0.0.1:{}", puerto_libre());
+    let mut urls: Vec<String> = reales
+        .iter()
+        .map(|m| m.as_ref().unwrap().url.clone())
+        .collect();
+    urls.push(caido.clone());
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+
+    // Lote 0 (barrido), con los 12.
+    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    n.minar(1, &minero).await;
+    let dep = json!({ "origen": inicial_txt(&origen), "cuenta": hex::encode(id(201).0) });
+    assert_eq!(
+        post(&format!("{}/deposito", s.url), dep.to_string())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    n.minar(1, &minero).await;
+    for m in reales.iter().flatten() {
+        al_dia(&m.url, 0).await;
+    }
+
+    // Lote 1 (crédito), sin el 11: se lo pierde.
+    reales[11] = None;
+    urls[11] = caido.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    n.minar(29, &minero).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
+    n.minar(1, &minero).await;
+    for m in reales.iter().flatten() {
+        al_dia(&m.url, 1).await;
+    }
+
+    // 21 bloques más: los dos lotes son firmes y, al arrancar, el coordinador los olvida.
+    n.minar(21, &minero).await;
+    // Vuelve el 11 (con el lote 0) y entra el 12, de cero. Se van el 9 y el 10: sin el 11 y
+    // el 12 no hay 11 firmas.
+    for j in [9, 10] {
+        reales[j] = None;
+        urls[j] = caido.clone();
+    }
+    let once = miembro(&dir.0, 11, n.rpc_port, &inicial).await;
+    let doce = miembro(&dir.0, 12, n.rpc_port, &inicial).await;
+    assert_eq!(get(&format!("{}/estado", once.url)).await["lote"], 0);
+    assert_eq!(
+        get(&format!("{}/estado", doce.url)).await["lote"],
+        Value::Null
+    );
+    urls[11] = once.url.clone();
+    urls[12] = doce.url.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(
+        (e["lote"].clone(), e["lotes_en_vuelo"].clone()),
+        (json!(1), json!(0)),
+        "{e}"
+    );
+    let t = pago(201, 202, QTIC, 0, &fed);
+    assert_eq!(
+        post(&format!("{}/tx", s.url), hx(&t)).await.0,
+        StatusCode::OK
+    );
+
+    // Falta el lote 0 en el disco del coordinador: el 12 no se da por puesto al día y no se
+    // publica nada.
+    let lotes = dir.0.join("datos/lotes");
+    std::fs::rename(lotes.join("00000000.bin"), dir.0.join("lote-0-apartado")).unwrap();
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
+    assert!(!lotes.join("00000002.bin").exists());
+    assert_eq!(lineas(&s.log, "falta el lote 0 en el disco"), 1);
+    assert_eq!(
+        get(&format!("{}/estado", doce.url)).await["lote"],
+        Value::Null
+    );
+    assert_eq!(lineas(&doce.log, "firmado"), 0);
+    // El 11, que solo necesitaba el lote 1, sí se puso al día y firmó.
+    assert_eq!(lineas(&once.log, "lote 2 firmado"), 1);
+
+    // Con el lote de vuelta: los dos se ponen al día, firman y se publica el lote 2.
+    std::fs::rename(dir.0.join("lote-0-apartado"), lotes.join("00000000.bin")).unwrap();
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(2)), "{v}");
+    for dice in [
+        "lote 0 publicado y verificado",
+        "lote 1 publicado y verificado",
+        "lote 2 firmado",
+    ] {
+        assert_eq!(lineas(&doce.log, dice), 1, "{dice}");
+    }
+    assert_eq!(lineas(&once.log, "lote 1 publicado y verificado"), 1);
+    n.minar(1, &minero).await;
+    al_dia(&once.url, 2).await;
+    al_dia(&doce.url, 2).await;
+    let raiz = get(&format!("{}/estado", s.url)).await["raiz_estado"].clone();
+    for m in reales.iter().flatten().chain([&once, &doce]) {
+        al_dia(&m.url, 2).await;
+        assert_eq!(get(&format!("{}/estado", m.url)).await["raiz_estado"], raiz);
+    }
+}

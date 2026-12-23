@@ -645,23 +645,49 @@ impl Servicio {
                 break;
             }
             quienes.clear();
+            // Los lotes que le faltan se leen del disco por su número, de uno en uno: en
+            // memoria solo quedan los que aún no son firmes (ver `republicar`).
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
             for (j, desde) in atrasados {
-                let mut al_dia = true;
-                for p in i
-                    .publicadas
-                    .iter()
-                    .skip(usize::try_from(desde).unwrap_or(usize::MAX))
-                {
-                    let b = hex::encode(codigo::publicacion_a_bytes(p));
+                let quien = remotos[j].indice;
+                let mut al_dia = desde < sig;
+                if !al_dia {
+                    eprintln!(
+                        "miembro {quien}: dice que le falta desde el lote {desde}, y el que se \
+                         propone es el {sig}: no se lo pone al día"
+                    );
+                }
+                for n in desde..sig {
+                    if !al_dia {
+                        break;
+                    }
+                    let b = match self.disco.lote(n) {
+                        Ok(Some(b)) => b,
+                        Ok(None) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: falta el lote {n} \
+                                 en el disco"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "miembro {quien}: no se pudo ponerlo al día: lote {n}: {e:#}"
+                            );
+                            al_dia = false;
+                            break;
+                        }
+                    };
+                    let b = hex::encode(b);
                     match pedir_miembro(&self.http, &remotos[j], "/publicado", b.as_bytes()).await {
                         Ok((200, _)) => {}
                         otro => {
                             eprintln!(
-                                "miembro {}: no se pudo ponerlo al día: {otro:?}",
-                                remotos[j].indice
+                                "miembro {quien}: no se pudo ponerlo al día en el lote {n}: \
+                                 {otro:?}"
                             );
                             al_dia = false;
-                            break;
                         }
                     }
                 }
@@ -689,6 +715,8 @@ impl Servicio {
         let tx = prop.gasto.completar(&firmas)?;
         let publicacion = prop.publicacion(tx);
         let numero = publicacion.lote.encabezado.numero;
+        // Para avisar a los miembros: `republicar` puede sacar lotes de `publicadas`.
+        let aviso = Arc::new(hex::encode(codigo::publicacion_a_bytes(&publicacion)));
         // Primero al disco; después al nodo.
         self.disco.guardar_lote(numero, &publicacion)?;
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
@@ -703,9 +731,7 @@ impl Servicio {
         self.republicar(i).await;
         if let Firmas::Remotas(remotos) = &self.firmas {
             self.disco.borrar_propuesta()?;
-            let b = Arc::new(hex::encode(codigo::publicacion_a_bytes(
-                &i.publicadas[i.publicadas.len() - 1],
-            )));
+            let b = aviso;
             for r in remotos.iter().cloned() {
                 let (b, http) = (b.clone(), self.http.clone());
                 tokio::spawn(async move {
