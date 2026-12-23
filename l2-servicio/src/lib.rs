@@ -128,6 +128,8 @@ struct MiembroRemotoToml {
     clave_archivo: PathBuf,
 }
 
+/// Tope de la respuesta de un miembro: una firma parcial por entrada, en hexadecimal.
+const MAX_RESPUESTA_MIEMBRO: usize = 16 * 1024 * 1024;
 /// Cuánto se espera la respuesta de un miembro.
 const ESPERA_MIEMBRO: Duration = Duration::from_secs(20);
 
@@ -725,7 +727,7 @@ async fn pedir_miembro(
         .get(autenticacion::CABECERA)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let b = resp.bytes().await?;
+    let b = autenticacion::leer_limitado(resp, MAX_RESPUESTA_MIEMBRO).await?;
     autenticacion::comprobar_respuesta(&r.clave, &mac, codigo, &b, a.as_deref())
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok((codigo, serde_json::from_slice(&b).unwrap_or(Value::Null)))
