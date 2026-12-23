@@ -52,6 +52,9 @@ from piloto import Rpc, puerto_libre  # noqa: E402
 
 METODOS_L2 = "getblockchaininfo,getmempoolinfo,getrawtransaction,gettxout,sendrawtransaction"
 MAX_REORG = 20
+# Monto y tarifa de cada transferencia de `quantic-medicion l2-firmar` (medicion/src/l2.rs).
+MONTO_L2 = 10_000
+TARIFA_L2 = 1_000
 COIN = 100_000_000
 HALVING = 1_051_200
 
@@ -399,6 +402,11 @@ class Prueba:
         self.minar(0, 1)
         self.converger("L2 lista")
         self.nonce = 0
+        # Lo que alcanza el depósito de prueba: cada transferencia de `l2-firmar` cuesta
+        # MONTO + TARIFA_L2 (medicion/src/l2.rs). Al llegar, se deja de mandar tráfico de la L2
+        # (sin contarlo como fallo); lo demás sigue.
+        self.max_nonce = int(prep["deposito_monto"]) // (MONTO_L2 + TARIFA_L2)
+        self.l2_agotada_en = None
         self.cola_l2: list[str] = []
 
     def ok(self, metodo, ruta, cuerpo=None) -> dict:
@@ -415,6 +423,11 @@ class Prueba:
         arch.unlink()
 
     def enviar_l2(self):
+        if self.nonce >= self.max_nonce:
+            if self.l2_agotada_en is None:
+                self.l2_agotada_en = ahora()
+                self.b("L2:", f"se agotó el saldo de prueba en el nonce {self.nonce}; sin más /tx")
+            return
         if not self.cola_l2:
             self.firmar_mas()
         hx = self.cola_l2[0]
@@ -724,6 +737,7 @@ class Prueba:
             "fallos": self.fallos, "eventos": self.eventos, "chequeos": self.chequeos,
             "l2_aceptadas": len(self.aceptadas), "l2_dudosas": len(self.dudosas),
             "l2_rechazos_inesperados": self.l2_rechazos_inesperados,
+            "l2_saldo_agotado_en": self.l2_agotada_en,
             "l2_lotes_armados": self.lotes_armados,
             "l1_enviadas": self.l1_enviadas, "l1_rechazadas": self.l1_rechazadas,
             "arranques_nodos": [n.arranques for n in getattr(self, "nodos", [])],

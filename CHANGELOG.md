@@ -33,6 +33,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
+  horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
+  hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
+  emisión, que no se pierda ninguna transacción aceptada por la L2 y que su estado coincida con
+  el reconstruido (`quantic-medicion l2-reconstruir`, nuevo). Registra memoria, disco y
+  descriptores. Tiene tope de tiempo y de disco, y una semilla para repetirla. El informe de la
+  primera corrida de 3 h está en `resistencia/resultados/`. Solo 127.0.0.1 y carpetas
+  temporales: no levanta ninguna red.
 - **Borrador del programa de recompensas por fallos de seguridad** (`docs/recompensas.md`).
   **No está activo, no promete pagos y no está publicado en ninguna plataforma**; los montos quedan
   `PENDIENTE(usuario)`. Tiene alcance, cuatro niveles de gravedad con ejemplos de Quantic (robar

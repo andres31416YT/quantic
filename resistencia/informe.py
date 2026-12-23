@@ -168,6 +168,8 @@ def markdown(carpeta: Path) -> str:
           f"un corte), {res['l2_rechazos_inesperados']} rechazos inesperados, "
           f"{res['l2_lotes_armados']} lotes armados.",
           f"- L1: {res['l1_enviadas']} enviadas, {res['l1_rechazadas']} rechazadas.",
+          *([f"- El saldo de prueba de la L2 se agotó a las {res['l2_saldo_agotado_en']}: "
+             "desde ahí no hubo más `/tx`."] if res.get("l2_saldo_agotado_en") else []),
           f"- Arranques: nodos {res['arranques_nodos']}, servicio {res['arranques_servicio']}."]
     l += ["", "## Recursos", "",
           "Memoria y descriptores en el tramo más largo sin reinicio de cada proceso; disco en toda "

@@ -9,7 +9,10 @@ terminar, también con Ctrl-C. **No es una red pública** y no toca testnet ni m
 
 - **Tráfico.** Transferencias de la L2 por `POST /tx` (firmadas de antemano en tandas con
   `quantic-medicion l2-firmar`), lotes con `POST /armar`, transacciones de la L1 a nodos al azar
-  y un bloque cada pocos segundos.
+  y un bloque cada pocos segundos. El depósito de prueba de la L2 (1 QTIC, el de
+  `l2-preparar`) alcanza para 9 090 transferencias, unas 2 h 45 min a una por segundo. Al
+  agotarse, el script deja de mandar `/tx`, lo anota (`l2_saldo_agotado_en`) y sigue con lo
+  demás.
 - **Eventos** cada `--evento-min` a `--evento-max` minutos, al azar:
   - matar un nodo o el servicio (SIGKILL) y volver a arrancarlo;
   - reiniciar un nodo con SIGTERM;
