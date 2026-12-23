@@ -36,13 +36,16 @@ use quantic_consensus::{ChainParams, Network};
 use quantic_crypto::{hybrid, mldsa, schnorr};
 use quantic_l2_federada::{
     LoteError, MAX_REORG, codigo,
-    puente::{Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, minimo_retiro},
+    puente::{
+        Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, huella_lote,
+        minimo_retiro,
+    },
     tx::{Firmada, Tx},
 };
 use quantic_primitives::{Amount, Decodable, Encodable, Hash48, OutPoint, Transaction, TxOut};
 use quantic_script::leaf::policy_key_hash;
 use quantic_web::{Error, Servidor, ServidorToml, Visitantes, cabeceras};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 
@@ -325,8 +328,36 @@ struct Remoto {
 }
 
 /// Lo que cambia con cada petición o lote.
+/// Versiones del último lote reemplazado por tarifa (`versiones.json`, `docs/l2/federada.md`
+/// § 11, salida D). Se borra cuando la versión de la cadena es firme.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Versiones {
+    /// Número del lote.
+    lote: u64,
+    /// Cuántas versiones se pidieron firmar, publicadas o no.
+    cuantas: usize,
+    /// Las transacciones completas (con testigos) de las versiones publicadas, en hexadecimal:
+    /// cualquiera puede confirmarse.
+    publicadas: Vec<String>,
+}
+
+impl Versiones {
+    fn txs(&self) -> Vec<Transaction> {
+        self.publicadas
+            .iter()
+            .filter_map(|h| Transaction::from_bytes(&hex::decode(h).ok()?).ok())
+            .collect()
+    }
+}
+
 struct Interno {
     puente: Puente,
+    /// El puente antes del último lote: para reemplazarlo o seguir otra versión. `None` sin
+    /// lotes.
+    anterior: Option<Puente>,
+    /// Versiones del último lote reemplazado, mientras no sea firme.
+    versiones: Option<Versiones>,
     /// Los lotes publicados que todavía se pueden deshacer, para volver a mandarlos (ver
     /// [`Servicio::republicar`]). Los firmes salen: siguen en disco y en el estado.
     publicadas: Vec<Publicacion>,
@@ -366,6 +397,7 @@ impl Servicio {
     /// memoria y las consultas al nodo de cada vuelta crecían con toda la historia de la L2.
     async fn republicar(&self, i: &mut Interno) {
         let h = self.hechos();
+        self.seguir_version(i, &h).await;
         let firme = i.publicadas.iter().rposition(|p| {
             h.confirmaciones(&quantic_crypto::ids::txid(&p.tx))
                 .is_some_and(|c| c > MAX_REORG)
@@ -401,6 +433,92 @@ impl Servicio {
                 ),
             }
         }
+    }
+
+    /// Con varias versiones del último lote: si se confirmó otra que la que se sigue, se pasa a
+    /// esa (se rehace el puente desde el de antes del lote y se avisa a los miembros). Cuando
+    /// la de la cadena es firme, se olvidan las versiones.
+    async fn seguir_version(&self, i: &mut Interno, h: &PorRpc<'_>) {
+        let Some(v) = i.versiones.clone() else {
+            return;
+        };
+        let txs = v.txs();
+        if txs.iter().any(|t| {
+            h.confirmaciones(&quantic_crypto::ids::txid(t))
+                .is_some_and(|c| c > MAX_REORG)
+        }) {
+            match self.disco.borrar_versiones() {
+                Ok(()) => {
+                    eprintln!("lote {}: la versión de la cadena es firme", v.lote);
+                    i.versiones = None;
+                }
+                Err(e) => eprintln!("no se pudieron borrar las versiones: {e:#}"),
+            }
+            return;
+        }
+        let Some(ultima) = i.publicadas.last().cloned() else {
+            return;
+        };
+        if ultima.lote.encabezado.numero != v.lote
+            || h.confirmaciones(&quantic_crypto::ids::txid(&ultima.tx))
+                .is_some()
+        {
+            return;
+        }
+        let Some(otra) = txs.into_iter().find(|t| {
+            *t != ultima.tx && h.confirmaciones(&quantic_crypto::ids::txid(t)).is_some()
+        }) else {
+            return;
+        };
+        let p = Publicacion {
+            lote: ultima.lote.clone(),
+            barridos: ultima.barridos.clone(),
+            tx: otra,
+        };
+        let Some(mut nuevo) = i.anterior.clone() else {
+            return;
+        };
+        if let Err(e) = nuevo.reaplicar(&p, h) {
+            eprintln!("lote {}: la versión confirmada no vale: {e}", v.lote);
+            return;
+        }
+        if let Err(e) = self.disco.reemplazar_lote(v.lote, &p) {
+            eprintln!("lote {}: no se pudo guardar la versión confirmada: {e:#}", v.lote);
+            return;
+        }
+        eprintln!(
+            "lote {}: se confirmó otra versión, {}; se sigue esa",
+            v.lote,
+            hex::encode(quantic_crypto::ids::txid(&p.tx).0)
+        );
+        i.puente = nuevo;
+        let aviso = Arc::new(hex::encode(codigo::publicacion_a_bytes(&p)));
+        if let Some(u) = i.publicadas.last_mut() {
+            *u = p;
+        }
+        self.avisar(aviso);
+    }
+
+    /// Manda a cada miembro, en segundo plano, una publicación (`/publicado`).
+    fn avisar(&self, aviso: Arc<String>) {
+        if let Firmas::Remotas(remotos) = &self.firmas {
+            for r in remotos.iter().cloned() {
+                let (b, http) = (aviso.clone(), self.http.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = pedir_miembro(&http, &r, "/publicado", b.as_bytes()).await {
+                        eprintln!("miembro {}: no recibió el lote: {e:#}", r.indice);
+                    }
+                });
+            }
+        }
+    }
+
+    /// ¿Está `txid` en la mempool del nodo?
+    async fn en_mempool(&self, txid: &Hash48) -> bool {
+        self.rpc
+            .call("getrawtransaction", vec![hx(txid), json!(true)])
+            .await
+            .is_ok_and(|v| v["in_mempool"] == json!(true))
     }
 
     /// Recalcula desde cero el estado con las pendientes, sobre el del último lote. Las que ya
@@ -447,9 +565,62 @@ impl Servicio {
                 let p: miembro::PideFirma =
                     serde_json::from_slice(&b).context("propuesta guardada mal formada")?;
                 if p.lote == sig {
-                    return self.armar_propuesto(i, p).await.map(Some);
+                    // Si la tasa mínima subió por encima de la suya, se pide otra versión del
+                    // mismo lote con la de ahora (`docs/l2/federada.md` § 11, salida D).
+                    let tasa = self.tasa().await?;
+                    if p.tasa < tasa {
+                        return self.reemplazar(i, p, tasa, false).await.map(Some);
+                    }
+                    return self.armar_propuesto(i, p, false).await.map(Some);
+                }
+                if p.lote + 1 == sig {
+                    // Otra versión del último lote publicado, pedida antes de un corte.
+                    return self.armar_propuesto(i, p, true).await.map(Some);
                 }
                 self.disco.borrar_propuesta()?;
+            }
+            // Después de un lote con varias versiones, el siguiente espera a que la de la
+            // cadena sea firme: si no, una reorganización que confirme otra lo dejaría sin valor.
+            if i.versiones.as_ref().is_some_and(|v| v.lote + 1 == sig) {
+                return Ok(None);
+            }
+            // El último lote publicado no está en un bloque ni en la mempool: no se arma otro
+            // encima. Si su tasa quedó por debajo de la mínima, se pide otra versión.
+            if let Some(u) = i.publicadas.last().cloned() {
+                let txid = quantic_crypto::ids::txid(&u.tx);
+                if self.hechos().confirmaciones(&txid).is_none() && !self.en_mempool(&txid).await
+                {
+                    let tasa = self.tasa().await?;
+                    match Self::tasa_pagada(i, &u) {
+                        Some(pagada) if pagada < tasa => {
+                            let mut sin = u.tx.clone();
+                            for e in &mut sin.inputs {
+                                e.witness = Default::default();
+                            }
+                            let p = miembro::PideFirma {
+                                lote: u.lote.encabezado.numero,
+                                tasa: pagada,
+                                txs: u
+                                    .lote
+                                    .txs
+                                    .iter()
+                                    .map(|t| hex::encode(codigo::firmada_a_bytes(t)))
+                                    .collect(),
+                                barrer: u.barridos.iter().map(miembro::DepositoJson::de).collect(),
+                                tx: hex::encode(sin.to_bytes()),
+                            };
+                            return self.reemplazar(i, p, tasa, true).await.map(Some);
+                        }
+                        _ => {
+                            eprintln!(
+                                "el lote {} no está en un bloque ni en la mempool: no se arma \
+                                 otro encima",
+                                u.lote.encabezado.numero
+                            );
+                            return Ok(None);
+                        }
+                    }
+                }
             }
         }
         let tasa = self.tasa().await?;
@@ -538,18 +709,104 @@ impl Servicio {
                 self.juntar(remotos, cuerpo, &prop, i).await?
             }
         };
-        self.publicar(i, prop, firmas, &barrer).await
+        self.publicar(i, prop, firmas, &barrer, false).await
     }
 
-    /// Vuelve a pedir firmas para el lote ya propuesto `p`.
-    async fn armar_propuesto(
+    /// Tasa (quanta/vB) que paga la transacción de la publicación `u`, el último lote.
+    fn tasa_pagada(i: &Interno, u: &Publicacion) -> Option<u64> {
+        let entra = u128::from(i.anterior.as_ref()?.vigente().1)
+            + u.barridos.iter().map(|d| u128::from(d.valor)).sum::<u128>();
+        let sale: u128 = u.tx.outputs.iter().map(|o| u128::from(o.value.0)).sum();
+        let tarifa = u64::try_from(entra.checked_sub(sale)?).ok()?;
+        Some(tarifa / (u.tx.vsize() as u64).max(1))
+    }
+
+    /// Pide otra versión del lote de `p` con la tasa `tasa`: el mismo lote (misma huella), con
+    /// más tarifa. Con `publicado`, `p` es el último lote publicado y se rehace sobre el puente
+    /// de antes. Si con la tasa nueva cambia algo más que la tarifa, o se llegó al tope de
+    /// versiones, no se reemplaza: error con el motivo (`docs/l2/federada.md` § 11).
+    async fn reemplazar(
         &self,
         i: &mut Interno,
         p: miembro::PideFirma,
+        tasa: u64,
+        publicado: bool,
     ) -> anyhow::Result<(u64, Hash48)> {
         let Firmas::Remotas(remotos) = &self.firmas else {
             anyhow::bail!("solo con miembros separados");
         };
+        let n = p.lote;
+        let cuantas = i
+            .versiones
+            .as_ref()
+            .filter(|v| v.lote == n)
+            .map_or(1, |v| v.cuantas);
+        ensure!(
+            cuantas < miembro::MAX_VERSIONES,
+            "el lote {n} ya tiene {cuantas} versiones: no se reemplaza más y la L2 queda \
+             detenida (docs/l2/federada.md § 11)"
+        );
+        let vieja = hex::decode(&p.tx)
+            .ok()
+            .and_then(|b| Transaction::from_bytes(&b).ok())
+            .context("propuesta: transacción de lote mal formada")?;
+        let (txs, barrer) = Self::decodificar(&p)?;
+        let base = if publicado {
+            i.anterior.clone().context("no está el puente de antes del lote")?
+        } else {
+            i.puente.clone()
+        };
+        let h = self.hechos();
+        let prop = base.proponer(txs, &barrer, &h, tasa).map_err(|e| {
+            anyhow::anyhow!(
+                "el lote {n} ya no vale con la tasa {tasa}, así que no se reemplaza y la L2 \
+                 queda detenida: {e} (docs/l2/federada.md § 11)"
+            )
+        })?;
+        let huella = huella_lote(n, &prop.gasto.tx);
+        ensure!(
+            huella.is_some() && huella == huella_lote(n, &vieja),
+            "con la tasa {tasa}, el lote {n} cambiaría algo más que la tarifa: no se reemplaza"
+        );
+        let nueva = miembro::PideFirma {
+            tasa,
+            tx: hex::encode(prop.gasto.tx.to_bytes()),
+            ..p.clone()
+        };
+        let cuerpo = serde_json::to_vec(&nueva)?;
+        // Se anota la versión antes de pedir firmas.
+        let mut v = i
+            .versiones
+            .take()
+            .filter(|v| v.lote == n)
+            .unwrap_or_else(|| Versiones {
+                lote: n,
+                cuantas: 1,
+                publicadas: i
+                    .publicadas
+                    .last()
+                    .filter(|u| publicado && u.lote.encabezado.numero == n)
+                    .map(|u| vec![hex::encode(u.tx.to_bytes())])
+                    .unwrap_or_default(),
+            });
+        v.cuantas += 1;
+        let guardado = self.disco.guardar_versiones(&serde_json::to_vec(&v)?);
+        i.versiones = Some(v);
+        guardado?;
+        self.disco.guardar_propuesta(&cuerpo)?;
+        eprintln!(
+            "lote {n}: su tasa {} quedó por debajo de la mínima {tasa}; se pide la versión {}",
+            p.tasa,
+            cuantas + 1
+        );
+        let firmas = self.juntar(remotos, cuerpo, &prop, i).await?;
+        self.publicar(i, prop, firmas, &barrer, publicado)
+            .await
+            .map(|r| r.unwrap_or_else(|| unreachable!()))
+    }
+
+    /// Las transacciones y los depósitos de una propuesta.
+    fn decodificar(p: &miembro::PideFirma) -> anyhow::Result<(Vec<Firmada>, Vec<Deposito>)> {
         let txs = p
             .txs
             .iter()
@@ -572,9 +829,28 @@ impl Servicio {
             })
             .collect::<Option<_>>()
             .context("propuesta guardada: depósito mal formado")?;
+        Ok((txs, barrer))
+    }
+
+    /// Vuelve a pedir firmas para el lote ya propuesto `p`. Con `publicado`, `p` es otra
+    /// versión del último lote publicado (un reemplazo por tarifa que un corte dejó a medias).
+    async fn armar_propuesto(
+        &self,
+        i: &mut Interno,
+        p: miembro::PideFirma,
+        publicado: bool,
+    ) -> anyhow::Result<(u64, Hash48)> {
+        let Firmas::Remotas(remotos) = &self.firmas else {
+            anyhow::bail!("solo con miembros separados");
+        };
+        let (txs, barrer) = Self::decodificar(&p)?;
+        let base = if publicado {
+            i.anterior.clone().context("no está el puente de antes del lote")?
+        } else {
+            i.puente.clone()
+        };
         let h = self.hechos();
-        let prop = i
-            .puente
+        let prop = base
             .proponer(txs, &barrer, &h, p.tasa)
             .with_context(|| format!("la propuesta del lote {} ya no vale", p.lote))?;
         anyhow::ensure!(
@@ -585,7 +861,7 @@ impl Servicio {
         let firmas = self
             .juntar(remotos, serde_json::to_vec(&p)?, &prop, i)
             .await?;
-        self.publicar(i, prop, firmas, &barrer)
+        self.publicar(i, prop, firmas, &barrer, publicado)
             .await
             .map(|r| r.unwrap_or_else(|| unreachable!()))
     }
@@ -706,23 +982,41 @@ impl Servicio {
     }
 
     /// Completa, guarda, publica y avisa a los miembros.
+    /// Con `reemplazo`, `prop` es otra versión del último lote publicado: reemplaza a la de
+    /// disco y a la de `publicadas`, y `anterior` no cambia.
     async fn publicar(
         &self,
         i: &mut Interno,
         prop: quantic_l2_federada::puente::Propuesta,
         firmas: Vec<(usize, Vec<Vec<u8>>)>,
         barrer: &[Deposito],
+        reemplazo: bool,
     ) -> anyhow::Result<Option<(u64, Hash48)>> {
         let tx = prop.gasto.completar(&firmas)?;
         let publicacion = prop.publicacion(tx);
         let numero = publicacion.lote.encabezado.numero;
         // Para avisar a los miembros: `republicar` puede sacar lotes de `publicadas`.
         let aviso = Arc::new(hex::encode(codigo::publicacion_a_bytes(&publicacion)));
-        // Primero al disco; después al nodo.
-        self.disco.guardar_lote(numero, &publicacion)?;
+        // Primero al disco; después al nodo. Una versión nueva se anota antes de mandarla:
+        // cualquiera de las publicadas puede confirmarse.
+        if let Some(v) = i.versiones.as_mut().filter(|v| v.lote == numero) {
+            v.publicadas
+                .push(hex::encode(publicacion.tx.to_bytes()));
+            self.disco.guardar_versiones(&serde_json::to_vec(v)?)?;
+        }
         let txid = quantic_crypto::ids::txid(&publicacion.tx);
-        i.puente = prop.siguiente().clone();
-        i.publicadas.push(publicacion);
+        if reemplazo {
+            self.disco.reemplazar_lote(numero, &publicacion)?;
+            i.puente = prop.siguiente().clone();
+            match i.publicadas.last_mut() {
+                Some(u) if u.lote.encabezado.numero == numero => *u = publicacion,
+                _ => i.publicadas.push(publicacion),
+            }
+        } else {
+            self.disco.guardar_lote(numero, &publicacion)?;
+            i.anterior = Some(std::mem::replace(&mut i.puente, prop.siguiente().clone()));
+            i.publicadas.push(publicacion);
+        }
         let incluidas: Vec<Hash48> = prop.lote.txs.iter().map(Firmada::txid).collect();
         i.pendientes
             .retener(i.puente.estado(), |t| !incluidas.contains(&t.txid()));
@@ -730,17 +1024,9 @@ impl Servicio {
         self.disco.guardar_pendientes(i.pendientes.lista())?;
         self.disco.guardar_depositos(&i.depositos)?;
         self.republicar(i).await;
-        if let Firmas::Remotas(remotos) = &self.firmas {
+        if let Firmas::Remotas(_) = &self.firmas {
             self.disco.borrar_propuesta()?;
-            let b = aviso;
-            for r in remotos.iter().cloned() {
-                let (b, http) = (b.clone(), self.http.clone());
-                tokio::spawn(async move {
-                    if let Err(e) = pedir_miembro(&http, &r, "/publicado", b.as_bytes()).await {
-                        eprintln!("miembro {}: no recibió el lote: {e:#}", r.indice);
-                    }
-                });
-            }
+            self.avisar(aviso);
         }
         Ok(Some((numero, txid)))
     }
@@ -845,7 +1131,9 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     let mut puente = Puente::nuevo(params, ChainParams::regtest(), (inicial, salida.value.0))?;
     let disco = Disco::abrir(&l2.datos)?;
     let publicadas = disco.lotes()?;
+    let mut anterior = None;
     for p in &publicadas {
+        anterior = Some(puente.clone());
         puente.reaplicar(p, &h).with_context(|| {
             format!(
                 "el lote {} guardado no se puede volver a aplicar",
@@ -860,8 +1148,15 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     // El registro se reescribe al arrancar: sin la última entrada, si un corte la dejó a
     // medias, y sin las que ya no valen.
     disco.guardar_pendientes(pendientes.lista())?;
+    let versiones = disco
+        .versiones()?
+        .map(|b| serde_json::from_slice::<Versiones>(&b))
+        .transpose()
+        .context("versiones.json mal formado")?;
     let interno = Interno {
         puente,
+        anterior,
+        versiones,
         publicadas,
         pendientes,
         depositos: disco.depositos()?,
@@ -1000,6 +1295,11 @@ async fn estado(
             "depositos": i.depositos.len(),
             "barridos": i.puente.barridos().count(),
             "lotes_en_vuelo": i.publicadas.len(),
+            "versiones": i.versiones.as_ref().map(|v| json!({
+                "lote": v.lote,
+                "cuantas": v.cuantas,
+                "publicadas": v.publicadas.len(),
+            })),
         }))
     })
     .await
