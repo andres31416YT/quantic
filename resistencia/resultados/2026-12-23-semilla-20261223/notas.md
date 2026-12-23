@@ -1,7 +1,8 @@
 # Notas de la corrida del 2026-12-23 (semilla 20261223)
 
 3 h en regtest, con 4 nodos `quanticd` (`--features production`, RocksDB) y el servicio de la
-L2 de main `a1562c4`. El informe automático está en `informe.md`, y los datos en `resumen.json`,
+L2. Los binarios se compilaron desde `0932ea1`, la punta de #135, que es lo que se fusionó en
+main como `a1562c4`. El informe automático está en `informe.md`, y los datos en `resumen.json`,
 `recursos.csv` y `bitacora.txt`.
 
 ## Resultado
