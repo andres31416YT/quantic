@@ -532,6 +532,14 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     let propuesto = std::fs::read(dir.0.join("datos/propuesta.json")).unwrap();
     reales.push(miembro(&dir.0, 10, n.rpc_port, &inicial).await);
     urls[10] = reales[10].url.clone();
+    // Y entra el miembro 11, que no tiene ningún lote: responde que le faltan desde el 0, el
+    // coordinador se los manda (los verifica con su nodo) y después firma.
+    let atrasado = miembro(&dir.0, 11, n.rpc_port, &inicial).await;
+    assert_eq!(
+        get(&format!("{}/estado", atrasado.url)).await["lote"],
+        Value::Null
+    );
+    urls[11] = atrasado.url.clone();
     drop(s);
     let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
     let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
@@ -551,6 +559,21 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     for m in &reales {
         al_dia(&m.url, 2).await;
     }
+    al_dia(&atrasado.url, 2).await;
+    for dice in [
+        "lote 0 publicado y verificado",
+        "lote 1 publicado y verificado",
+        "lote 2 firmado",
+    ] {
+        assert_eq!(lineas(&atrasado.log, dice), 1, "{dice}");
+    }
+    assert_eq!(
+        get(&format!("{}/estado", atrasado.url)).await["raiz_estado"],
+        get(&format!("{}/estado", s.url)).await["raiz_estado"]
+    );
+    // Sale otra vez, para que en lo que sigue queden 11 miembros de verdad.
+    drop(atrasado);
+    urls[11] = caido.clone();
 
     // Coordinador malicioso, con la clave del miembro 0. Arma sus propias propuestas para el
     // lote 3 sobre el mismo estado.
