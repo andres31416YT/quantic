@@ -1588,10 +1588,10 @@ async fn tasa_entre_nodos_distintos() {
     for i in 0..15 {
         ms.push(Some(miembro(&dir.0, i, rpc_de(i), &inicial).await));
     }
-    let s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
+    let mut s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
     // Un lote que barre un depósito nuevo (cuenta 210 + j): lo arma y lo confirma.
     let mut j = 0u8;
-    let mut un_lote = async |red: &Red, cartera: &mut Cartera, que: &str| -> u64 {
+    let mut un_lote = async |red: &Red, cartera: &mut Cartera, s: &Atiende, que: &str| -> u64 {
         let o = pagar(
             red,
             cartera,
@@ -1603,7 +1603,12 @@ async fn tasa_entre_nodos_distintos() {
         let d = json!({ "origen": inicial_txt(&o), "cuenta": hex::encode(id(210 + j).0) });
         j += 1;
         let (st, v) = post(&format!("{}/deposito", s.url), d.to_string()).await;
-        assert_eq!(st, StatusCode::OK, "{que}: {v}");
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "{que}: {v}\n{}",
+            std::fs::read_to_string(&s.log).unwrap_or_default()
+        );
         let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
         assert_eq!(
             st,
@@ -1615,7 +1620,7 @@ async fn tasa_entre_nodos_distintos() {
         red.minar(0, 1, &minero, &[0, 1, 2, 3]).await;
         n
     };
-    assert_eq!(un_lote(&red, &mut cartera, "lote inicial").await, 0);
+    assert_eq!(un_lote(&red, &mut cartera, &s, "lote inicial").await, 0);
 
     // 1. Cuatro miembros (dos de cada nodo) mienten con una mínima alta, por debajo del tope:
     //    la k-ésima más baja es la de un honesto y el lote sale a la tasa de siempre.
@@ -1633,11 +1638,28 @@ async fn tasa_entre_nodos_distintos() {
             .await,
         );
     }
-    assert_eq!(un_lote(&red, &mut cartera, "4 mentirosos").await, 1);
+    // Los miembros vuelven en otros puertos: el coordinador arranca con sus direcciones nuevas.
+    drop(s);
+    s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
+    let reposo = tasas(&red).await;
+    assert!(reposo.iter().all(|t| *t == reposo[0]), "{reposo:?}");
+    assert_eq!(un_lote(&red, &mut cartera, &s, "4 mentirosos").await, 1);
+    // Respondieron los 15, y la tasa es la de los honestos.
+    esperar_log(
+        &s.log,
+        &format!(
+            "tasa del lote: {} (la de mi nodo, {}; 15 miembros",
+            reposo[0], reposo[0]
+        ),
+        10,
+    )
+    .await;
     for &i in &mentirosos {
         ms[i] = None;
         ms[i] = Some(miembro(&dir.0, i, rpc_de(i), &inicial).await);
     }
+    drop(s);
+    s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
 
     // 2. Con 5 miembros caídos responden 10 de los 11 que hacen falta: no se propone nada, y lo
     //    dice. Al volver, sigue.
@@ -1651,10 +1673,12 @@ async fn tasa_entre_nodos_distintos() {
     for (i, m) in ms.iter_mut().enumerate().skip(10) {
         *m = Some(miembro(&dir.0, i, rpc_de(i), &inicial).await);
     }
+    drop(s);
+    s = coordinador(&dir.0, rpc0, &inicial, &urls_de(&ms, &caido)).await;
 
     // 3. Sube la tasa en toda la red y se reinicia el nodo del coordinador: n0 vuelve con la
     //    mínima de siempre y n1 sigue alto. Antes, los miembros de n1 rechazaban la tasa de n0.
-    let reposo = tasas(&red).await[1];
+    let reposo = reposo[1];
     subir_tasa(&red, 0, &todos, &tandas[0], &minero).await;
     // Si las transacciones no llenaron también la mempool de n1, se la llena aparte.
     if tasas(&red).await[1] <= 2 * reposo {
@@ -1664,7 +1688,7 @@ async fn tasa_entre_nodos_distintos() {
     let t = tasas(&red).await;
     assert!(t[1] > 2 * t[0], "los nodos tienen que no coincidir: {t:?}");
     assert_eq!(
-        un_lote(&red, &mut cartera, "nodo del coordinador reiniciado").await,
+        un_lote(&red, &mut cartera, &s, "nodo del coordinador reiniciado").await,
         2
     );
 
@@ -1674,7 +1698,7 @@ async fn tasa_entre_nodos_distintos() {
     let t = tasas(&red).await;
     assert!(t[0] > 2 * t[1], "los nodos tienen que no coincidir: {t:?}");
     assert_eq!(
-        un_lote(&red, &mut cartera, "nodo de miembros reiniciado").await,
+        un_lote(&red, &mut cartera, &s, "nodo de miembros reiniciado").await,
         3
     );
 

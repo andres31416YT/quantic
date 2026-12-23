@@ -435,13 +435,20 @@ impl Servicio {
         PorRpc(&self.rpc)
     }
 
+    /// La tasa mínima del nodo propio. La usan las comprobaciones de admisión (el mínimo de un
+    /// retiro y si un depósito se puede barrer), que no dependen de que respondan los miembros,
+    /// igual que antes de § 12. El lote vuelve a comprobar todo con su propia tasa.
+    async fn tasa_propia(&self) -> anyhow::Result<u64> {
+        Cartera::tasa_minima(&self.rpc).await
+    }
+
     /// La tasa de un lote nuevo o de un reemplazo. Con llaves locales, la mínima del nodo. Con
     /// miembros separados, [`tasa_del_lote`] con las mínimas que dan los miembros por `/tasa`
     /// (`docs/l2/federada.md` § 12): cada uno tiene [`TIEMPO_TASA`] para responder, y una
     /// respuesta mal formada, sin autenticar, de 0 o por encima del tope se descarta. Si quedan
     /// menos de `k`, no se propone nada.
     async fn tasa(&self) -> anyhow::Result<u64> {
-        let propia = Cartera::tasa_minima(&self.rpc).await?;
+        let propia = self.tasa_propia().await?;
         let Firmas::Remotas(remotos) = &self.firmas else {
             return Ok(propia);
         };
@@ -478,14 +485,16 @@ impl Servicio {
             }
         }
         let n = minimas.len();
-        tasa_del_lote(propia, minimas, self.k).with_context(|| {
+        let tasa = tasa_del_lote(propia, minimas, self.k).with_context(|| {
             format!(
                 "solo {n} de {} miembros dieron una tasa mínima válida y hacen falta {}: no se \
                  propone ningún lote",
                 remotos.len(),
                 self.k
             )
-        })
+        })?;
+        eprintln!("tasa del lote: {tasa} (la de mi nodo, {propia}; {n} miembros respondieron)");
+        Ok(tasa)
     }
 
     /// Manda al nodo las transacciones de lote que no están en un bloque ni en la mempool (por
@@ -1493,7 +1502,7 @@ async fn recibir_tx(
             ));
         }
         if let Tx::Retiro { monto, .. } = t.tx
-            && monto < minimo_retiro(s.tasa().await.map_err(interno)?)
+            && monto < minimo_retiro(s.tasa_propia().await.map_err(interno)?)
         {
             return Err(mala("retiro por debajo del mínimo"));
         }
@@ -1539,7 +1548,7 @@ async fn deposito(
             serde_json::from_str(&cuerpo).map_err(|_| mala("se espera {origen, cuenta}"))?;
         let origen = outpoint(&p.origen).ok_or(mala("origen: txid:vout"))?;
         let cuenta = h48(&p.cuenta).ok_or(mala("cuenta: 96 caracteres hexadecimales"))?;
-        let tasa = s.tasa().await.map_err(interno)?;
+        let tasa = s.tasa_propia().await.map_err(interno)?;
         let mut i = s.interno.lock().await;
         if i.depositos.len() >= MAX_DEPOSITOS {
             return Err(Error(
