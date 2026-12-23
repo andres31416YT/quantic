@@ -444,7 +444,9 @@ así unos 125 de 180 minutos. No se perdió nada, pero la L2 no avanzaba.
 2. **Tasa del lote = la mayor entre la mínima de su propio nodo y la `k`-ésima más baja de las
    mínimas de los miembros** (`k` = 11 de 15). Así, al menos `k` miembros tienen una mínima
    que no pasa de esa tasa, y el nodo del coordinador la acepta. Si responden menos de `k`, no
-   propone nada y lo dice en su registro.
+   propone nada y lo dice en su registro. Las comprobaciones de admisión (el mínimo de un retiro
+   y si un depósito se puede barrer) siguen usando la mínima del nodo propio, para no depender
+   de que respondan los miembros. El lote vuelve a comprobar todo con su propia tasa.
 3. Cada miembro sigue rechazando una tasa menor que la mínima de su nodo. **Como mucho firma
    la mayor entre el doble de su mínima y un tope absoluto**, `tasa_tope`, en quanta/vB. El
    tope es el mismo en toda la federación y se configura en el coordinador y en cada miembro.

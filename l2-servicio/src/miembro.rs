@@ -833,6 +833,8 @@ impl Miembro {
 
     /// Rehace el lote pedido y, si coincide y no contradice una firma anterior, lo firma.
     async fn firmar(&self, p: PideFirma) -> Result<Value, Falla> {
+        // Para las pruebas: un miembro que dio su tasa (`/tasa`) y se cae al pedirle la firma.
+        crate::punto_de_prueba("al-firmar");
         let minima = Cartera::tasa_minima(&self.rpc)
             .await
             .map_err(|e| Falla(StatusCode::BAD_GATEWAY, format!("nodo: {e:#}")))?;

@@ -31,8 +31,9 @@ use quantic_l2_federada::{
     tx::{Firmada, Tx, id_de},
 };
 use quantic_l2_servicio::{
-    METODOS, PorRpc, autenticacion as aut, llave_de_prueba,
+    METODOS, PorRpc, TASA_TOPE_POR_DEFECTO, autenticacion as aut, llave_de_prueba,
     miembro::{Firma, PideFirma},
+    tasa_maxima,
 };
 use quantic_primitives::{Encodable, Hash48, OutPoint};
 use quantic_testkit::{
@@ -560,9 +561,25 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     );
     let diez = reales.pop().unwrap();
     drop(diez);
+    // Con la tasa elegida entre las mínimas de los miembros (`docs/l2/federada.md` § 12), el
+    // coordinador no propone si responden menos de `k`. Para que haya propuesta y solo 10
+    // firmas, el miembro 10 vuelve, da su tasa y se queda parado al pedirle la firma.
+    let diez = miembro_con(
+        &dir.0,
+        10,
+        n.rpc_port,
+        &inicial,
+        &[("QUANTIC_L2_PRUEBA_PARAR", "al-firmar")],
+    )
+    .await;
+    urls[10] = diez.url.clone();
+    drop(s);
+    let s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
     let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
     assert!(lineas(&s.log, "solo 10 firmas válidas") >= 1);
+    esperar_log(&diez.log, "parado en al-firmar", 10).await;
+    drop(diez);
     let e = get(&format!("{}/estado", s.url)).await;
     assert_eq!(
         (e["lote"].clone(), e["pendientes"].clone()),
@@ -706,7 +723,9 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
     let (st, v) = pedir(&m0, 0, "/firmar", &cuerpo(&otra_tx), ahora()).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"].as_str().unwrap().contains("no la firmo"), "{v}");
-    for t in [tasa * 2 + 1, tasa * 3, tasa - 1] {
+    // El máximo es el doble de la mínima o el tope absoluto, lo que sea mayor (§ 12).
+    let maxima = tasa_maxima(tasa, TASA_TOPE_POR_DEFECTO);
+    for t in [maxima + 1, maxima * 2, tasa - 1] {
         let fuera = PideFirma {
             tasa: t,
             ..pa.clone()
@@ -721,13 +740,13 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
             "{t}: {v}"
         );
     }
-    // Justo el doble de la mínima, sí (con el miembro 1, para no comprometer al 0).
+    // Justo el máximo, sí (con el miembro 1, para no comprometer al 0).
     let t_doble = pago(201, 203, QTIC / 10, 1, &fed);
     let doble = propio
-        .proponer(vec![t_doble.clone()], &[], &h, tasa * 2)
+        .proponer(vec![t_doble.clone()], &[], &h, maxima)
         .unwrap();
     let p_doble = PideFirma {
-        tasa: tasa * 2,
+        tasa: maxima,
         txs: vec![hx(&t_doble)],
         tx: hex::encode(doble.gasto.tx.to_bytes()),
         ..pa.clone()
@@ -1124,9 +1143,9 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     let mut monedas = f.fondear(&red, 500).await;
     red.minar(0, 110, &minero, &todos).await;
     let tanda1 = f.preparar(n, &plan_fijo(220, 1, 1, 40), &mut monedas).await;
-    let tanda2 = f
-        .preparar(n, &plan_fijo(220, 1, 1, 120), &mut monedas)
-        .await;
+    // La segunda subida queda por debajo del tope de la tasa (64, § 12): por encima, el
+    // coordinador descartaría las mínimas de todos los miembros y no propondría nada.
+    let tanda2 = f.preparar(n, &plan_fijo(220, 1, 1, 55), &mut monedas).await;
     let p = params();
     let fed = p.id();
     let mut pagar = async |compromiso: Hash48, monto: u64| {
