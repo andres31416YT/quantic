@@ -34,7 +34,7 @@ use quantic_cli::{cartera::Cartera, rpc::Rpc, secreto};
 use quantic_consensus::{ChainParams, Network};
 use quantic_crypto::{hybrid, mldsa, schnorr};
 use quantic_l2_federada::{
-    LoteError, codigo,
+    LoteError, MAX_REORG, codigo,
     puente::{Deposito, Hechos, Parametros, Publicacion, Puente, PuenteError, minimo_retiro},
     tx::{Firmada, Tx},
 };
@@ -326,6 +326,8 @@ struct Remoto {
 /// Lo que cambia con cada petición o lote.
 struct Interno {
     puente: Puente,
+    /// Los lotes publicados que todavía se pueden deshacer, para volver a mandarlos (ver
+    /// [`Servicio::republicar`]). Los firmes salen: siguen en disco y en el estado.
     publicadas: Vec<Publicacion>,
     /// Las pendientes y el estado con ellas aplicadas (ver [`pendientes`]).
     pendientes: Pendientes,
@@ -356,8 +358,20 @@ impl Servicio {
 
     /// Manda al nodo las transacciones de lote que no están en un bloque ni en la mempool (por
     /// un corte justo después de guardarlas, o por una reorganización).
-    async fn republicar(&self, i: &Interno) {
+    ///
+    /// Antes olvida los lotes firmes: con más de `MAX_REORG` confirmaciones ninguna
+    /// reorganización los saca de la cadena. Cada lote gasta la salida puente del anterior, así
+    /// que si uno está firme, los anteriores también: basta buscar desde el final. Sin esto, la
+    /// memoria y las consultas al nodo de cada vuelta crecían con toda la historia de la L2.
+    async fn republicar(&self, i: &mut Interno) {
         let h = self.hechos();
+        let firme = i.publicadas.iter().rposition(|p| {
+            h.confirmaciones(&quantic_crypto::ids::txid(&p.tx))
+                .is_some_and(|c| c > MAX_REORG)
+        });
+        if let Some(k) = firme {
+            i.publicadas.drain(..=k);
+        }
         for p in &i.publicadas {
             let txid = quantic_crypto::ids::txid(&p.tx);
             if h.confirmaciones(&txid).is_some() {
@@ -845,8 +859,8 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         turnos: Semaphore::new(A_LA_VEZ),
     });
     {
-        let i = servicio.interno.lock().await;
-        servicio.republicar(&i).await;
+        let mut i = servicio.interno.lock().await;
+        servicio.republicar(&mut i).await;
     }
     servicio.vigilar_punta().await;
     let s = servicio.clone();
@@ -868,7 +882,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
                     eprintln!("no se pudo armar un lote: {e:#}");
                 }
             } else {
-                s.republicar(&i).await;
+                s.republicar(&mut i).await;
             }
         }
     });
@@ -958,6 +972,7 @@ async fn estado(
             "pendientes": i.pendientes.len(),
             "depositos": i.depositos.len(),
             "barridos": i.puente.barridos().count(),
+            "lotes_en_vuelo": i.publicadas.len(),
         }))
     })
     .await
