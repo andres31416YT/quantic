@@ -363,10 +363,12 @@ class Federada(r.Prueba):
                 continue
             for l in texto.splitlines():
                 c = l.split()
-                if len(c) == 5 and c[0] == "v":
+                # «v n huella hash tarifa» (y una suma al final, con la suma de comprobación);
+                # «n hash» (y una suma).
+                if len(c) in (5, 6) and c[0] == "v":
                     por_numero.setdefault(int(c[1]), set()).add("h:" + c[2])
                     versiones += 1
-                elif len(c) == 2:
+                elif len(c) in (2, 3):
                     por_numero.setdefault(int(c[0]), set()).add("t:" + c[1])
         dobles = {n: len(s) for n, s in por_numero.items() if len(s) > 1}
         if dobles:
