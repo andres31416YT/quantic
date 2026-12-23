@@ -15,6 +15,10 @@ path = "src/main.rs"
 name = "quantic-l2-miembro"
 path = "src/bin_miembro.rs"
 
+[[bin]]
+name = "quantic-l2-espejo"
+path = "src/bin_espejo.rs"
+
 [dependencies]
 quantic-l2-federada = { path = "../l2-federada", version = "0.1.0" }
 quantic-cli.workspace = true

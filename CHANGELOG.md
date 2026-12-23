@@ -33,6 +33,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **L2: espejos de los lotes** (solo regtest; `docs/l2/servicio.md`, «Espejos»; D7). Nuevo
+  `quantic-l2-espejo`: sin llaves, copia cada lote de varias fuentes y lo verifica por su cuenta
+  antes de guardarlo (transacción en un bloque de su nodo y `Puente::reaplicar`). Lo sirve con el
+  mismo formato que el servicio. Detecta y anota a la fuente que miente: lote ilegible, de otro
+  número, que no se aplica, o distinto del verificado con ese número. Con el servicio apagado, el
+  estado se reconstruye solo desde un espejo. Solo escucha y copia en loopback.
 - **L2: miembros separados** (solo regtest, llaves de PRUEBA; `docs/l2/servicio.md`, «Miembros
   separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
   conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,

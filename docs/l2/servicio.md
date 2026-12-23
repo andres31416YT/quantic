@@ -170,11 +170,50 @@ transacción sin saldo o con firma ajena, para una transacción que no sale del 
 tasa de más ni para un segundo lote con el mismo número (tampoco tras reiniciar al miembro), y
 el miembro no avanza con un lote que su nodo no conoce.
 
+## Espejos
+
+`quantic-l2-espejo` ([ejemplo](../../l2-servicio/espejo.regtest.toml.example)) es un espejo de
+los lotes, como pide la D7 (al menos dos, independientes). No tiene llaves ni firma nada. Solo
+funciona en regtest, solo escucha en loopback y solo copia de fuentes en loopback.
+
+Cada `cada_s` segundos pide el lote siguiente a **todas** sus fuentes (el servicio, un miembro u
+otro espejo) y lo **verifica por su cuenta** antes de guardarlo:
+
+- la transacción de lote tiene que estar en un bloque según su propio nodo (en la mempool no
+  basta: se espera);
+- el lote tiene que aplicarse sobre el estado que ya verificó (`Puente::reaplicar`: firmas,
+  nonces y saldos de la L2, depósitos, retiros y la raíz que lleva la transacción).
+
+Guarda y sirve todo (`GET /lote/<n>` con el mismo formato que el servicio, y `GET /estado`). Al
+arrancar vuelve a verificar todo lo que tiene en su disco.
+
+**Detecta a una fuente que miente** y lo anota en su registro y en `GET /estado` (`fuentes`, con
+`mentiras` y `ultima_mentira`). Miente la fuente que da:
+
+- bytes que no se leen como lote, o el lote de otro número;
+- un lote cuya transacción está en un bloque pero que no se aplica;
+- un lote distinto del que el espejo verificó con ese número, aunque no esté en la cadena.
+
+Después sigue copiando de las demás fuentes.
+
+**El estado se reconstruye solo desde un espejo**, con el servicio apagado. Los lotes de
+`GET /lote/<n>`, aplicados con el puente de `l2-federada`, dan la misma raíz. Y un servicio
+nuevo cuya carpeta `lotes/` tiene solo esos archivos (`<n con 8 cifras>.bin`) arranca con el
+mismo estado.
+
+`tests/espejos_regtest.rs` lo prueba con dos espejos, cada uno con su usuario RPC, y una fuente
+que miente de tres maneras: con un lote vaciado que trae la transacción verdadera, con otro
+lote 2 firmado por 11 miembros que no está en la cadena, y con el lote 0 cuando se le pide el 3.
+El espejo que la tiene como primera fuente la detecta las tres veces y queda con el estado
+bueno. Además, ningún espejo copia un lote antes de que esté en un bloque, y con el servicio
+apagado el estado se reconstruye desde el otro espejo, de las dos maneras.
+
 ## Lo que no hace
 
 - No funciona en testnet ni en mainnet.
 - Con `firmantes_archivo`, una sola máquina tiene `k` llaves de PRUEBA. Con `[[l2.miembros]]`
   cada miembro tiene la suya (ver «Miembros separados»), pero en esta prueba todos corren en la
   misma máquina.
-- No sirve los datos a espejos independientes (D7): solo los guarda y los da por `GET /lote/<n>`.
+- Los espejos de la prueba corren en la misma máquina y contra el mismo nodo (con usuarios RPC
+  distintos). Para que sean independientes de verdad, cada uno necesita su nodo y su operador.
 - No hay que correr dos instancias sobre la misma carpeta de datos: no se bloquea a sí misma.
