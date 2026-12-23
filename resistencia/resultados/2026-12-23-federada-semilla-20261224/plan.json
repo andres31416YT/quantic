@@ -1,0 +1,15 @@
+{
+ "horas": 3.0,
+ "margen_min": 45.0,
+ "disco_gb": 60.0,
+ "chequeo_min": 20.0,
+ "evento_min": 3.0,
+ "evento_max": 7.0,
+ "mempool_mb": 2,
+ "tx_tasa": 400,
+ "deposito_qtic": 2.3,
+ "puente_qtic": 50.0,
+ "semilla": 20261224,
+ "tipos": "",
+ "conservar": false
+}
