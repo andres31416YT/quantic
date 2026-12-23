@@ -14,6 +14,12 @@
 //! - si una da un lote distinto del que el espejo verificó con ese número, también miente.
 //!
 //! Lo anota en su registro y en `GET /estado`, y sigue con las demás fuentes. No hay `POST`.
+//!
+//! **Solo es mentira lo que se demuestra con los datos de la fuente.** Si falla el disco propio
+//! o el nodo propio (no responde, o responde un error que no es «esa transacción no está»), el
+//! lote no se copia, no se acusa a nadie y se reintenta en la ronda siguiente. Se cuenta en
+//! `GET /estado` (`fallos_propios`). Un lote que deja de estar en un bloque mientras se
+//! verifica (una reorganización) tampoco prueba nada.
 
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
@@ -36,7 +42,104 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::{CSP, PorRpc, c_dep, disco::Disco, h48, leer_llaves, outpoint};
+use crate::{CSP, PorRpc, bloquear, c_dep, disco::Disco, h48, hx, leer_llaves, outpoint};
+use quantic_primitives::{Amount, Decodable, Hash48, OutPoint, Transaction, TxOut};
+
+/// Lo que dice quanticd de una transacción que no tiene (ni en la mempool ni en la cadena
+/// activa). Cualquier otro error es un fallo del nodo propio.
+const NO_ESTA: &str = "no está en la mempool ni en la cadena activa";
+
+/// Los hechos de la cadena según el nodo propio, separando «no está» de «el nodo falló». El
+/// primer fallo queda anotado: con él, nada de lo que se verificó prueba que una fuente mienta.
+struct Vigilado<'a> {
+    rpc: &'a Rpc,
+    fallo: std::sync::Mutex<Option<String>>,
+}
+
+impl<'a> Vigilado<'a> {
+    fn new(rpc: &'a Rpc) -> Self {
+        Self {
+            rpc,
+            fallo: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn fallar(&self, que: String) {
+        if let Ok(mut f) = self.fallo.lock() {
+            f.get_or_insert(que);
+        }
+    }
+
+    fn fallo(&self) -> Option<String> {
+        self.fallo
+            .lock()
+            .map_or(Some("candado envenenado".into()), |f| f.clone())
+    }
+
+    /// `Some(v)`: respondió. `None`: no está (o falló, y queda anotado).
+    fn llamar(&self, metodo: &str, params: Vec<Value>) -> Option<Value> {
+        match bloquear(self.rpc.call(metodo, params)) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                let t = format!("{e:#}");
+                if !t.contains(NO_ESTA) {
+                    self.fallar(format!("{metodo}: {t}"));
+                }
+                None
+            }
+        }
+    }
+
+    /// Una respuesta que no tiene la forma esperada también es un fallo del nodo.
+    fn mal<T>(&self, metodo: &str) -> Option<T> {
+        self.fallar(format!("{metodo}: respuesta con otra forma"));
+        None
+    }
+}
+
+impl Hechos for Vigilado<'_> {
+    fn confirmaciones(&self, txid: &Hash48) -> Option<u32> {
+        let v = self.llamar("getrawtransaction", vec![hx(txid), json!(true)])?;
+        match v["confirmations"].as_u64() {
+            Some(c) => u32::try_from(c).ok().filter(|c| *c > 0),
+            None if v["in_mempool"] == json!(true) => None,
+            None => self.mal("getrawtransaction"),
+        }
+    }
+
+    fn sin_gastar(&self, o: &OutPoint) -> Option<(TxOut, u32)> {
+        let v = self.llamar("gettxout", vec![hx(&o.txid), json!(o.vout)])?;
+        if v.is_null() {
+            return None; // gastada o desconocida: es una respuesta, no un fallo
+        }
+        let leida = (|| {
+            let c = h48(v["commitment"].as_str()?)?;
+            let confs = u32::try_from(v["confirmations"].as_u64()?).ok()?;
+            Some((TxOut::pay(Amount(v["value"].as_u64()?), c), confs))
+        })();
+        leida.or_else(|| self.mal("gettxout"))
+    }
+
+    fn salida(&self, o: &OutPoint) -> Option<TxOut> {
+        let v = self.llamar("getrawtransaction", vec![hx(&o.txid), json!(false)])?;
+        let tx = v
+            .as_str()
+            .and_then(|h| hex::decode(h).ok())
+            .and_then(|b| Transaction::from_bytes(&b).ok());
+        match tx {
+            Some(tx) => tx.outputs.get(usize::try_from(o.vout).ok()?).cloned(),
+            None => self.mal("getrawtransaction"),
+        }
+    }
+}
+
+/// Por qué no se copió un lote.
+enum NoCopia {
+    /// Demostrado con los datos de la fuente.
+    Miente(String),
+    /// Falló el disco o el nodo propio: no prueba nada de la fuente.
+    Propio(String),
+}
 
 /// Tope de un lote que se baja de una fuente: el tope de una transacción de lote, en
 /// hexadecimal, con margen.
@@ -149,6 +252,9 @@ struct Fuente {
 struct Interno {
     puente: Puente,
     fuentes: Vec<Fuente>,
+    /// Veces que no se pudo verificar un lote por un fallo del disco o del nodo propio.
+    fallos_propios: u64,
+    ultimo_fallo_propio: Option<String>,
 }
 
 /// Un espejo en marcha.
@@ -191,28 +297,49 @@ impl Espejo {
     }
 
     /// `Ok(true)`: el lote vale y se guardó. `Ok(false)`: su transacción todavía no está en un
-    /// bloque según el nodo propio; puede ser verdad, se vuelve a intentar. `Err`: la fuente
-    /// miente.
-    async fn verificar(&self, i: &mut Interno, n: u64, b: &[u8]) -> Result<bool, String> {
-        let p = codigo::publicacion_de_bytes(b).map_err(|_| "lote mal formado".to_string())?;
+    /// bloque según el nodo propio; puede ser verdad, se vuelve a intentar.
+    /// `Err(Miente)`: la fuente miente. `Err(Propio)`: falló el disco o el nodo propio.
+    async fn verificar(&self, i: &mut Interno, n: u64, b: &[u8]) -> Result<bool, NoCopia> {
+        let p = codigo::publicacion_de_bytes(b)
+            .map_err(|_| NoCopia::Miente("lote mal formado".to_string()))?;
         if p.lote.encabezado.numero != n {
-            return Err(format!(
+            return Err(NoCopia::Miente(format!(
                 "pedí el lote {n} y dio el {}",
                 p.lote.encabezado.numero
-            ));
+            )));
         }
-        let h = PorRpc(&self.rpc);
+        let propio = |h: &Vigilado| {
+            h.fallo()
+                .map(|f| NoCopia::Propio(format!("mi nodo falló al verificar el lote {n}: {f}")))
+        };
         let txid = quantic_crypto::ids::txid(&p.tx);
-        if h.confirmaciones(&txid).unwrap_or(0) == 0 {
+        let h = Vigilado::new(&self.rpc);
+        let confs = h.confirmaciones(&txid);
+        if let Some(e) = propio(&h) {
+            return Err(e);
+        }
+        if confs.is_none() {
             return Ok(false);
         }
         let mut nuevo = i.puente.clone();
-        nuevo
-            .reaplicar(&p, &h)
-            .map_err(|e| format!("el lote {n} no se aplica: {e}"))?;
-        self.disco
-            .guardar_lote(n, &p)
-            .map_err(|e| format!("no se pudo guardar: {e:#}"))?;
+        if let Err(e) = nuevo.reaplicar(&p, &h) {
+            if let Some(e) = propio(&h) {
+                return Err(e);
+            }
+            // Si una reorganización lo sacó del bloque entre tanto, no prueba nada.
+            let h = Vigilado::new(&self.rpc);
+            let sigue = h.confirmaciones(&txid);
+            if let Some(e) = propio(&h) {
+                return Err(e);
+            }
+            if sigue.is_none() {
+                return Ok(false);
+            }
+            return Err(NoCopia::Miente(format!("el lote {n} no se aplica: {e}")));
+        }
+        self.disco.guardar_lote(n, &p).map_err(|e| {
+            NoCopia::Propio(format!("no se pudo guardar el lote {n} en mi disco: {e:#}"))
+        })?;
         i.puente = nuevo;
         Ok(true)
     }
@@ -251,7 +378,14 @@ impl Espejo {
                 match self.verificar(&mut i, n, b).await {
                     Ok(true) => bueno = Some(b.clone()),
                     Ok(false) => {}
-                    Err(e) => Self::mentira(&mut i.fuentes[j], e),
+                    Err(NoCopia::Miente(e)) => Self::mentira(&mut i.fuentes[j], e),
+                    Err(NoCopia::Propio(e)) => {
+                        // No se acusa a nadie ni se sigue con las demás: se reintenta luego.
+                        eprintln!("lote {n}: fallo propio, se reintenta: {e}");
+                        i.fallos_propios += 1;
+                        i.ultimo_fallo_propio = Some(e);
+                        return copiados;
+                    }
                 }
             }
             let Some(bueno) = bueno else {
@@ -338,6 +472,8 @@ async fn estado(State(s): State<Servido>) -> Response {
             "lote": i.puente.ultimo().map(|e| e.numero),
             "raiz_estado": hex::encode(i.puente.estado().raiz().0),
             "fuentes": fuentes,
+            "fallos_propios": i.fallos_propios,
+            "ultimo_fallo_propio": i.ultimo_fallo_propio,
         }),
     )
 }
@@ -400,6 +536,8 @@ pub async fn servir_espejo(cfg: ConfigEspejo) -> anyhow::Result<()> {
                     ultima_mentira: None,
                 })
                 .collect(),
+            fallos_propios: 0,
+            ultimo_fallo_propio: None,
         }),
         turnos: Semaphore::new(A_LA_VEZ),
     });

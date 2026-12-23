@@ -196,6 +196,14 @@ arrancar vuelve a verificar todo lo que tiene en su disco.
 
 Después sigue copiando de las demás fuentes.
 
+**Solo es mentira lo que se demuestra con los datos de la fuente.** A veces el lote no se
+puede verificar por un fallo propio: el disco propio no deja guardar, o el nodo propio no
+responde o da un error que no sea «esa transacción no está». Entonces el espejo no copia el
+lote ni acusa a ninguna fuente. Lo cuenta en `GET /estado` (`fallos_propios` y
+`ultimo_fallo_propio`) y lo reintenta en la ronda siguiente. Un lote que no se aplica tampoco
+cuenta como mentira si, al comprobarlo otra vez, su transacción ya no está en un bloque (una
+reorganización a mitad de la verificación).
+
 **El estado se reconstruye solo desde un espejo**, con el servicio apagado. Los lotes de
 `GET /lote/<n>`, aplicados con el puente de `l2-federada`, dan la misma raíz. Y un servicio
 nuevo cuya carpeta `lotes/` tiene solo esos archivos (`<n con 8 cifras>.bin`) arranca con el
@@ -206,7 +214,10 @@ que miente de tres maneras: con un lote vaciado que trae la transacción verdade
 lote 2 firmado por 11 miembros que no está en la cadena, y con el lote 0 cuando se le pide el 3.
 El espejo que la tiene como primera fuente la detecta las tres veces y queda con el estado
 bueno. Además, ningún espejo copia un lote antes de que esté en un bloque, y con el servicio
-apagado el estado se reconstruye desde el otro espejo, de las dos maneras.
+apagado el estado se reconstruye desde el otro espejo, de las dos maneras. Un tercer espejo
+habla con su nodo a través de un paso que la prueba corta. Primero se corta el paso y después
+se quita el permiso de escritura a su carpeta de lotes: las dos veces cuenta un fallo propio
+y no acusa a su fuente. Con todo de vuelta, copia los cuatro lotes.
 
 ## Lo que no hace
 
