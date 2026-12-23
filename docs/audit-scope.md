@@ -208,6 +208,11 @@ Los marcados con generador Python son implementaciones independientes de la de R
 | `peer_fsm` | máquina de estados del par | referencia (P2P) |
 | `decode_fee_estimates` | archivo de estimación de tarifas | referencia (nodo) |
 | `decode_l2` | publicaciones y transacciones firmadas de la L2: ida y vuelta canónica, sin pánico | referencia (L2) |
+| `l2_mensajes` | mensajes entre coordinador y miembro: una MAC vale solo para su cuerpo, ruta y método; pedido y respuesta de firma, aviso de lote | referencia (L2) |
+| `l2_espejo` | respuesta de una fuente a un espejo: sin pánico; un lote que se aplica deja el puente solvente | referencia (L2) |
+| `l2_propuesta` | `propuesta.json` del coordinador, sin pánico ni reservas mayores que la entrada | referencia (L2) |
+| `l2_firmados` | `firmados.reg` arbitrario: nunca deja firmar otro lote con un número anotado | referencia (L2) |
+| `l2_pendientes` | `pendientes.reg` arbitrario: lo leído se vuelve a guardar y leer igual | referencia (L2) |
 
 ### 3.3 Pruebas de integración y propiedades relevantes
 
