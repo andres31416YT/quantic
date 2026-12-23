@@ -21,7 +21,7 @@
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    io::Write,
+    io::{Seek, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -341,9 +341,11 @@ impl Firmados {
             None => {}
         }
         let r = (|| {
-            // Sin `create`: si el registro desapareció, no se firma.
-            let mut f = OpenOptions::new().append(true).open(&self.ruta)?;
-            let largo = f.metadata()?.len();
+            // Sin `create`: si el registro desapareció, no se firma. Sin `append`: en Windows
+            // quita el permiso de escritura que necesita `set_len` para deshacer, así que se
+            // abre para escribir y se escribe al final (un solo proceso usa la carpeta, #136).
+            let mut f = OpenOptions::new().write(true).open(&self.ruta)?;
+            let largo = f.seek(std::io::SeekFrom::End(0))?;
             let linea = format!("{n} {}\n", hex::encode(h.0));
             if let Err(e) = escribir(&mut f, linea.as_bytes()) {
                 // Pudo quedar una línea a medias: se corta donde estaba. Si ni eso se puede, no
