@@ -552,8 +552,17 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
     cad.minar(1).await;
     assert_eq!(s.ok(&cuenta(203)).await["saldo"], QTIC / 4);
 
+    // Con 20 confirmaciones una reorganización de MAX_REORG bloques todavía puede sacar el lote
+    // 3: el servicio lo sigue vigilando.
+    cad.minar(19).await;
+    drop(s);
+    let s = arrancar(&dir.0, n.rpc_port, &inicial).await;
+    assert_eq!(h.confirmaciones(&ids::txid(&tx3)), Some(20));
+    let e = s.ok("/estado").await;
+    assert!(e["lotes_en_vuelo"].as_u64().unwrap() >= 1, "{e}");
+
     // Reconstrucción desde lo publicado, por alguien que no tiene la carpeta del servicio.
-    cad.minar(20).await;
+    cad.minar(1).await;
     let mut v = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
     for k in 0..=3 {
         let l = s.ok(&format!("/lote/{k}")).await;
