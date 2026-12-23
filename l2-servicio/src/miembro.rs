@@ -1073,6 +1073,20 @@ mod tests {
         // La migración no toca un archivo que no sea entero del formato anterior.
         assert!(migrar_firmados(f.ruta.parent().unwrap()).is_err());
         assert_eq!(std::fs::read_to_string(&f.ruta).unwrap(), t);
+        // Ni uno con un número repetido, ni uno sin el salto final, ni uno no canónico.
+        for malo in [
+            format!("3 {h}\n3 {h}\n"),
+            format!("3 {h}"),
+            format!("03 {h}\n"),
+        ] {
+            let e = tmp("anterior-c");
+            std::fs::create_dir_all(&e).unwrap();
+            std::fs::write(e.join(FIRMADOS), &malo).unwrap();
+            assert!(migrar_firmados(&e).is_err(), "{malo:?}");
+            assert_eq!(std::fs::read_to_string(e.join(FIRMADOS)).unwrap(), malo);
+            assert!(!e.join(format!("{FIRMADOS}.sin-suma")).exists());
+            let _ = std::fs::remove_dir_all(&e);
+        }
         // Y convierte uno que sí, guardando el original.
         assert_eq!(migrar_firmados(&d).unwrap(), 2);
         assert_eq!(
