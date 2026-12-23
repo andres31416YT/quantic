@@ -698,6 +698,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
 - **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
   (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
   SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
