@@ -143,3 +143,40 @@ python3.11 medicion/l1l2.py --quanticd target/release/quanticd \
 python3.11 medicion/informe_l1l2.py medicion/resultados/l1l2-piloto --readme medicion/README.md
 ```
 
+
+## Análisis estadístico (`analisis.py`)
+
+Lee el `corridas.csv` de una sesión y escribe en `--salida` las tablas `tablas/*.csv`, los
+gráficos `graficos/*.png` e `informe.md`. Va con versiones fijadas
+(`requirements-analisis.txt`):
+
+```sh
+python3.11 -m venv .venv-analisis && .venv-analisis/bin/pip install -r medicion/requirements-analisis.txt
+.venv-analisis/bin/python medicion/analisis.py medicion/resultados/<sesión>/corridas.csv --salida <carpeta>
+.venv-analisis/bin/python -m unittest discover -s medicion/pruebas_analisis   # solo datos sintéticos
+```
+
+- **Unidad de análisis: la corrida.** Se contrasta `quantic` (híbrida) con `solo-schnorr`.
+  `bitcoind` solo se describe.
+- **Por combinación:** media, mediana, desviación, p95, IC 95 % de la media y cambio relativo.
+  Los atípicos (1,5 × RIC) se cuentan y no se quitan.
+- **Cinco contrastes unilaterales** (α = 0,05, Holm). Están descritos en el docstring del
+  script. Entre grupos: Shapiro-Wilk, y después Welch + d de Cohen o Mann-Whitney + delta de
+  Cliff. Contra 12 s: t de una muestra o Wilcoxon.
+- **Contraste 5 (p95 de la latencia < 12 s).** Es un cuantil, así que se usa la prueba binomial
+  exacta del cuantil, y la t o Wilcoxon solo como dato. **Con 40 corridas no puede salir
+  significativa** ni con las 40 por debajo de 12 s (0,95⁴⁰ ≈ 0,13). Hacen falta al menos 59
+  corridas de `quantic` en «lleno». Está pendiente de decidir.
+- **Contraste 3.** Antes se comprueba que los bloques se llenaron por igual: todas las corridas
+  «lleno» dejaron transacciones fuera, y la mediana de bytes por bloque difiere menos del 5 %. El
+  límite del bloque es dinámico (`blocksize.rs`) y ningún RPC lo da. Los dos grupos parten de un
+  regtest nuevo con el mismo procedimiento, así que comparten el límite.
+- **Bytes por transacción.** Se comparan en la tabla, y solo se contrastan si varían entre
+  corridas.
+- `piloto.py` ahora guarda `duracion_s` y `espera_carga_s` por corrida.
+
+**Cuánto tardarían las 240 corridas (sin ejecutarlas).** Los pilotos no guardaban la duración.
+De la salida de 12 corridas piloto (2 a 27 s cada una, contando el arranque de los nodos) salen
+unas **0,8 h** de corridas (1,0 h con el p95 de cada combinación). A eso se suma la espera a que la
+máquina quede sin carga antes de cada corrida, que no se midió. Con 60 s de espera por corrida
+serían unas **4,8 h**. Con `espera_carga_s` en la próxima sesión, la estimación será exacta.

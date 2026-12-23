@@ -33,6 +33,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Medición: análisis estadístico de la tesis** (`medicion/analisis.py`, solo probado con datos
+  sintéticos). Por combinación: media, mediana, desviación, p95, IC 95 % y cambio relativo.
+  Cinco contrastes unilaterales corregidos por Holm, con tablas CSV, gráficos e informe con todos
+  los valores p. `piloto.py` guarda ahora `duracion_s` y `espera_carga_s`. Las bibliotecas van
+  fijadas en `medicion/requirements-analisis.txt`.
 - **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
   `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
   sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
