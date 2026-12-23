@@ -188,13 +188,63 @@ transacción sin saldo o con firma ajena, para una transacción que no sale del 
 tasa de más ni para un segundo lote con el mismo número (tampoco tras reiniciar al miembro), y
 el miembro no avanza con un lote que su nodo no conoce.
 
+## Espejos
+
+`quantic-l2-espejo` ([ejemplo](../../l2-servicio/espejo.regtest.toml.example)) es un espejo de
+los lotes, como pide la D7 (al menos dos, independientes). No tiene llaves ni firma nada. Solo
+funciona en regtest, solo escucha en loopback y solo copia de fuentes en loopback.
+
+Cada `cada_s` segundos pide el lote siguiente a **todas** sus fuentes (el servicio, un miembro u
+otro espejo) y lo **verifica por su cuenta** antes de guardarlo:
+
+- la transacción de lote tiene que estar en un bloque según su propio nodo (en la mempool no
+  basta: se espera);
+- el lote tiene que aplicarse sobre el estado que ya verificó (`Puente::reaplicar`: firmas,
+  nonces y saldos de la L2, depósitos, retiros y la raíz que lleva la transacción).
+
+Guarda y sirve todo (`GET /lote/<n>` con el mismo formato que el servicio, y `GET /estado`). Al
+arrancar vuelve a verificar todo lo que tiene en su disco.
+
+**Detecta a una fuente que miente** y lo anota en su registro y en `GET /estado` (`fuentes`, con
+`mentiras` y `ultima_mentira`). Miente la fuente que da:
+
+- bytes que no se leen como lote, o el lote de otro número;
+- un lote cuya transacción está en un bloque pero que no se aplica;
+- un lote distinto del que el espejo verificó con ese número, aunque no esté en la cadena.
+
+Después sigue copiando de las demás fuentes.
+
+**Solo es mentira lo que se demuestra con los datos de la fuente.** A veces el lote no se
+puede verificar por un fallo propio: el disco propio no deja guardar, o el nodo propio no
+responde o da un error que no sea «esa transacción no está». Entonces el espejo no copia el
+lote ni acusa a ninguna fuente. Lo cuenta en `GET /estado` (`fallos_propios` y
+`ultimo_fallo_propio`) y lo reintenta en la ronda siguiente. Un lote que no se aplica tampoco
+cuenta como mentira si, al comprobarlo otra vez, su transacción ya no está en un bloque (una
+reorganización a mitad de la verificación).
+
+**El estado se reconstruye solo desde un espejo**, con el servicio apagado. Los lotes de
+`GET /lote/<n>`, aplicados con el puente de `l2-federada`, dan la misma raíz. Y un servicio
+nuevo cuya carpeta `lotes/` tiene solo esos archivos (`<n con 8 cifras>.bin`) arranca con el
+mismo estado.
+
+`tests/espejos_regtest.rs` lo prueba con dos espejos, cada uno con su usuario RPC, y una fuente
+que miente de tres maneras: con un lote vaciado que trae la transacción verdadera, con otro
+lote 2 firmado por 11 miembros que no está en la cadena, y con el lote 0 cuando se le pide el 3.
+El espejo que la tiene como primera fuente la detecta las tres veces y queda con el estado
+bueno. Además, ningún espejo copia un lote antes de que esté en un bloque, y con el servicio
+apagado el estado se reconstruye desde el otro espejo, de las dos maneras. Un tercer espejo
+habla con su nodo a través de un paso que la prueba corta. Primero se corta el paso y después
+se quita el permiso de escritura a su carpeta de lotes: las dos veces cuenta un fallo propio
+y no acusa a su fuente. Con todo de vuelta, copia los cuatro lotes.
+
 ## Lo que no hace
 
 - No funciona en testnet ni en mainnet.
 - Con `firmantes_archivo`, una sola máquina tiene `k` llaves de PRUEBA. Con `[[l2.miembros]]`
   cada miembro tiene la suya (ver «Miembros separados»), pero en esta prueba todos corren en la
   misma máquina.
-- No sirve los datos a espejos independientes (D7): solo los guarda y los da por `GET /lote/<n>`.
+- Los espejos de la prueba corren en la misma máquina y contra el mismo nodo (con usuarios RPC
+  distintos). Para que sean independientes de verdad, cada uno necesita su nodo y su operador.
 - Dos instancias no pueden usar la misma carpeta de datos: la primera la bloquea (un bloqueo
   exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar el proceso, también si
   se corta), y la segunda no arranca y lo dice.
