@@ -33,6 +33,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Resistencia de la L2 federada** (`resistencia/federada.py`, solo regtest). Usa 4 nodos, el
+  coordinador, 15 miembros y 2 espejos. Mata al azar nodos, el coordinador, miembros (hasta 4,
+  y a veces 5 para comprobar que la L2 para y vuelve) y espejos, y sube la tasa. Comprueba
+  además que no hay dobles firmas, que los espejos coinciden y que el puente cubre la deuda.
+  `quantic-medicion`: `l2-preparar --deposito-quanta --puente-quanta`,
+  `l2-reconstruir --puente-quanta` y `generar --tasa`.
 - **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
   horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
   hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
