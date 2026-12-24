@@ -1324,6 +1324,222 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     Ok(())
 }
 
+/// Puntos de entrada para `cargo fuzz` (feature `fuzzing`), ver [`crate::fuzz`].
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+    use super::*;
+
+    /// Un pedido de firma, decodificado como en [`Miembro::firmar`] antes de mirar el nodo.
+    pub fn pide_firma(data: &[u8]) {
+        let Ok(p) = serde_json::from_slice::<PideFirma>(data) else {
+            return;
+        };
+        for t in &p.txs {
+            if let Some(f) = hex::decode(t)
+                .ok()
+                .and_then(|b| codigo::firmada_de_bytes(&b).ok())
+            {
+                assert_eq!(
+                    hex::encode(codigo::firmada_a_bytes(&f)),
+                    t.to_ascii_lowercase()
+                );
+            }
+        }
+        for d in &p.barrer {
+            if let Some(x) = d.deposito() {
+                assert_eq!(DepositoJson::de(&x).valor, d.valor);
+            }
+        }
+        if let Some(t) = hex::decode(&p.tx)
+            .ok()
+            .and_then(|b| Transaction::from_bytes(&b).ok())
+        {
+            assert!(t.to_bytes().len() <= data.len());
+        }
+    }
+
+    /// `firmados.reg` arbitrario, como al arrancar el miembro: el primer byte es el número
+    /// siguiente al último verificado; el resto, el registro. Se prueba tal cual y, además, con
+    /// las sumas recalculadas (cada línea sin su último campo, si sus campos se leen), para que
+    /// las mutaciones de números, huellas, hashes y tarifas lleguen a abrirse: con bytes al azar
+    /// la suma casi nunca cuadra.
+    pub fn firmados(dir: &Path, data: &[u8]) {
+        let _ = firmados_abre(dir, data);
+    }
+
+    /// Lo mismo que [`firmados`], y dice si se abrió el registro tal cual y si se abrió el de
+    /// sumas recalculadas (para contar las entradas de un corpus que llegan a abrirse).
+    pub fn firmados_abre(dir: &Path, data: &[u8]) -> (bool, bool) {
+        let Some((&sig, contenido)) = data.split_first() else {
+            return (false, false);
+        };
+        let sig = u64::from(sig);
+        let tal_cual = comprobar_firmados(dir, sig, contenido);
+        let rehecho = con_sumas_recalculadas(contenido)
+            .is_some_and(|t| comprobar_firmados(dir, sig, t.as_bytes()));
+        (tal_cual, rehecho)
+    }
+
+    /// Las líneas de `c`, cada una sin su último campo (la suma), con las sumas recalculadas.
+    /// `None` si alguna no se lee o no hay ninguna.
+    fn con_sumas_recalculadas(c: &[u8]) -> Option<String> {
+        let t = std::str::from_utf8(c).ok()?;
+        let mut cadena = [0; MARCA_BYTES];
+        let mut out = String::new();
+        for l in t.split_terminator('\n') {
+            let (campos, _suma) = l.rsplit_once(' ')?;
+            let linea = Linea::de_campos(campos)?;
+            out.push_str(&linea.texto(&cadena));
+            cadena = linea.suma(&cadena);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Abre `contenido` como `firmados.reg` y, si se abre, comprueba lo que no puede pasar
+    /// nunca. Dice si se abrió. Si se abre:
+    /// - un número de una sola transacción no se firma con otra, y uno dudoso con ninguna;
+    /// - un lote con otra huella nunca se firma, y un reemplazo solo con más tarifa y si no hay
+    ///   uno posterior;
+    /// - lo ya firmado se puede repetir sin anotarlo dos veces;
+    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
+    fn comprobar_firmados(dir: &Path, sig: u64, contenido: &[u8]) -> bool {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(FIRMADOS), contenido).unwrap();
+        let Ok(mut f) = Firmados::abrir(dir, false, sig, false) else {
+            return false;
+        };
+        let (mapa, versiones) = (f.mapa.clone(), f.versiones.clone());
+        assert!(f.anotados() <= contenido.len());
+        let distinto = |h: &Hash48| {
+            let mut o = *h;
+            o.0[0] ^= 1;
+            o
+        };
+        // Un número de una sola transacción: ninguna versión con otra transacción; la misma, sí
+        // (salvo si es dudoso).
+        for (n, h) in &mapa {
+            let otra = Version {
+                huella: *h,
+                tx: distinto(h),
+                tarifa: u64::MAX,
+            };
+            assert!(
+                f.reservar_version(*n, otra).is_err(),
+                "otra transacción para {n}"
+            );
+            let misma = Version {
+                huella: *h,
+                tx: *h,
+                tarifa: 0,
+            };
+            assert_eq!(
+                f.reservar_version(*n, misma).is_ok(),
+                *h != DUDOSO,
+                "la misma transacción para {n}"
+            );
+        }
+        let ultimo = mapa.keys().chain(versiones.keys()).copied().max();
+        for (n, (huella, vs)) in &versiones {
+            let maxima = vs.iter().map(|(_, t)| *t).max().unwrap_or(0);
+            let nueva_tx = Hash48([0x5a; 48]);
+            if vs.iter().any(|(t, _)| *t == nueva_tx) {
+                continue;
+            }
+            // Un lote con otra huella nunca se firma.
+            let otro_lote = Version {
+                huella: distinto(huella),
+                tx: nueva_tx,
+                tarifa: u64::MAX,
+            };
+            assert!(
+                f.reservar_version(*n, otro_lote).is_err(),
+                "otro lote para {n}"
+            );
+            // Un reemplazo sin más tarifa, tampoco.
+            let sin_mas = Version {
+                huella: *huella,
+                tx: nueva_tx,
+                tarifa: maxima,
+            };
+            assert!(
+                f.reservar_version(*n, sin_mas).is_err(),
+                "reemplazo sin más tarifa en {n}"
+            );
+            // Cada versión ya firmada se puede repetir.
+            for (tx, tarifa) in vs {
+                let ya = Version {
+                    huella: *huella,
+                    tx: *tx,
+                    tarifa: *tarifa,
+                };
+                assert!(
+                    f.reservar_version(*n, ya).is_ok(),
+                    "repetir una versión de {n}"
+                );
+            }
+            // Con un lote posterior firmado, ni siquiera un reemplazo con más tarifa.
+            if f.posterior(*n).is_some() && maxima < u64::MAX {
+                let mas = Version {
+                    huella: *huella,
+                    tx: nueva_tx,
+                    tarifa: maxima + 1,
+                };
+                assert!(
+                    f.reservar_version(*n, mas).is_err(),
+                    "reemplazo con uno posterior en {n}"
+                );
+            }
+        }
+        // Nada de lo rechazado ni de lo repetido cambió el registro.
+        assert_eq!((&f.mapa, &f.versiones), (&mapa, &versiones));
+        let esperado_mapa = mapa;
+        let mut esperado_versiones = versiones;
+        // En el último, un reemplazo con más tarifa vale si no se llegó al máximo de versiones.
+        if let Some(n) = ultimo
+            && let Some((huella, vs)) = esperado_versiones.get_mut(&n)
+        {
+            let maxima = vs.iter().map(|(_, t)| *t).max().unwrap_or(0);
+            let nueva_tx = Hash48([0x5b; 48]);
+            if maxima < u64::MAX && !vs.iter().any(|(t, _)| *t == nueva_tx) {
+                let mas = Version {
+                    huella: *huella,
+                    tx: nueva_tx,
+                    tarifa: maxima + 1,
+                };
+                let r = f.reservar_version(n, mas);
+                assert_eq!(
+                    r.is_ok(),
+                    vs.len() < MAX_VERSIONES,
+                    "reemplazo del último {n}"
+                );
+                if r.is_ok() {
+                    vs.push((nueva_tx, maxima + 1));
+                }
+            }
+        }
+        // Un lote nuevo después del último se firma y, al reabrir, está todo y nada más.
+        let nuevo = ultimo.map_or(Some(sig), |m| m.checked_add(1));
+        if let Some(nuevo) = nuevo {
+            let v = Version {
+                huella: Hash48([0x42; 48]),
+                tx: Hash48([0x43; 48]),
+                tarifa: 7,
+            };
+            f.reservar_version(nuevo, v).unwrap();
+            esperado_versiones.insert(nuevo, (v.huella, vec![(v.tx, v.tarifa)]));
+        }
+        drop(f);
+        let f = Firmados::abrir(dir, false, sig, false).unwrap();
+        assert_eq!(f.mapa, esperado_mapa);
+        assert_eq!(f.versiones, esperado_versiones);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
