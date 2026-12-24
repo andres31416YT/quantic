@@ -33,6 +33,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Resistencia de la L2 federada** (`resistencia/federada.py`, solo regtest). Usa 4 nodos, el
+  coordinador, 15 miembros y 2 espejos. Mata al azar nodos, el coordinador, miembros (hasta 4,
+  y a veces 5 para comprobar que la L2 para y vuelve) y espejos, y sube la tasa. Comprueba
+  además que no hay dobles firmas, que los espejos coinciden y que el puente cubre la deuda.
+  `quantic-medicion`: `l2-preparar --deposito-quanta --puente-quanta`,
+  `l2-reconstruir --puente-quanta` y `generar --tasa`.
 - **Fuzzing de la L2.** Cinco objetivos nuevos en `fuzz/`, también en el fuzzing nocturno
   (`fuzz.yml`, 30 min cada uno):
   - `l2_mensajes`: la autenticación de pedidos y respuestas entre coordinador y miembro, el
