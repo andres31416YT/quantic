@@ -46,6 +46,34 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
   otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
   detrás de la feature `fuzzing`, que solo usa `fuzz/`.
+- **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
+  cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y solo
+  descarta las respuestas inválidas o fuera de tiempo. La tasa del lote es la mayor entre la
+  mínima de su nodo y la 11.ª más baja de los miembros. Si responden menos de `k`, no propone y
+  lo dice. Cada miembro sigue rechazando una tasa menor que su mínima, y firma como mucho la
+  mayor entre el doble de su mínima y `tasa_tope` (64 quanta/vB por defecto, el mismo en todos
+  los miembros). Peor caso con tarifas bajas: 0,064 QTIC del sobrante del puente por lote y
+  46,5 QTIC por día. Por encima de 32 de mínima, el límite vuelve a ser el doble. Queda sin
+  cubrir que, por encima de 64, 5 o más miembros con una mínima fuera de `[t/2, t]` impiden las
+  11 firmas. El reemplazo por tarifa usa la misma regla. Antes, un nodo reiniciado tras una subida de tasa dejaba la L2 parada (en
+  la resistencia de 3 h, unos 125 de 180 minutos). Diseño en `docs/l2/federada.md` § 12; prueba
+  en `tasa_entre_nodos_distintos`; `Red::reiniciar` en el testkit.
+- **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
+  sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
+  bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo
+  número, la misma raíz, los mismos barridos y retiros, y gasta la misma salida puente. Solo
+  cambian la tarifa y el cambio del puente (`huella_lote`), así que en la cadena solo puede
+  confirmarse una de las dos.
+
+  Cada miembro comprueba la huella por su cuenta, que la tarifa sea mayor que la de las
+  versiones que ya firmó, el tope de 4 versiones y el de la tasa (el doble de la mínima de su
+  nodo), y que no haya firmado ningún lote posterior. Lo anota en `firmados.reg` (líneas
+  `v n huella hash tarifa`) antes de firmar. Las líneas de antes se siguen leyendo y no admiten
+  reemplazos.
+
+  Coordinador y miembros siguen la versión que se confirme, también la primera. El lote
+  siguiente espera a que el reemplazado sea firme. Si la propuesta deja de valer por otra causa,
+  no se reemplaza: la L2 se detiene con un aviso. Diseño en `docs/l2/federada.md` § 11, salida D.
 - **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
   horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
   hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
@@ -583,6 +611,28 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Prueba de los espejos sin carreras** (`dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen`):
+  falló una vez en macOS (#147) porque el espejo B copió el lote 1 verdadero sin ver que el falso
+  de la mentirosa no se aplica: una ronda que pidió el lote a la mentirosa antes de que tuviera el
+  falso, o que verificó el falso justo antes del bloque, verificaba el verdadero después del
+  bloque. Ahora B copia del servicio a través de una puerta honrada que no da el lote 1 hasta que
+  B ha visto que el falso no se aplica. El espejo C espera al fallo propio que dice «mi disco», y
+  no al siguiente que cuente (podía ser otro «mi nodo falló»). Solo cambia la sincronización: las
+  comprobaciones son las mismas y los tiempos de espera también.
+- **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
+  § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
+  firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
+  describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
+  testnet. Solo documentación: no se programa nada.
+- **Nodo: tope de 64 MiB para las memtables de RocksDB**, sumando todas las familias de columnas
+  (`set_db_write_buffer_size`). Antes, cada una de las 11 familias podía guardar 64 MiB por búfer.
+  El tope limita los búferes de escritura, no el RSS total. No cambian ni el WAL ni el formato en
+  disco. Medido con 3 repeticiones por ritmo, en orden al azar: las memtables pasan de 71–87 a
+  55 MiB de pico, con la misma velocidad; 128 MiB no mejora más que la variación. Nueva opción
+  `estadisticas_almacen_s`, que anota la memoria de RocksDB (`KvStore::memoria`). En Linux con
+  glibc, `MALLOC_ARENA_MAX=2` baja el RSS pico un 24 % al ritmo rápido; queda documentado como
+  opción para operadores (`docs/despliegue.md` § 6). Una prueba mata con SIGKILL un proceso que
+  escribe y comprueba que no se pierde ninguna escritura confirmada.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
@@ -711,6 +761,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
+- **Servicio L2: `pendientes.reg` se puede deshacer también en Windows** (`l2-servicio/src/disco.rs`).
+  Se abría con `append`, que en Windows quita el permiso que `set_len` necesita. Una entrada
+  escrita a medias no se podía cortar, y no se aceptaban transacciones hasta el lote siguiente.
+  Ahora se abre para escribir y cada entrada va al final. La sincronización antes de responder
+  «aceptada» no cambia, y una prueba que corre también en Windows lo comprueba.
 - **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
   (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
   SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
