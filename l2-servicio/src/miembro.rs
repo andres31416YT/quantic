@@ -121,8 +121,8 @@ fn limite_tarifas() -> u64 {
 pub const VENTANA_GASTO: u64 = 720;
 
 /// Límite por defecto de la tarifa total que un miembro firma en [`VENTANA_GASTO`] bloques, en
-/// quanta: 5 QTIC (`docs/l2/federada.md` § 13).
-pub const LIMITE_TARIFAS_POR_DEFECTO: u64 = 500_000_000;
+/// quanta: 12 QTIC (`docs/l2/federada.md` § 13).
+pub const LIMITE_TARIFAS_POR_DEFECTO: u64 = 1_200_000_000;
 
 /// Configuración comprobada de un miembro.
 pub struct ConfigMiembro {

@@ -34,7 +34,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 
 ### Añadido
 - **Límite de gasto del coordinador en la L2** (`docs/l2/federada.md` § 13): cada miembro
-  firma como mucho `limite_tarifas` quanta de tarifa (LIMITE_QTIC QTIC por defecto) en los lotes de
+  firma como mucho `limite_tarifas` quanta de tarifa (12 QTIC por defecto) en los lotes de
   una ventana móvil de `ventana_gasto` bloques de su nodo (720). Cada lote cuenta una vez, con la
   tarifa mayor de sus versiones, confirmado o no; las alturas se anotan en `firmados.reg` (líneas
   `w`, que se leen junto con las `v` de antes), así que sobreviven a un reinicio y no dependen del
