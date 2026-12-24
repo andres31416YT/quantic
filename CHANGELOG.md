@@ -45,7 +45,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   Comprueban que nada entra en pánico ni reserva más de lo que traen los datos, que una MAC
   solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
   otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
-  detrás de la feature `fuzzing`, que solo usa `fuzz/`.
+  detrás de la feature `fuzzing`, que solo usa `fuzz/`. `l2_firmados` prueba también las
+  versiones del reemplazo por tarifa (otra huella nunca, un reemplazo solo con más tarifa, nada
+  se pierde al reabrir) y cada registro con las sumas recalculadas, y arranca de semillas
+  válidas (`fuzz/semillas/l2_firmados`, con sus sumas calculadas aparte en Python). El CI y
+  `check.sh` compilan ahora con `--features fuzzing` y corren la prueba de los arneses.
 - **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
   cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y solo
   descarta las respuestas inválidas o fuera de tiempo. La tasa del lote es la mayor entre la

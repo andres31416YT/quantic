@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::{autenticacion as aut, disco::Disco, llave_de_prueba, miembro};
 
-pub use crate::miembro::fuzz::{firmados, pide_firma};
+pub use crate::miembro::fuzz::{firmados, firmados_abre, pide_firma};
 
 /// Un mensaje entre coordinador y miembro: la autenticación de pedidos y respuestas, un pedido
 /// de firma, una respuesta con firma y el aviso de lote publicado.
@@ -240,9 +240,46 @@ mod tests {
         firmados(&dir, b"");
         firmados(&dir, b"\x05\x00\xff basura\n");
         let _ = std::fs::remove_dir_all(&dir);
+        // Las semillas de `fuzz/semillas/l2_firmados` (sumas calculadas aparte, en Python) se
+        // abren todas, tal cual y con las sumas recalculadas.
+        let semillas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/semillas/l2_firmados");
+        let mut n = 0;
+        for e in std::fs::read_dir(&semillas).unwrap() {
+            let p = e.unwrap().path();
+            let b = std::fs::read(&p).unwrap();
+            let (tal_cual, rehecho) = firmados_abre(&dir, &b);
+            assert!(tal_cual, "{} no se abre", p.display());
+            assert!(rehecho || b.len() == 1, "{} no se abre con las sumas rehechas", p.display());
+            n += 1;
+        }
+        assert!(n >= 10, "{n} semillas");
+        let _ = std::fs::remove_dir_all(&dir);
         for f in [mensajes, propuesta, espejo, pide_firma] {
             f(b"");
             f(b"\x00\xff basura\n");
         }
+    }
+
+    /// Cuántas entradas de un corpus de `l2_firmados` llegan a abrirse: tal cual y con las sumas
+    /// recalculadas. `QUANTIC_CORPUS=<carpeta> cargo test -p quantic-l2-servicio --features
+    /// fuzzing --lib -- --ignored --nocapture contar_corpus_firmados`.
+    #[test]
+    #[ignore = "a mano, con QUANTIC_CORPUS"]
+    fn contar_corpus_firmados() {
+        let Ok(c) = std::env::var("QUANTIC_CORPUS") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("quantic-fuzz-contar-{}", std::process::id()));
+        let (mut total, mut tal_cual, mut rehecho, mut alguno) = (0, 0, 0, 0);
+        for e in std::fs::read_dir(c).unwrap() {
+            let b = std::fs::read(e.unwrap().path()).unwrap();
+            let (a, r) = firmados_abre(&dir, &b);
+            total += 1;
+            tal_cual += usize::from(a);
+            rehecho += usize::from(r);
+            alguno += usize::from(a || r);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("entradas {total}; se abren tal cual {tal_cual}; con sumas rehechas {rehecho}; alguna de las dos {alguno}");
     }
 }
