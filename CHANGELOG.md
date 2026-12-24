@@ -572,8 +572,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 ### Cambiado
 - **Prueba `enviar_de_punta_a_punta_y_rechazos` de la cartera web:** la salida del nodo ya no se
   descarta. Va a `nodo-salida.log`, y si el nodo no responde en los 60 s de siempre, el fallo dice
-  si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Es para encontrar
-  la causa de un fallo intermitente («tiempo agotado: el nodo») que se vio en `check.sh`. El
+  si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Con esa salida se
+  vio la causa del fallo intermitente («tiempo agotado: el nodo») de `check.sh`: el puerto RPC
+  elegido ya lo usaba otro proceso (`Address already in use`). Como en #122, el nodo se vuelve a
+  arrancar con otros puertos solo ante ese error (hasta 20 veces); cualquier otro error, o no
+  responder en los 60 s de siempre, hace fallar la prueba enseguida con la salida del nodo. El
   tiempo de espera no cambia.
 - **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
   § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
