@@ -1361,10 +1361,6 @@ pub mod fuzz {
         }
     }
 
-    /// `firmados.reg` arbitrario (el primer byte es el número del lote siguiente). Si se abre:
-    /// - un número anotado no se firma con otra transacción, y uno dudoso con ninguna;
-    /// - se puede volver a firmar lo mismo que se anotó (no se anota dos veces);
-    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
     /// `firmados.reg` arbitrario, como al arrancar el miembro: el primer byte es el número
     /// siguiente al último verificado; el resto, el registro. Se prueba tal cual y, además, con
     /// las sumas recalculadas (cada línea sin su último campo, si sus campos se leen), para que
@@ -1403,7 +1399,12 @@ pub mod fuzz {
     }
 
     /// Abre `contenido` como `firmados.reg` y, si se abre, comprueba lo que no puede pasar
-    /// nunca. Dice si se abrió.
+    /// nunca. Dice si se abrió. Si se abre:
+    /// - un número de una sola transacción no se firma con otra, y uno dudoso con ninguna;
+    /// - un lote con otra huella nunca se firma, y un reemplazo solo con más tarifa y si no hay
+    ///   uno posterior;
+    /// - lo ya firmado se puede repetir sin anotarlo dos veces;
+    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
     fn comprobar_firmados(dir: &Path, sig: u64, contenido: &[u8]) -> bool {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir).unwrap();
@@ -1426,7 +1427,10 @@ pub mod fuzz {
                 tx: distinto(h),
                 tarifa: u64::MAX,
             };
-            assert!(f.reservar_version(*n, otra).is_err(), "otra transacción para {n}");
+            assert!(
+                f.reservar_version(*n, otra).is_err(),
+                "otra transacción para {n}"
+            );
             let misma = Version {
                 huella: *h,
                 tx: *h,
@@ -1451,14 +1455,20 @@ pub mod fuzz {
                 tx: nueva_tx,
                 tarifa: u64::MAX,
             };
-            assert!(f.reservar_version(*n, otro_lote).is_err(), "otro lote para {n}");
+            assert!(
+                f.reservar_version(*n, otro_lote).is_err(),
+                "otro lote para {n}"
+            );
             // Un reemplazo sin más tarifa, tampoco.
             let sin_mas = Version {
                 huella: *huella,
                 tx: nueva_tx,
                 tarifa: maxima,
             };
-            assert!(f.reservar_version(*n, sin_mas).is_err(), "reemplazo sin más tarifa en {n}");
+            assert!(
+                f.reservar_version(*n, sin_mas).is_err(),
+                "reemplazo sin más tarifa en {n}"
+            );
             // Cada versión ya firmada se puede repetir.
             for (tx, tarifa) in vs {
                 let ya = Version {
@@ -1466,7 +1476,10 @@ pub mod fuzz {
                     tx: *tx,
                     tarifa: *tarifa,
                 };
-                assert!(f.reservar_version(*n, ya).is_ok(), "repetir una versión de {n}");
+                assert!(
+                    f.reservar_version(*n, ya).is_ok(),
+                    "repetir una versión de {n}"
+                );
             }
             // Con un lote posterior firmado, ni siquiera un reemplazo con más tarifa.
             if f.posterior(*n).is_some() && maxima < u64::MAX {
@@ -1475,7 +1488,10 @@ pub mod fuzz {
                     tx: nueva_tx,
                     tarifa: maxima + 1,
                 };
-                assert!(f.reservar_version(*n, mas).is_err(), "reemplazo con uno posterior en {n}");
+                assert!(
+                    f.reservar_version(*n, mas).is_err(),
+                    "reemplazo con uno posterior en {n}"
+                );
             }
         }
         // Nada de lo rechazado ni de lo repetido cambió el registro.
@@ -1495,7 +1511,11 @@ pub mod fuzz {
                     tarifa: maxima + 1,
                 };
                 let r = f.reservar_version(n, mas);
-                assert_eq!(r.is_ok(), vs.len() < MAX_VERSIONES, "reemplazo del último {n}");
+                assert_eq!(
+                    r.is_ok(),
+                    vs.len() < MAX_VERSIONES,
+                    "reemplazo del último {n}"
+                );
                 if r.is_ok() {
                     vs.push((nueva_tx, maxima + 1));
                 }
