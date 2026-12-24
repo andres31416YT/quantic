@@ -291,6 +291,70 @@ al consejo a repartir según el último estado.
 - Cada gasto del puente o barrido cuesta unos 80 KB de firmas con `k = 11`.
 - La raíz del lote tiene 128 bits frente a colisiones (SHA3-256), como dice su diseño.
 
+## 11. Pendiente antes de testnet: una propuesta guardada que queda bloqueada
+
+**Hay que decidirlo antes de llevar la L2 a testnet.** Aquí solo se describe; no está
+programado.
+
+### El caso
+
+Con miembros separados (`docs/l2/servicio.md`, «Miembros separados»), el coordinador guarda la
+propuesta del lote `n` (`propuesta.json`) y la vuelve a pedir igual hasta publicarla. Cada
+miembro, a su vez, nunca firma dos lotes distintos con el mismo número (`firmados.reg`). Las dos
+reglas juntas impiden que circulen dos lotes `n` firmados. La propuesta fija el contenido del
+lote, la tasa y la transacción, así que puede quedar bloqueada para siempre:
+
+1. **La tasa mínima sube por encima de la suya.** Cada miembro solo firma si la tasa está entre
+   la mínima de su nodo y el doble. Si la mínima pasa de la tasa de la propuesta, los que aún no
+   firmaron la rechazan. Aunque juntara `k` firmas, su nodo no la aceptaría en la mempool.
+2. **La propuesta deja de valer.** Por ejemplo:
+   - un depósito que barre se reembolsa a su dueño, o se gasta;
+   - una reorganización lo saca de la cadena, o le quita confirmaciones;
+   - pasa el margen de `T_d`.
+
+   Entonces `proponer` falla en cada miembro, y la transacción ya no se puede confirmar.
+
+Si `n − k + 1` miembros o más (5 de 15) ya firmaron esa propuesta, no quedan `k` que puedan
+firmar otro lote `n`. La L2 se detiene, aunque no pierde nada: el puente no se gasta, y los
+usuarios conservan el reembolso del depósito y la salida de emergencia (§ 6). Es la cara de
+continuidad de una regla de seguridad.
+
+### Salidas seguras
+
+**A. Proponer otra cosa sin tocar la regla de los miembros.** El coordinador descarta la
+propuesta y arma otra para el mismo número, con la tasa de ahora y sin lo que dejó de valer. Los
+miembros que firmaron la primera responden 409; los demás firman. Si estos últimos son al menos
+`k`, se publica la nueva, y la primera ya no puede juntar `k`: la firmaron como mucho `n − k`, y
+los que firmaron la nueva no firmarán otra con ese número. No hace falta saber quién firmó: la
+regla de cada miembro lo garantiza.
+- *Riesgo:* si la firmaron más de `n − k`, sigue bloqueada, y hace falta B o C.
+- *Riesgo:* el coordinador elige qué entra en la nueva y puede dejar fuera transacciones. Es la
+  misma censura que ya puede hacer (§ 9.2).
+- *Lo mínimo para programarlo:* descartar solo cuando la propuesta no vale para el propio
+  coordinador o su tasa queda por debajo de la mínima, y registrarlo.
+
+**B. Liberar el número cuando la primera es imposible de confirmar.** Un miembro firma otro lote
+`n` solo si su propio nodo demuestra que la transacción que firmó no se puede confirmar nunca:
+una de sus entradas, como el depósito barrido, está gastada por otra transacción con más de
+`MAX_REORG` confirmaciones. Así cubre el caso 2 aunque la hayan firmado todos.
+- *Riesgo:* no cubre el caso 1, porque la primera sigue siendo válida con su tasa baja y un
+  minero podría incluirla más tarde.
+- *Riesgo:* un error en esa comprobación permitiría dos lotes `n`. Debería tener su propia
+  prueba de mutación, y su propio nodo debe estar al día.
+
+**C. Pagar la tarifa con el lote siguiente (CPFP).** Para el caso 1, sin volver a firmar: el lote
+`n + 1` gasta la salida puente del `n`, así que puede pagar por los dos como un paquete
+(`submitpackage`).
+- *Riesgo:* hoy un miembro solo avanza con un lote que su nodo ya tiene en la mempool o en un
+  bloque. Un lote con tasa baja no entra, así que los miembros tendrían que verificar el paquete
+  entero en su lugar.
+- *Riesgo:* si la tasa sigue subiendo, el lote `n + 1` también puede quedar corto.
+
+Recomendación para discutir: A como primera salida, B para el caso 2 y C para el 1. Una cuarta
+opción queda descartada: dejar que un miembro firme un segundo lote `n` porque «pasó tiempo».
+Mientras la primera transacción siga siendo válida, cualquiera de las dos podría confirmarse, y
+una reorganización podría cambiar una por otra.
+
 ## Decisiones
 
 Todas fueron tomadas por el usuario el 2026-12-21 y se pueden revertir, porque nada de esto es
