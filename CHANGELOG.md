@@ -615,6 +615,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Prueba `enviar_de_punta_a_punta_y_rechazos` de la cartera web:** la salida del nodo ya no se
+  descarta. Va a `nodo-salida.log`, y si el nodo no responde en los 60 s de siempre, el fallo dice
+  si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Con esa salida se
+  vio la causa del fallo intermitente («tiempo agotado: el nodo») de `check.sh`: el puerto RPC
+  elegido ya lo usaba otro proceso (`Address already in use`). Como en #122, el nodo se vuelve a
+  arrancar con otros puertos solo ante ese error (hasta 20 veces); cualquier otro error, o no
+  responder en los 60 s de siempre, hace fallar la prueba enseguida con la salida del nodo. El
+  tiempo de espera no cambia.
+- **Pruebas de red: `Red::reiniciar` espera a que el nodo reiniciado alcance la punta** (`quantic-testkit`).
+  Antes volvía en cuanto el anillo estaba conectado. Sin `production` la cadena vive en memoria, así
+  que el nodo reiniciado vuelve desde el génesis; `tasa_entre_nodos_distintos` minaba en él antes de
+  que terminara de bajarla y, a veces, creaba un bloque rival a la misma altura que la red (un
+  empate que nadie resolvía) o veía su cartera sin saldo. Falló así en el macOS de #152. Ahora
+  `reiniciar` también espera, con los mismos 60 s, a que todos los nodos tengan la misma punta.
+  Ninguna comprobación cambia.
 - **Prueba de los espejos sin carreras** (`dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen`):
   falló una vez en macOS (#147) porque el espejo B copió el lote 1 verdadero sin ver que el falso
   de la mentirosa no se aplica: una ronda que pidió el lote a la mentirosa antes de que tuviera el
