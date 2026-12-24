@@ -712,6 +712,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
 - **Servicio L2: `pendientes.reg` se puede deshacer también en Windows** (`l2-servicio/src/disco.rs`).
   Se abría con `append`, que en Windows quita el permiso que `set_len` necesita. Una entrada
   escrita a medias no se podía cortar, y no se aceptaban transacciones hasta el lote siguiente.
