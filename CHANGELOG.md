@@ -33,6 +33,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Medición: análisis estadístico de la tesis** (`medicion/analisis.py`, solo probado con datos
+  sintéticos). Por combinación: media, mediana, desviación, p95, IC 95 % y cambio relativo.
+  Cinco contrastes unilaterales corregidos por Holm, con tablas CSV, gráficos e informe con todos
+  los valores p. `piloto.py` guarda ahora `duracion_s` y `espera_carga_s`. Las bibliotecas van
+  fijadas en `medicion/requirements-analisis.txt`.
 - **Resistencia de la L2 federada** (`resistencia/federada.py`, solo regtest). Usa 4 nodos, el
   coordinador, 15 miembros y 2 espejos. Mata al azar nodos, el coordinador, miembros (hasta 4,
   y a veces 5 para comprobar que la L2 para y vuelve) y espejos, y sube la tasa. Comprueba

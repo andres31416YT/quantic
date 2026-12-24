@@ -54,6 +54,9 @@ CAMPOS = [
     "latencia_ms", "verif_bloque_ms", "verif_entrada_us", "bytes_bloque", "carga_1min",
     "minado_ms", "espera_anuncio_ms", "anuncio_a_pedido_ms", "recepcion_ms", "validacion_ms",
     "ida_vuelta", "bytes_a_b", "latencia_desde_anuncio_ms", "hasta_anuncio_ms",
+    # Duración de la corrida (arranque de nodos, carga y medición) y espera previa a que la
+    # máquina quedara sin carga: para estimar cuánto tarda una sesión (`analisis.py`).
+    "duracion_s", "espera_carga_s",
 ]
 # Métricas que se resumen y para las que se estima el número de repeticiones.
 METRICAS = [
@@ -513,7 +516,9 @@ def main() -> int:
         if nuevo:
             wr.writeheader()
         for orden, (sis, esc, rep) in enumerate(plan, 1):
+            t_espera = time.time()
             esperar("máquina sin carga", lambda: carga() <= a.carga_maxima, 900, 5)
+            espera_carga_s = time.time() - t_espera
             cg = carga()
             tmp = Path(tempfile.mkdtemp(prefix=f"piloto-{sis}-{esc}-"))
             n = a.n_igual if esc == "igual" else {
@@ -535,7 +540,9 @@ def main() -> int:
                 continue
             shutil.rmtree(tmp, ignore_errors=True)
             fila = {"corrida": f"{sis}-{esc}-{rep}", "orden": orden, "sistema": sis,
-                    "escenario": esc, "rep": rep, "carga_1min": round(cg, 2), **r}
+                    "escenario": esc, "rep": rep, "carga_1min": round(cg, 2), **r,
+                    "duracion_s": round(time.time() - t, 1),
+                    "espera_carga_s": round(espera_carga_s, 1)}
             wr.writerow(fila)
             fcsv.flush()
             filas.append(fila)
