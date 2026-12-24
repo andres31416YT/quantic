@@ -234,7 +234,15 @@ async fn enviar_de_punta_a_punta_y_rechazos() {
         c.stdout(Stdio::null()).stderr(Stdio::null());
         Proceso(c.spawn().unwrap())
     };
-    let _nodo = arrancar(binario("quanticd"), &d.0.join("nodo.toml"));
+    // La salida del nodo va a un archivo, para mostrarla si no llega a responder.
+    let salida_nodo = d.0.join("nodo-salida.log");
+    let mut nodo_proc = {
+        let mut c = Command::new(binario("quanticd"));
+        c.arg("--config").arg(d.0.join("nodo.toml"));
+        let f = std::fs::File::create(&salida_nodo).unwrap();
+        c.stdout(f.try_clone().unwrap()).stderr(f);
+        Proceso(c.spawn().unwrap())
+    };
     let cookie = d.0.join("datos/regtest/.cookie");
     let abrir = || {
         let c = std::fs::read_to_string(&cookie).ok()?;
@@ -243,13 +251,27 @@ async fn enviar_de_punta_a_punta_y_rechazos() {
             c.trim().to_string(),
         ))
     };
-    esperar("el nodo", || async {
-        match abrir() {
+    // Como `esperar`, con el mismo tiempo, pero si se agota dice si el nodo terminó y muestra
+    // su salida.
+    let t = Instant::now();
+    loop {
+        let listo = match abrir() {
             Some(r) => r.call("getblockchaininfo", vec![]).await.is_ok(),
             None => false,
+        };
+        if listo {
+            break;
         }
-    })
-    .await;
+        if t.elapsed() >= Duration::from_secs(60) {
+            let estado = nodo_proc.0.try_wait();
+            panic!(
+                "tiempo agotado: el nodo (puertos p2p {p2p}, rpc {rpc}; proceso: {estado:?})\n\
+                 --- salida del nodo ---\n{}",
+                std::fs::read_to_string(&salida_nodo).unwrap_or_default()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let nodo = abrir().unwrap();
 
     // En mainnet, o con un nodo de otra red, el servidor no arranca.

@@ -570,6 +570,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Prueba `enviar_de_punta_a_punta_y_rechazos` de la cartera web:** la salida del nodo ya no se
+  descarta. Va a `nodo-salida.log`, y si el nodo no responde en los 60 s de siempre, el fallo dice
+  si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Es para encontrar
+  la causa de un fallo intermitente («tiempo agotado: el nodo») que se vio en `check.sh`. El
+  tiempo de espera no cambia.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
