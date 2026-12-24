@@ -528,7 +528,8 @@ struct Ventana {
     altura: u64,
     /// Bloques de la ventana.
     bloques: u64,
-    limite: u64,
+    /// `None`: sin límite (solo pruebas y fuzzing).
+    limite: Option<u64>,
 }
 
 /// Sin límite de gasto: solo para pruebas y fuzzing.
@@ -536,7 +537,7 @@ struct Ventana {
 const SIN_LIMITE: Ventana = Ventana {
     altura: 0,
     bloques: VENTANA_GASTO,
-    limite: u64::MAX,
+    limite: None,
 };
 
 impl Firmados {
@@ -788,12 +789,14 @@ impl Firmados {
         // mayor que las de antes.
         let otros = self.gasto_en_ventana(w.altura, w.bloques, Some(n));
         let con_este = otros + u128::from(v.tarifa);
-        if con_este > u128::from(w.limite) {
+        if let Some(limite) = w.limite
+            && con_este > u128::from(limite)
+        {
             return Err(NoFirmo::Limite(format!(
                 "límite de gasto: los lotes que firmé en los últimos {} bloques pagan {otros} \
                  quanta de tarifa y el {n} paga {}; el límite es {} (§ 13). No firmo hasta que \
                  salgan lotes de la ventana",
-                w.bloques, v.tarifa, w.limite
+                w.bloques, v.tarifa, limite
             )));
         }
         self.anotar(Linea::Firmada(n, v, w.altura), escribir)?;
@@ -1042,10 +1045,10 @@ impl Miembro {
             .map_err(|e| Falla(StatusCode::BAD_GATEWAY, format!("nodo: {e:#}")))?;
         let altura = self
             .rpc
-            .call("getblockcount", vec![])
+            .call("getblockchaininfo", vec![])
             .await
             .ok()
-            .and_then(|v| v.as_u64())
+            .and_then(|v| v["blocks"].as_u64())
             .ok_or_else(|| Falla(StatusCode::BAD_GATEWAY, "nodo: sin altura".into()))?;
         let maxima = tasa_maxima(minima, self.tasa_tope);
         if p.tasa < minima || p.tasa > maxima {
@@ -1150,7 +1153,7 @@ impl Miembro {
                 Ventana {
                     altura,
                     bloques: self.ventana_gasto,
-                    limite: self.limite_tarifas,
+                    limite: Some(self.limite_tarifas),
                 },
             )
             .map_err(|e| match e {
@@ -1514,10 +1517,10 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     let (sin, gasto) = firmados.sin_altura();
     if sin > 0 {
         let altura = rpc
-            .call("getblockcount", vec![])
+            .call("getblockchaininfo", vec![])
             .await
             .ok()
-            .and_then(|v| v.as_u64())
+            .and_then(|v| v["blocks"].as_u64())
             .context("nodo: sin altura")?;
         let desde = firmados.fijar_altura_v(altura)?;
         eprintln!(
@@ -1607,10 +1610,6 @@ pub mod fuzz {
         }
     }
 
-    /// `firmados.reg` arbitrario (el primer byte es el número del lote siguiente). Si se abre:
-    /// - un número anotado no se firma con otra transacción, y uno dudoso con ninguna;
-    /// - se puede volver a firmar lo mismo que se anotó (no se anota dos veces);
-    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
     /// `firmados.reg` arbitrario, como al arrancar el miembro: el primer byte es el número
     /// siguiente al último verificado; el resto, el registro. Se prueba tal cual y, además, con
     /// las sumas recalculadas (cada línea sin su último campo, si sus campos se leen), para que
@@ -1649,7 +1648,12 @@ pub mod fuzz {
     }
 
     /// Abre `contenido` como `firmados.reg` y, si se abre, comprueba lo que no puede pasar
-    /// nunca. Dice si se abrió.
+    /// nunca. Dice si se abrió. Si se abre:
+    /// - un número de una sola transacción no se firma con otra, y uno dudoso con ninguna;
+    /// - un lote con otra huella nunca se firma, y un reemplazo solo con más tarifa y si no hay
+    ///   uno posterior;
+    /// - lo ya firmado se puede repetir sin anotarlo dos veces;
+    /// - una firma nueva se anota, y al reabrir están todas las de antes y esa, nada más.
     fn comprobar_firmados(dir: &Path, sig: u64, contenido: &[u8]) -> bool {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir).unwrap();
@@ -1672,7 +1676,10 @@ pub mod fuzz {
                 tx: distinto(h),
                 tarifa: u64::MAX,
             };
-            assert!(f.reservar_sin_limite(*n, otra).is_err(), "otra transacción para {n}");
+            assert!(
+                f.reservar_sin_limite(*n, otra).is_err(),
+                "otra transacción para {n}"
+            );
             let misma = Version {
                 huella: *h,
                 tx: *h,
@@ -1697,14 +1704,20 @@ pub mod fuzz {
                 tx: nueva_tx,
                 tarifa: u64::MAX,
             };
-            assert!(f.reservar_sin_limite(*n, otro_lote).is_err(), "otro lote para {n}");
+            assert!(
+                f.reservar_sin_limite(*n, otro_lote).is_err(),
+                "otro lote para {n}"
+            );
             // Un reemplazo sin más tarifa, tampoco.
             let sin_mas = Version {
                 huella: *huella,
                 tx: nueva_tx,
                 tarifa: maxima,
             };
-            assert!(f.reservar_sin_limite(*n, sin_mas).is_err(), "reemplazo sin más tarifa en {n}");
+            assert!(
+                f.reservar_sin_limite(*n, sin_mas).is_err(),
+                "reemplazo sin más tarifa en {n}"
+            );
             // Cada versión ya firmada se puede repetir.
             for (tx, tarifa) in vs {
                 let ya = Version {
@@ -1712,7 +1725,10 @@ pub mod fuzz {
                     tx: *tx,
                     tarifa: *tarifa,
                 };
-                assert!(f.reservar_sin_limite(*n, ya).is_ok(), "repetir una versión de {n}");
+                assert!(
+                    f.reservar_sin_limite(*n, ya).is_ok(),
+                    "repetir una versión de {n}"
+                );
             }
             // Con un lote posterior firmado, ni siquiera un reemplazo con más tarifa.
             if f.posterior(*n).is_some() && maxima < u64::MAX {
@@ -1721,7 +1737,10 @@ pub mod fuzz {
                     tx: nueva_tx,
                     tarifa: maxima + 1,
                 };
-                assert!(f.reservar_sin_limite(*n, mas).is_err(), "reemplazo con uno posterior en {n}");
+                assert!(
+                    f.reservar_sin_limite(*n, mas).is_err(),
+                    "reemplazo con uno posterior en {n}"
+                );
             }
         }
         // Nada de lo rechazado ni de lo repetido cambió el registro.
@@ -1741,7 +1760,11 @@ pub mod fuzz {
                     tarifa: maxima + 1,
                 };
                 let r = f.reservar_sin_limite(n, mas);
-                assert_eq!(r.is_ok(), vs.len() < MAX_VERSIONES, "reemplazo del último {n}");
+                assert_eq!(
+                    r.is_ok(),
+                    vs.len() < MAX_VERSIONES,
+                    "reemplazo del último {n}"
+                );
                 if r.is_ok() {
                     vs.push((nueva_tx, maxima + 1));
                 }
@@ -1761,9 +1784,12 @@ pub mod fuzz {
             let w = Ventana {
                 altura: 0,
                 bloques: VENTANA_GASTO,
-                limite,
+                limite: Some(limite),
             };
-            assert!(matches!(f.reservar_version(nuevo, v, w), Err(NoFirmo::Limite(_))));
+            assert!(matches!(
+                f.reservar_version(nuevo, v, w),
+                Err(NoFirmo::Limite(_))
+            ));
             assert_eq!(f.cuantas(nuevo), 0);
         }
         if let Some(nuevo) = nuevo {
@@ -1835,7 +1861,7 @@ mod tests {
         Ventana {
             altura,
             bloques: VENTANA_GASTO,
-            limite,
+            limite: Some(limite),
         }
     }
 
@@ -1847,31 +1873,49 @@ mod tests {
     fn limite_de_gasto_en_la_ventana() {
         let d = tmp("limite");
         let mut f = Firmados::abrir(&d, true, 0, false).unwrap();
-        f.reservar_version(0, version(1, 1, 400), en(100, 1000)).unwrap();
-        f.reservar_version(1, version(2, 2, 500), en(100, 1000)).unwrap();
+        f.reservar_version(0, version(1, 1, 400), en(100, 1000))
+            .unwrap();
+        f.reservar_version(1, version(2, 2, 500), en(100, 1000))
+            .unwrap();
         // 400 + 500 + 200 > 1000: no, y no queda anotado.
-        assert!(es_limite(f.reservar_version(2, version(3, 3, 200), en(101, 1000))));
+        assert!(es_limite(f.reservar_version(
+            2,
+            version(3, 3, 200),
+            en(101, 1000)
+        )));
         assert_eq!(f.cuantas(2), 0);
         // Un reemplazo del 1 cuenta una vez, con su tarifa mayor: 400 + 600 = 1000, sí.
-        f.reservar_version(1, version(2, 4, 600), en(101, 1000)).unwrap();
+        f.reservar_version(1, version(2, 4, 600), en(101, 1000))
+            .unwrap();
         // 400 + 700 > 1000: no.
-        assert!(es_limite(f.reservar_version(1, version(2, 5, 700), en(101, 1000))));
+        assert!(es_limite(f.reservar_version(
+            1,
+            version(2, 5, 700),
+            en(101, 1000)
+        )));
         // Repetir una versión ya firmada no gasta más: sí, aunque esté en el límite.
-        f.reservar_version(1, version(2, 4, 600), en(101, 1000)).unwrap();
+        f.reservar_version(1, version(2, 4, 600), en(101, 1000))
+            .unwrap();
         // El lote 0 sale de la ventana 720 bloques después de firmarlo; el 1, en el 821.
         assert_eq!(f.gasto_en_ventana(819, VENTANA_GASTO, None), 1000);
         assert_eq!(f.gasto_en_ventana(820, VENTANA_GASTO, None), 600);
         assert_eq!(f.gasto_en_ventana(821, VENTANA_GASTO, None), 0);
-        f.reservar_version(2, version(3, 3, 400), en(820, 1000)).unwrap();
+        f.reservar_version(2, version(3, 3, 400), en(820, 1000))
+            .unwrap();
         drop(f);
         // Al reabrir, las alturas siguen ahí: el mismo gasto.
         let mut f = Firmados::abrir(&d, false, 3, false).unwrap();
         assert_eq!(f.gasto_en_ventana(820, VENTANA_GASTO, None), 1000);
-        assert!(es_limite(f.reservar_version(3, version(4, 6, 1), en(820, 1000))));
+        assert!(es_limite(f.reservar_version(
+            3,
+            version(4, 6, 1),
+            en(820, 1000)
+        )));
         // Una reorganización que baja la altura deja más lotes dentro, nunca menos.
         assert_eq!(f.gasto_en_ventana(819, VENTANA_GASTO, None), 1400);
         // Más adelante, el 3 entra.
-        f.reservar_version(3, version(4, 6, 1), en(821, 1000)).unwrap();
+        f.reservar_version(3, version(4, 6, 1), en(821, 1000))
+            .unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1899,8 +1943,14 @@ mod tests {
         // Al arrancar se fija la altura del nodo en disco: cuentan hasta 720 bloques después, y
         // un reinicio no la cambia.
         assert_eq!(f.fijar_altura_v(5).unwrap(), 5);
-        assert_eq!(f.gasto_en_ventana(5 + VENTANA_GASTO - 1, VENTANA_GASTO, None), 650);
-        assert_eq!(f.gasto_en_ventana(5 + VENTANA_GASTO, VENTANA_GASTO, None), 0);
+        assert_eq!(
+            f.gasto_en_ventana(5 + VENTANA_GASTO - 1, VENTANA_GASTO, None),
+            650
+        );
+        assert_eq!(
+            f.gasto_en_ventana(5 + VENTANA_GASTO, VENTANA_GASTO, None),
+            0
+        );
         let mut g = Firmados::abrir(&d, false, 3, false).unwrap();
         assert_eq!(g.fijar_altura_v(999).unwrap(), 5);
         drop(g);
@@ -1912,18 +1962,36 @@ mod tests {
         // Ninguno de esos números se firma con otro lote, ni el último sin más tarifa; y un lote
         // nuevo que pasaría del límite con lo de antes, tampoco.
         for n in 0..3 {
-            assert!(f.reservar_version(n, version(9, 9, 999), en(10, u64::MAX)).is_err(), "{n}");
+            assert!(
+                f.reservar_version(n, version(9, 9, 999), en(10, u64::MAX))
+                    .is_err(),
+                "{n}"
+            );
         }
-        assert!(f.reservar_version(2, version(3, 5, 150), en(10, u64::MAX)).is_err());
-        assert!(es_limite(f.reservar_version(3, version(4, 6, 51), en(10, 700))));
+        assert!(
+            f.reservar_version(2, version(3, 5, 150), en(10, u64::MAX))
+                .is_err()
+        );
+        assert!(es_limite(f.reservar_version(
+            3,
+            version(4, 6, 51),
+            en(10, 700)
+        )));
         assert_eq!(f.cuantas(3), 0);
         // Con 50, cabe; desde entonces lo de antes cuenta como firmado a la altura 10.
-        f.reservar_version(3, version(4, 6, 50), en(10, 700)).unwrap();
+        f.reservar_version(3, version(4, 6, 50), en(10, 700))
+            .unwrap();
         drop(f);
         let f = Firmados::abrir(&d, false, 4, false).unwrap();
         assert_eq!(f.sin_altura(), (0, 0));
-        assert_eq!(f.gasto_en_ventana(10 + VENTANA_GASTO - 1, VENTANA_GASTO, None), 700);
-        assert_eq!(f.gasto_en_ventana(10 + VENTANA_GASTO, VENTANA_GASTO, None), 0);
+        assert_eq!(
+            f.gasto_en_ventana(10 + VENTANA_GASTO - 1, VENTANA_GASTO, None),
+            700
+        );
+        assert_eq!(
+            f.gasto_en_ventana(10 + VENTANA_GASTO, VENTANA_GASTO, None),
+            0
+        );
         // Las líneas `v` siguen ahí, sin tocar, y la nueva es `w`.
         let ahora = std::fs::read_to_string(d.join(FIRMADOS)).unwrap();
         assert!(ahora.starts_with(&t), "{ahora}");

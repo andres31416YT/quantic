@@ -288,6 +288,8 @@ mod tests {
             alguno += usize::from(a || r);
         }
         let _ = std::fs::remove_dir_all(&dir);
-        println!("entradas {total}; se abren tal cual {tal_cual}; con sumas rehechas {rehecho}; alguna de las dos {alguno}");
+        println!(
+            "entradas {total}; se abren tal cual {tal_cual}; con sumas rehechas {rehecho}; alguna de las dos {alguno}"
+        );
     }
 }

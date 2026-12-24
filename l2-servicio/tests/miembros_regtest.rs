@@ -1833,35 +1833,63 @@ async fn limite_de_gasto_del_coordinador() {
     let mut s = coordinador(&dir.0, n.rpc_port, &inicial, &urls_de(&ms, &caido)).await;
     let armar = async |s: &Atiende| post(&format!("{}/armar", s.url), String::new()).await;
 
-    // Lote 0 (barre el depósito) y lote 1 (una transferencia).
+    // Lote 0 (barre el depósito), lote 1 (lo acredita, con `c_dep` confirmaciones) y lote 2 (una
+    // transferencia).
     let d = json!({ "origen": inicial_txt(&origen), "cuenta": hex::encode(id(201).0) });
     let (st, v) = post(&format!("{}/deposito", s.url), d.to_string()).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let (st, v) = armar(&s).await;
     assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    red.minar(0, 30, &minero, &todos).await;
+    let (st, v) = armar(&s).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
     red.minar(0, 1, &minero, &todos).await;
-    let (st, v) = post(&format!("{}/tx", s.url), hx(&pago(201, 203, QTIC / 10, 0, &fed))).await;
+    let (st, v) = post(
+        &format!("{}/tx", s.url),
+        hx(&pago(201, 203, QTIC / 10, 0, &fed)),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    // La red se parte antes del lote 1: solo n0 y n1 lo ven, y la reorganización del paso 4 lo
+    // La red se parte antes del lote 2: solo n0 y n1 lo ven, y la reorganización del paso 4 lo
     // saca de la cadena.
     red.partir().await;
     let (st, v) = armar(&s).await;
-    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(1)), "{v}");
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(2)), "{v}");
     for m in &ms {
-        al_dia(&m.as_ref().unwrap().url, 1).await;
+        al_dia(&m.as_ref().unwrap().url, 2).await;
     }
-    let (f0, _) = firmas_w(&dir.0, 0, 0)[0];
-    let (f1, h1) = firmas_w(&dir.0, 0, 1)[0];
+    let (f1, h1) = firmas_w(&dir.0, 0, 2)[0];
+    // Un lote por bloque (`lotes_por_bloque` = 1 por defecto): sin un bloque nuevo, el
+    // coordinador no arma otro, ni pide firmas; la transferencia queda pendiente.
+    let t2 = pago(201, 204, QTIC / 10, 1, &fed);
+    let (st, v) = post(&format!("{}/tx", s.url), hx(&t2)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let antes = firmados(&dir.0, 0);
+    let (st, v) = armar(&s).await;
+    assert_eq!(
+        (st, v["lote"].clone()),
+        (StatusCode::OK, Value::Null),
+        "{v}"
+    );
+    assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 1);
+    assert_eq!(firmados(&dir.0, 0), antes);
+    // Lo de antes que sigue dentro de la ventana (el lote 0 ya salió: se minaron 30 bloques).
+    let f0: u64 = (0..2)
+        .map(|k| firmas_w(&dir.0, 0, k)[0])
+        .filter(|(_, a)| a + VENTANA > h1)
+        .map(|(f, _)| f)
+        .sum();
     assert!(f0 > 0 && f1 > 0, "{f0} {f1}");
 
-    // 1. Los miembros se reinician con un límite que da para estos dos lotes y medio más.
+    // 1. Los miembros se reinician con un límite que da para lo que está en la ventana y medio
+    //    lote más.
     let limite = f0 + f1 + f1 / 2;
     drop(s);
     ms.clear();
     ms = arrancar(limite).await;
     s = coordinador(&dir.0, n.rpc_port, &inicial, &urls_de(&ms, &caido)).await;
 
-    // 2. Un coordinador malicioso (la prueba, con la clave de cada miembro) pide el lote 2 a la
+    // 2. Un coordinador malicioso (la prueba, con la clave de cada miembro) pide el lote 3 a la
     //    tasa más alta que aceptan, o vacío: nadie firma ni anota nada.
     let h = PorRpc(&n.rpc);
     let sobre = |hasta: u64| {
@@ -1886,77 +1914,87 @@ async fn limite_de_gasto_del_coordinador() {
         tx: hex::encode(prop.gasto.tx.to_bytes()),
     };
     let alta = tasa_maxima(minima, TASA_TOPE_POR_DEFECTO);
-    let t2 = pago(201, 204, QTIC / 10, 1, &fed);
-    let cara = sobre(2).proponer(vec![t2.clone()], &[], &h, alta).unwrap();
-    let vacia = sobre(2).proponer(vec![], &[], &h, minima).unwrap();
+    let cara = sobre(3).proponer(vec![t2.clone()], &[], &h, alta).unwrap();
+    let vacia = sobre(3).proponer(vec![], &[], &h, minima).unwrap();
     for (que, pf, limite_gasto) in [
-        ("a la tasa más alta", pide(2, alta, &cara), true),
-        ("vacío", pide(2, minima, &vacia), false),
+        ("a la tasa más alta", pide(3, alta, &cara), true),
+        ("vacío", pide(3, minima, &vacia), false),
     ] {
         let b = serde_json::to_vec(&pf).unwrap();
         for (i, m) in ms.iter().enumerate() {
             let antes = firmados(&dir.0, i);
             let (st, v) = pedir(&m.as_ref().unwrap().url, i, "/firmar", &b, ahora()).await;
             assert_ne!(st, StatusCode::OK, "{que}, miembro {i}: {v}");
-            assert_eq!(v["limite_gasto"] == true, limite_gasto, "{que}, miembro {i}: {v}");
-            assert_eq!(firmados(&dir.0, i), antes, "{que}, miembro {i}: no anota nada");
+            assert_eq!(
+                v["limite_gasto"] == true,
+                limite_gasto,
+                "{que}, miembro {i}: {v}"
+            );
+            assert_eq!(
+                firmados(&dir.0, i),
+                antes,
+                "{que}, miembro {i}: no anota nada"
+            );
         }
     }
 
-    // 3. El coordinador de verdad, con una transferencia pendiente: no consigue firmas, lo
-    //    avisa y la transferencia sigue pendiente.
-    let (st, v) = post(&format!("{}/tx", s.url), hx(&t2)).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
+    // 3. El coordinador de verdad (reiniciado en el paso 1, así que puede armar uno en esta
+    //    punta), con la transferencia pendiente: no consigue firmas, lo avisa y la
+    //    transferencia sigue pendiente.
     let (st, v) = armar(&s).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
-    assert!(lineas(&s.log, "límite de gasto") >= 11, "{}", std::fs::read_to_string(&s.log).unwrap());
+    assert!(
+        lineas(&s.log, "límite de gasto") >= 11,
+        "{}",
+        std::fs::read_to_string(&s.log).unwrap()
+    );
     assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 1);
 
-    // 4. Reorganización: n0 y n1 confirman el lote 1 en 2 bloques, n2 y n3 minan 4 sin él, y al
-    //    unir la red gana la cadena sin el lote 1. Nada se libera.
+    // 4. Reorganización: n0 y n1 confirman el lote 2 en 2 bloques, n2 y n3 minan 4 sin él, y al
+    //    unir la red gana la cadena sin el lote 2. Nada se libera.
     red.minar(0, 2, &minero, &[0, 1]).await;
     red.minar(2, 4, &minero, &[2, 3]).await;
     red.unir().await;
     let punta = red.nodos[2].punta().await;
     red.esperar_punta(&todos, &punta).await;
-    let altura = |v: Value| v.as_u64().unwrap();
-    let ahora_h = altura(n.rpc.call("getblockcount", vec![]).await.unwrap());
+    let info = n.rpc.call("getblockchaininfo", vec![]).await.unwrap();
+    let ahora_h = info["blocks"].as_u64().unwrap();
     assert!(ahora_h < h1 + VENTANA, "{ahora_h} {h1}");
     let (st, v) = armar(&s).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
     assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 1);
 
-    // 5. Cuando los lotes 0 y 1 salen de la ventana, el 2 se firma: no se perdió nada.
+    // 5. Cuando los lotes 0 a 2 salen de la ventana, el 3 se firma: no se perdió nada.
     red.minar(0, h1 + VENTANA - ahora_h, &minero, &todos).await;
     let (st, v) = armar(&s).await;
     assert_eq!(
         (st, v["lote"].clone()),
-        (StatusCode::OK, json!(2)),
+        (StatusCode::OK, json!(3)),
         "{v}\n{}",
         std::fs::read_to_string(&s.log).unwrap_or_default()
     );
     assert_eq!(get(&format!("{}/estado", s.url)).await["pendientes"], 0);
     for m in &ms {
-        al_dia(&m.as_ref().unwrap().url, 2).await;
+        al_dia(&m.as_ref().unwrap().url, 3).await;
     }
-    let (f2, _) = firmas_w(&dir.0, 0, 2)[0];
+    let (f2, _) = firmas_w(&dir.0, 0, 3)[0];
 
-    // 6. Reemplazo por tarifa del lote 2, con un límite de dos veces y media su tarifa: una
+    // 6. Reemplazo por tarifa del lote 3, con un límite de dos veces y media su tarifa: una
     //    versión al doble de tasa se firma (cuenta una vez, con la tarifa mayor; si contara las
     //    dos, pasaría del límite). Otra al triple, no.
     drop(s);
     ms.clear();
     ms = arrancar(f2 * 5 / 2).await;
     let p2 = codigo::publicacion_de_bytes(
-        &std::fs::read(dir.0.join("datos/lotes/00000002.bin")).unwrap(),
+        &std::fs::read(dir.0.join("datos/lotes/00000003.bin")).unwrap(),
     )
     .unwrap();
     let tasa2 = minima;
     let mut firmaron = 0;
-    let doble = sobre(2)
+    let doble = sobre(3)
         .proponer(p2.lote.txs.clone(), &p2.barridos, &h, 2 * tasa2)
         .unwrap();
-    let b = serde_json::to_vec(&pide(2, 2 * tasa2, &doble)).unwrap();
+    let b = serde_json::to_vec(&pide(3, 2 * tasa2, &doble)).unwrap();
     for (i, m) in ms.iter().enumerate() {
         let (st, v) = pedir(&m.as_ref().unwrap().url, i, "/firmar", &b, ahora()).await;
         if st == StatusCode::OK {
@@ -1966,13 +2004,16 @@ async fn limite_de_gasto_del_coordinador() {
         }
     }
     assert_eq!(firmaron, 15);
-    let versiones = firmas_w(&dir.0, 0, 2);
+    let versiones = firmas_w(&dir.0, 0, 3);
     assert_eq!(versiones.len(), 2, "{versiones:?}");
-    assert!(versiones[1].0 <= f2 * 5 / 2 && versiones[1].0 + f2 > f2 * 5 / 2, "{versiones:?}");
-    let triple = sobre(2)
+    assert!(
+        versiones[1].0 <= f2 * 5 / 2 && versiones[1].0 + f2 > f2 * 5 / 2,
+        "{versiones:?}"
+    );
+    let triple = sobre(3)
         .proponer(p2.lote.txs.clone(), &p2.barridos, &h, 3 * tasa2)
         .unwrap();
-    let b = serde_json::to_vec(&pide(2, 3 * tasa2, &triple)).unwrap();
+    let b = serde_json::to_vec(&pide(3, 3 * tasa2, &triple)).unwrap();
     for (i, m) in ms.iter().enumerate() {
         let antes = firmados(&dir.0, i);
         let (st, v) = pedir(&m.as_ref().unwrap().url, i, "/firmar", &b, ahora()).await;
