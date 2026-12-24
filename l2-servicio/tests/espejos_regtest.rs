@@ -355,15 +355,36 @@ fn lineas_de(log: &Path, que: &str) -> usize {
         .count()
 }
 
-/// Espera a que el espejo cuente más de `antes` fallos propios.
-async fn hasta_fallo_propio(url: &str, antes: u64) -> Value {
+/// Espera a que el registro de un espejo diga `que`.
+async fn hasta_linea(log: &Path, que: &str) {
+    let fin = Instant::now() + Duration::from_secs(30);
+    while lineas_de(log, que) == 0 {
+        assert!(
+            Instant::now() < fin,
+            "{que}: {}",
+            std::fs::read_to_string(log).unwrap_or_default()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Espera a que el espejo cuente más de `antes` fallos propios y el último diga `dice`. Mientras
+/// tanto puede contar otros (cada ronda que falla suma uno): se espera al que se busca.
+async fn hasta_fallo_propio(url: &str, antes: u64, dice: &str) -> Value {
     let fin = Instant::now() + Duration::from_secs(30);
     loop {
         let e = get(&format!("{url}/estado")).await;
-        if e["fallos_propios"].as_u64().unwrap() > antes {
+        if e["fallos_propios"].as_u64().unwrap() > antes
+            && e["ultimo_fallo_propio"]
+                .as_str()
+                .is_some_and(|f| f.contains(dice))
+        {
             return e;
         }
-        assert!(Instant::now() < fin, "{url} no tuvo un fallo propio: {e}");
+        assert!(
+            Instant::now() < fin,
+            "{url} no tuvo un fallo propio con «{dice}»: {e}"
+        );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
@@ -416,14 +437,18 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
     let s = servicio(&dir.0, "datos", n.rpc_port, &inicial).await;
     let falsos = Arc::new(Mutex::new(HashMap::new()));
     let (mentira, _h) = mentirosa(s.url.clone(), falsos.clone()).await;
-    // El espejo A copia del servicio; el B, de la mentirosa (primero) y del servicio.
+    // El espejo A copia del servicio; el B, de la mentirosa (primero) y del servicio a través
+    // de una puerta honrada (una fuente sin lotes reemplazados), que la prueba puede cerrar
+    // para un lote: da 404, como si todavía no lo tuviera.
+    let puerta_b = Arc::new(Mutex::new(HashMap::new()));
+    let (honrada, _h2) = mentirosa(s.url.clone(), puerta_b.clone()).await;
     let a = espejo(&dir.0, "espejo-a", n.rpc_port, &inicial, &[&s.url]).await;
     let b = espejo(
         &dir.0,
         "espejo-b",
         n.rpc_port,
         &inicial,
-        &[&mentira, &s.url],
+        &[&mentira, &honrada],
     )
     .await;
     let lote = |u: &str, k: u64| format!("{u}/lote/{k}");
@@ -450,7 +475,12 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
     // de la cadena base verdadera (que está en un bloque).
     // Hasta tener el falso, la mentirosa no da el lote 1: si diera el verdadero, B podría
     // bajarlo antes y verificarlo después del bloque, y no vería la mentira.
+    // Tampoco la puerta de B: si B verificara el lote 1 verdadero en una ronda que pidió el
+    // lote a la mentirosa antes del falso, o que verificó el falso justo antes del bloque, lo
+    // copiaría sin ver que no se aplica. Con la puerta cerrada, B solo copia el lote 1 después
+    // de verificar el falso con su transacción ya en un bloque.
     falsos.lock().unwrap().insert(1, Vec::new());
+    puerta_b.lock().unwrap().insert(1, Vec::new());
     n.minar(29, &minero).await;
     assert_eq!(
         post(&format!("{}/armar", s.url), String::new()).await["lote"],
@@ -466,6 +496,8 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
         .unwrap()
         .insert(1, codigo::publicacion_a_bytes(&vaciado));
     n.minar(1, &minero).await;
+    hasta_linea(&b.log, "no se aplica").await;
+    puerta_b.lock().unwrap().clear();
     hasta_lote(&a.url, 1).await;
     hasta_lote(&b.url, 1).await;
 
@@ -547,7 +579,7 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
     // Nodo propio caído: no copia, no acusa y lo cuenta.
     cortar.send(true).unwrap();
     puerta.lock().unwrap().clear();
-    let e = hasta_fallo_propio(&c.url, 0).await;
+    let e = hasta_fallo_propio(&c.url, 0, "mi nodo falló").await;
     assert_eq!(e["lote"], Value::Null, "{e}");
     assert_eq!(e["fuentes"][0]["mentiras"], 0, "{e}");
     assert!(
@@ -564,7 +596,8 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
     let antes = e["fallos_propios"].as_u64().unwrap();
     cortar.send(false).unwrap();
     if solo_lectura {
-        let e = hasta_fallo_propio(&c.url, antes).await;
+        // Antes de abrir el paso pudo sumarse otro «mi nodo falló»: se espera al del disco.
+        let e = hasta_fallo_propio(&c.url, antes, "mi disco").await;
         assert_eq!(e["lote"], Value::Null, "{e}");
         assert_eq!(e["fuentes"][0]["mentiras"], 0, "{e}");
         assert!(

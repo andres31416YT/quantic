@@ -304,6 +304,21 @@ def recursos(pid: int) -> tuple[int, int]:
     return rss, fds
 
 
+def memoria(pid: int) -> tuple[int, int]:
+    """(RSS, memoria anónima) en KiB, de /proc/<pid>/smaps_rollup. La anónima es el montón y
+    las pilas (lo que reserva el proceso); el resto del RSS son archivos mapeados."""
+    rss = anon = -1
+    try:
+        for l in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if l.startswith("Rss:"):
+                rss = int(l.split()[1])
+            elif l.startswith("Anonymous:"):
+                anon = int(l.split()[1])
+    except (OSError, ValueError):
+        return -1, -1
+    return rss, anon
+
+
 # ------------------------------------------------------------------------------ la prueba
 
 class Prueba:
@@ -610,7 +625,8 @@ class Prueba:
             for k in range(e["lote"] + 1):
                 (d / f"{k}.hex").write_text(self.ok("GET", f"/lote/{k}")["hex"])
         rec = medicion(self.a.medicion, self.nodos[0], "l2-reconstruir", "--lotes", str(d),
-                       "--puente-inicial", self.puente_inicial)
+                       "--puente-inicial", self.puente_inicial,
+                       *getattr(self, "reconstruir_extra", ()))
         incluidas = set(rec["txids"])
         faltan = [t for t in self.aceptadas if t not in incluidas]
         raiz_ok = rec["raiz_estado"] == e["raiz_estado"]
@@ -621,6 +637,7 @@ class Prueba:
         if perdidas:
             self.fallo(f"L2: {perdidas} transacciones aceptadas que no están ni en un lote ni "
                        f"pendientes ({len(faltan)} sin lote, {e['pendientes']} pendientes)")
+        self.txids_lote = rec.get("txids_lote", [])
         return {"l2_lote": e["lote"], "l2_aceptadas": len(self.aceptadas),
                 "l2_incluidas": len(incluidas), "l2_pendientes": e["pendientes"],
                 "l2_perdidas": perdidas, "l2_raiz_ok": raiz_ok}
@@ -737,7 +754,7 @@ class Prueba:
             "fallos": self.fallos, "eventos": self.eventos, "chequeos": self.chequeos,
             "l2_aceptadas": len(self.aceptadas), "l2_dudosas": len(self.dudosas),
             "l2_rechazos_inesperados": self.l2_rechazos_inesperados,
-            "l2_saldo_agotado_en": self.l2_agotada_en,
+            "l2_saldo_agotado_en": getattr(self, "l2_agotada_en", None),
             "l2_lotes_armados": self.lotes_armados,
             "l1_enviadas": self.l1_enviadas, "l1_rechazadas": self.l1_rechazadas,
             "arranques_nodos": [n.arranques for n in getattr(self, "nodos", [])],

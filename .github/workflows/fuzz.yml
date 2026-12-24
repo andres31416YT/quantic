@@ -7,10 +7,14 @@ jobs:
   fuzz:
     runs-on: ubuntu-24.04
     strategy:
-      matrix: { target: [decode_tx, decode_block, decode_message, decode_addr, decode_commit, decode_fee_estimates, compact_block, peer_fsm, verify_input, auxpow, decode_policy_leaf, mldsa_differential, decode_l2] }
+      matrix: { target: [decode_tx, decode_block, decode_message, decode_addr, decode_commit, decode_fee_estimates, compact_block, peer_fsm, verify_input, auxpow, decode_policy_leaf, mldsa_differential, decode_l2, l2_mensajes, l2_espejo, l2_propuesta, l2_firmados, l2_pendientes] }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
       # +nightly: rust-toolchain.toml fija 1.97 y cargo-fuzz necesita opciones -Z de nightly.
-      - run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=1800
+      # Con semillas en fuzz/semillas/<objetivo>, si hay (l2_firmados: registros con la suma bien).
+      - run: |
+          s=fuzz/semillas/${{ matrix.target }}
+          if [ -d "$s" ]; then mkdir -p fuzz/corpus/${{ matrix.target }}; extra="fuzz/corpus/${{ matrix.target }} $s"; else extra=""; fi
+          cargo +nightly fuzz run ${{ matrix.target }} $extra -- -max_total_time=1800
