@@ -355,6 +355,146 @@ opción queda descartada: dejar que un miembro firme un segundo lote `n` porque 
 Mientras la primera transacción siga siendo válida, cualquiera de las dos podría confirmarse, y
 una reorganización podría cambiar una por otra.
 
+### D. Reemplazo por tarifa del mismo lote (diseño para regtest)
+
+Para el caso 1 hay una salida que no pide firmar otro lote: volver a firmar **el mismo** con más
+tarifa. Está programada solo para regtest, en un PR sin fusionar; para testnet falta decidirla.
+
+**Qué es «el mismo lote».** Dos versiones del lote `n` tienen la misma huella:
+`sha3_384("QTC-L2-HUELLA-v1" ‖ n ‖ tx)`, donde `tx` es la transacción de lote sin testigos y con
+el valor de la salida puente nueva puesto a 0. La huella fija:
+- el número, la raíz (extensión `0x0002`) y, con ella, todo el lote de la L2;
+- las entradas en orden: la misma salida puente vigente y los mismos barridos;
+- las salidas de los retiros, y el compromiso de la salida puente nueva;
+- versión, `lock_time` y `sequence`.
+
+Solo quedan libres la tarifa y el cambio del puente, que suman lo mismo. Como todas las versiones
+gastan la misma salida puente, **en la cadena solo puede confirmarse una**.
+
+**Lo que comprueba cada miembro, por su cuenta y antes de firmar:**
+- que rehace la transacción pedida desde el lote, con su propio nodo, como siempre;
+- que su huella es la del lote `n` que ya firmó, si firmó alguno; si cambia cualquier otra
+  cosa, no firma;
+- que la tarifa es mayor que la de todas las versiones que firmó, que la tasa está entre la
+  mínima de su nodo y el máximo de § 12 (el doble o `tasa_tope`, lo que sea mayor), y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
+- que no firmó ningún lote después del `n`.
+
+Antes de responder, anota la versión en `firmados.reg` (huella, hash de la transacción y tarifa)
+y lo sincroniza. La tarifa sale del sobrante del puente, y el puente sigue solvente: si no
+alcanza, no hay reemplazo (§ 5, invariante). Nunca sale del saldo de los usuarios.
+
+**Registros de antes.** Una línea vieja de `firmados.reg` (`n hash`) se sigue leyendo igual. Solo
+permite firmar esa misma transacción. Un lote firmado antes de este cambio no admite reemplazos,
+así que la protección contra la doble firma no se debilita.
+
+**Cuándo se reemplaza.** El coordinador reemplaza solo el último lote, y solo si todavía no pidió
+firmas para el siguiente:
+- una propuesta guardada sin publicar, cuya tasa quedó por debajo de la mínima;
+- un lote publicado que no está en un bloque ni en la mempool, y que el nodo ya no acepta.
+
+Antes de pedir firmas guarda las versiones que firmaron los miembros (`versiones.json`). Si con
+la tasa nueva la propuesta deja de valer, no se reemplaza: se detiene con un aviso claro. Por
+ejemplo, si una reorganización se llevó un depósito, o un retiro o un barrido queda por debajo
+del mínimo de D5. Eso es el caso 2, que queda para las salidas A y B.
+
+**Cualquiera de las versiones puede confirmarse, incluida la primera.** El coordinador y los
+miembros siguen la versión que esté en la cadena. Si se confirma otra, rehacen el puente desde el
+estado anterior al lote `n` con esa versión y la guardan en disco. Los espejos solo copian lotes
+con `CONFIRMACIONES_MIN` (21) confirmaciones, más que `MAX_REORG`, así que no ven versiones que
+una reorganización pueda quitar.
+
+**Después de un reemplazo, el lote `n + 1` espera a que el `n` sea firme.** Es decir, a que la
+versión de la cadena tenga más de `MAX_REORG` confirmaciones. Lo exigen el coordinador al
+proponer y cada miembro al firmar. Sin esta regla, un `n + 1` armado sobre una versión podría
+quedar sin valor si una reorganización confirma la otra. Los miembros que ya lo hubieran firmado
+no podrían firmar otro `n + 1`, y la L2 se detendría.
+
+**Por qué no permite dos lotes distintos con el mismo número:**
+- Todas las versiones del `n` llevan el mismo lote de la L2 (misma huella, misma raíz) y gastan
+  la misma salida, así que se confirma una sola.
+- Para el `n + 1` la regla de siempre no cambia. Cada miembro firma un solo lote `n + 1`, porque
+  su huella incluye la salida puente que gasta. Si 11 firmaron uno, quedan 4 para cualquier otro.
+
+**Riesgos:**
+- Una versión vieja, con menos tarifa, puede confirmarse más tarde. Es válida y se acepta, como
+  si no hubiera habido reemplazo.
+- Si la tasa sube más del doble entre una vuelta y la siguiente, hacen falta varios reemplazos, y
+  `MAX_VERSIONES` puede no alcanzar. Entonces se detiene, como hoy.
+- El lote siguiente espera unos 21 bloques tras cada reemplazo: se pierde continuidad, no
+  seguridad.
+- Un coordinador malicioso podría juntar `k` firmas de dos versiones y publicar la que quiera.
+  Las dos llevan el mismo lote y pagan los mismos retiros; solo cambia cuánto del sobrante se va
+  en tarifa, con el tope de la tasa.
+
+## 12. La tasa cuando los nodos no coinciden
+
+**El caso.** Cada miembro rechaza una tasa por debajo de la mínima de su nodo. Hasta ahora,
+además, rechazaba cualquier tasa por encima del doble de esa mínima. El coordinador pedía la
+mínima de su propio nodo. Las mínimas de los nodos pueden separarse más del doble, por ejemplo
+si un nodo se reinicia después de una subida de tasa: vuelve con la mempool vacía y la mínima
+de siempre, mientras los demás siguen altos. Entonces ningún lote junta `k` firmas. La
+resistencia de 3 h (`resistencia/resultados/2026-12-23-federada-semilla-20261224/`) estuvo
+así unos 125 de 180 minutos. No se perdió nada, pero la L2 no avanzaba.
+
+**La regla nueva.**
+1. Antes de proponer (un lote nuevo o un reemplazo de § 11), el coordinador pide a cada
+   miembro, por `POST /tasa` (autenticada), la tasa mínima de su nodo. Espera como mucho 5 s
+   por miembro. Solo descarta las respuestas inválidas o fuera de tiempo: lo que no llega, lo
+   mal formado o sin autenticar, y el 0. **Una mínima alta no se descarta**: descartarlas
+   pararía la L2 justo cuando las tarifas suben en toda la red.
+2. **Tasa del lote = la mayor entre la mínima de su propio nodo y la `k`-ésima más baja de las
+   mínimas de los miembros** (`k` = 11 de 15). Así, al menos `k` miembros tienen una mínima
+   que no pasa de esa tasa, y el nodo del coordinador la acepta. Si responden menos de `k`, no
+   propone nada y lo dice en su registro. Las comprobaciones de admisión (el mínimo de un retiro
+   y si un depósito se puede barrer) siguen usando la mínima del nodo propio, para no depender
+   de que respondan los miembros. El lote vuelve a comprobar todo con su propia tasa.
+3. Cada miembro sigue rechazando una tasa menor que la mínima de su nodo. **Como mucho firma
+   la mayor entre el doble de su mínima y un tope absoluto**, `tasa_tope`, en quanta/vB. El
+   tope es el mismo en todos los miembros y se configura en cada uno. Por defecto vale 64. El
+   coordinador no lo usa.
+
+**Riesgos y por qué la regla los acota.**
+- *Miembros que mienten con mínimas altas, incluso enormes.* Si son menos de `k` (el modelo
+  admite hasta `n − k` = 4 fallos), la `k`-ésima más baja es la de un miembro honesto.
+- *Miembros que mienten con mínimas bajas.* La tasa nunca baja de la mínima del nodo del
+  coordinador, y cada miembro honesto rechaza lo que quede por debajo de la suya.
+- *Un coordinador que pide de más.* Por encima del máximo de cada miembro, `max(2·mínima,
+  tasa_tope)`, nadie firma. La tarifa sale del sobrante y nunca de los saldos de los usuarios
+  (la solvencia sigue exigida). Un reemplazo de § 11 solo cambia la tarifa, con el mismo
+  máximo, y solo se confirma una versión. Lo que puede gastar, en el peor caso, está abajo.
+
+**Lo que queda sin cubrir.** Con la tasa elegida `t` por encima del tope, un miembro solo firma
+si su mínima `m` cumple `t/2 ≤ m ≤ t`. Un miembro con una mínima por debajo de `t/2` rechaza por
+tasa alta, y uno con una mínima por encima de `t` rechaza por tasa baja (como la `t` es la
+`k`-ésima más baja, son como mucho 4). **Si entre los dos grupos, más los caídos, suman 5 o
+más, no hay 11 firmas** hasta que sus nodos se igualan. En particular, eso pasa si la tasa
+supera 64 y 5 o más miembros tienen una mínima menor que la mitad de la tasa elegida. Es el
+mismo caso del principio, pero solo por encima del tope. Por debajo, el tope lo cubre.
+
+**El gasto en el peor caso.** Sean `m₁ ≤ … ≤ m₁₅` las mínimas reales de los miembros. Un
+coordinador malicioso necesita 11 firmas, así que la tasa más alta que puede conseguir es el
+11.º mayor de los máximos, `t_max = max(2·m₅, tasa_tope)`. Cada lote gasta la salida puente del
+anterior, así que los lotes que aún no están en un bloque forman una cadena, y la mempool admite
+como mucho 101 000 vB de ancestros (`MAX_ANCESTOR_VSIZE`). Además, una transacción estándar tiene
+como mucho 100 000 vB. Con 720 bloques al día (uno cada 120 s):
+
+- **por bloque:** `t_max × 101 000` quanta;
+- **por día:** `t_max × 101 000 × 720` quanta.
+
+| Situación | `t_max` | Por lote (100 000 vB) | Por día |
+|---|---|---|---|
+| Reposo (mínimas de 2) con la regla anterior (el doble) | 4 | 0,004 QTIC | 2,9 QTIC |
+| Reposo, con `tasa_tope` = 64 | 64 | 0,064 QTIC | 46,5 QTIC |
+| Tarifas altas en toda la red, `m₅` = 121 (con cualquiera de las dos reglas) | 242 | 0,242 QTIC | 176,0 QTIC |
+
+Por encima de `tasa_tope / 2` de mínima, el límite vuelve a ser el doble de la mínima, como con
+la regla anterior. El tope solo amplía lo que se puede gastar cuando las tarifas están bajas.
+Ni el puente ni los miembros rechazan un lote vacío, así que el peor caso no necesita tráfico.
+
+**El valor del tope.** En las corridas de resistencia, la mínima más alta fue 31 quanta/vB, tras
+subidas que llenan las mempools a propósito, y la de reposo es 2. El tope de 64 deja el doble
+de margen sobre lo visto, así que con esas subidas ningún miembro rechaza por tasa alta.
+
 ## Decisiones
 
 Todas fueron tomadas por el usuario el 2026-12-21 y se pueden revertir, porque nada de esto es

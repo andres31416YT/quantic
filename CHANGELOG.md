@@ -33,6 +33,34 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
+  cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y solo
+  descarta las respuestas inválidas o fuera de tiempo. La tasa del lote es la mayor entre la
+  mínima de su nodo y la 11.ª más baja de los miembros. Si responden menos de `k`, no propone y
+  lo dice. Cada miembro sigue rechazando una tasa menor que su mínima, y firma como mucho la
+  mayor entre el doble de su mínima y `tasa_tope` (64 quanta/vB por defecto, el mismo en todos
+  los miembros). Peor caso con tarifas bajas: 0,064 QTIC del sobrante del puente por lote y
+  46,5 QTIC por día. Por encima de 32 de mínima, el límite vuelve a ser el doble. Queda sin
+  cubrir que, por encima de 64, 5 o más miembros con una mínima fuera de `[t/2, t]` impiden las
+  11 firmas. El reemplazo por tarifa usa la misma regla. Antes, un nodo reiniciado tras una subida de tasa dejaba la L2 parada (en
+  la resistencia de 3 h, unos 125 de 180 minutos). Diseño en `docs/l2/federada.md` § 12; prueba
+  en `tasa_entre_nodos_distintos`; `Red::reiniciar` en el testkit.
+- **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
+  sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
+  bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo
+  número, la misma raíz, los mismos barridos y retiros, y gasta la misma salida puente. Solo
+  cambian la tarifa y el cambio del puente (`huella_lote`), así que en la cadena solo puede
+  confirmarse una de las dos.
+
+  Cada miembro comprueba la huella por su cuenta, que la tarifa sea mayor que la de las
+  versiones que ya firmó, el tope de 4 versiones y el de la tasa (el doble de la mínima de su
+  nodo), y que no haya firmado ningún lote posterior. Lo anota en `firmados.reg` (líneas
+  `v n huella hash tarifa`) antes de firmar. Las líneas de antes se siguen leyendo y no admiten
+  reemplazos.
+
+  Coordinador y miembros siguen la versión que se confirme, también la primera. El lote
+  siguiente espera a que el reemplazado sea firme. Si la propuesta deja de valer por otra causa,
+  no se reemplaza: la L2 se detiene con un aviso. Diseño en `docs/l2/federada.md` § 11, salida D.
 - **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
   horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
   hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
@@ -578,6 +606,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   arrancar con otros puertos solo ante ese error (hasta 20 veces); cualquier otro error, o no
   responder en los 60 s de siempre, hace fallar la prueba enseguida con la salida del nodo. El
   tiempo de espera no cambia.
+- **Pruebas de red: `Red::reiniciar` espera a que el nodo reiniciado alcance la punta** (`quantic-testkit`).
+  Antes volvía en cuanto el anillo estaba conectado. Sin `production` la cadena vive en memoria, así
+  que el nodo reiniciado vuelve desde el génesis; `tasa_entre_nodos_distintos` minaba en él antes de
+  que terminara de bajarla y, a veces, creaba un bloque rival a la misma altura que la red (un
+  empate que nadie resolvía) o veía su cartera sin saldo. Falló así en el macOS de #152. Ahora
+  `reiniciar` también espera, con los mismos 60 s, a que todos los nodos tengan la misma punta.
+  Ninguna comprobación cambia.
 - **Prueba de los espejos sin carreras** (`dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen`):
   falló una vez en macOS (#147) porque el espejo B copió el lote 1 verdadero sin ver que el falso
   de la mentirosa no se aplica: una ronda que pidió el lote a la mentirosa antes de que tuviera el

@@ -39,6 +39,8 @@ use quantic_primitives::{Hash48, OutPoint};
 const MAX_ARCHIVO: u64 = 64 * 1024 * 1024;
 /// Propuesta de lote que espera firmas (con miembros separados).
 const PROPUESTA: &str = "propuesta.json";
+/// Versiones del último lote reemplazado por tarifa (`docs/l2/federada.md` § 11, salida D).
+const VERSIONES: &str = "versiones.json";
 /// Registro de pendientes.
 const REGISTRO: &str = "pendientes.reg";
 /// El archivo de pendientes de antes, que se reescribía entero.
@@ -311,6 +313,33 @@ impl Disco {
             return Ok(());
         }
         escribir(&ruta, &b)
+    }
+
+    /// Reemplaza el lote `n` por otra versión del mismo lote (con otra transacción de la cadena
+    /// base): el que llama ya comprobó que es el mismo lote y que es el último. Escribe en un
+    /// temporal y renombra, así que un corte deja una de las dos versiones entera.
+    pub fn reemplazar_lote(&self, n: u64, p: &Publicacion) -> anyhow::Result<()> {
+        let ruta = self.ruta_lote(n);
+        ensure!(ruta.exists(), "no hay lote {n} que reemplazar");
+        escribir(&ruta, &codigo::publicacion_a_bytes(p))
+    }
+
+    /// Las versiones del último lote reemplazado, si hay.
+    pub fn versiones(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        leer(&self.dir.join(VERSIONES))
+    }
+
+    /// Guarda las versiones del último lote reemplazado.
+    pub fn guardar_versiones(&self, b: &[u8]) -> anyhow::Result<()> {
+        escribir(&self.dir.join(VERSIONES), b)
+    }
+
+    /// Borra las versiones: el lote ya es firme.
+    pub fn borrar_versiones(&self) -> anyhow::Result<()> {
+        match fs::remove_file(self.dir.join(VERSIONES)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     /// Transacciones pendientes guardadas. Lee el registro y, si no está, el archivo de antes.
