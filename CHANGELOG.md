@@ -33,6 +33,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Límite de gasto del coordinador en la L2** (`docs/l2/federada.md` § 13): cada miembro
+  firma como mucho `limite_tarifas` quanta de tarifa (LIMITE_QTIC QTIC por defecto) en los lotes de
+  una ventana móvil de `ventana_gasto` bloques de su nodo (720). Cada lote cuenta una vez, con la
+  tarifa mayor de sus versiones, confirmado o no; las alturas se anotan en `firmados.reg` (líneas
+  `w`, que se leen junto con las `v` de antes), así que sobreviven a un reinicio y no dependen del
+  coordinador. Los miembros no firman lotes sin transacciones ni depósitos, y el coordinador no los
+  propone. Al llegar al límite, el coordinador avisa y la L2 espera sin perder nada.
 - **Fuzzing de la L2.** Cinco objetivos nuevos en `fuzz/`, también en el fuzzing nocturno
   (`fuzz.yml`, 30 min cada uno):
   - `l2_mensajes`: la autenticación de pedidos y respuestas entre coordinador y miembro, el

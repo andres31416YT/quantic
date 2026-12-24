@@ -808,6 +808,10 @@ impl Servicio {
                 Err(PuenteError::Lote(LoteError::Tx(n, e))) if n < txs.len() => {
                     eprintln!("transacción {n} fuera del lote: {e}");
                     txs.remove(n);
+                    // Sin nada que meter, no se propone un lote vacío (§ 13).
+                    if txs.is_empty() && barrer.is_empty() {
+                        return Ok(None);
+                    }
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -1015,6 +1019,7 @@ impl Servicio {
         let k = usize::from(i.puente.params().k);
         let cuerpo = Arc::new(cuerpo);
         let mut validas = std::collections::BTreeMap::new();
+        let mut en_el_limite = 0;
         let mut quienes: Vec<usize> = (0..remotos.len()).collect();
         for ronda in 0..2 {
             let mut set = tokio::task::JoinSet::new();
@@ -1049,6 +1054,13 @@ impl Servicio {
                     }
                     Ok((409, v)) if v["falta_desde"].as_u64().is_some() && ronda == 0 => {
                         atrasados.push((j, v["falta_desde"].as_u64().unwrap_or(0)));
+                    }
+                    Ok((409, v)) if v["limite_gasto"] == true => {
+                        en_el_limite += 1;
+                        eprintln!(
+                            "AVISO: miembro {quien} llegó a su límite de gasto en tarifas: {}",
+                            v["error"]
+                        );
                     }
                     Ok((c, v)) => eprintln!("miembro {quien} no firma: {c} {v}"),
                     Err(e) => eprintln!("miembro {quien}: {e:#}"),
@@ -1108,6 +1120,13 @@ impl Servicio {
                     quienes.push(j);
                 }
             }
+        }
+        if validas.len() < k && en_el_limite > 0 {
+            eprintln!(
+                "AVISO: {en_el_limite} miembros están en su límite de gasto en tarifas \
+                 (docs/l2/federada.md § 13): la L2 espera a que salgan lotes de su ventana; las \
+                 transacciones siguen pendientes"
+            );
         }
         ensure!(
             validas.len() >= k,
