@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 const QTIC: u64 = 100_000_000;
 /// Valor de la salida puente inicial: todo es sobrante de la federación, que paga con él las
 /// tarifas de la cadena base.
-const PUENTE_INICIAL: u64 = QTIC;
+pub const PUENTE_INICIAL: u64 = QTIC;
 /// Depósito de la cuenta de prueba.
 pub const DEPOSITO: u64 = QTIC;
 /// Monto de cada transferencia de la L2.
@@ -143,14 +143,19 @@ async fn pagar(
 }
 
 /// Crea la salida puente y el depósito, y escribe la configuración del servicio en `dir`.
+/// `(r, rpc_url)`: el RPC del nodo y su URL, que va a la configuración.
 pub async fn preparar(
-    r: &Rpc,
-    rpc_url: &str,
+    (r, rpc_url): (&Rpc, &str),
     dir: &Path,
     web: u16,
     clave: &str,
+    (puente, deposito_monto): (u64, u64),
     c: &mut Cartera,
 ) -> anyhow::Result<Value> {
+    ensure!(
+        puente > 0 && deposito_monto > 0,
+        "el puente y el depósito tienen que ser mayores que 0"
+    );
     ensure!(
         clave.len() >= 16 && clave.bytes().all(|b| b.is_ascii_graphic() && b != b'\''),
         "--clave: al menos 16 caracteres visibles, sin comillas"
@@ -161,8 +166,15 @@ pub async fn preparar(
     let p = params()?;
     let cuenta = id(CUENTA)?;
     let minero = c.texto(&c.direcciones()[0])?;
-    let (inicial, _) = pagar(r, c, &minero, p.compromiso_puente(), PUENTE_INICIAL).await?;
-    let (deposito, envio) = pagar(r, c, &minero, p.compromiso_deposito(&cuenta), DEPOSITO).await?;
+    let (inicial, _) = pagar(r, c, &minero, p.compromiso_puente(), puente).await?;
+    let (deposito, envio) = pagar(
+        r,
+        c,
+        &minero,
+        p.compromiso_deposito(&cuenta),
+        deposito_monto,
+    )
+    .await?;
 
     std::fs::create_dir_all(dir)?;
     privado(&dir.join("clave-rpc"), clave)?;
@@ -193,7 +205,8 @@ pub async fn preparar(
         "puente_inicial": texto(&inicial),
         "deposito": texto(&deposito),
         "cuenta": hex::encode(cuenta.0),
-        "deposito_monto": DEPOSITO,
+        "deposito_monto": deposito_monto,
+        "puente_monto": puente,
         "deposito_bytes": envio.tx.to_bytes().len(),
         "deposito_vbytes": envio.tx.vsize(),
         "deposito_tarifa": envio.tarifa,
@@ -392,16 +405,15 @@ pub fn costo(archivo: &Path) -> anyhow::Result<Value> {
 }
 
 /// Reconstruye el estado desde las publicaciones `0.hex`, `1.hex`… de `lotes`, comprobando
-/// cada una contra el nodo (todo salvo las 21 confirmaciones de la última).
-pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str) -> anyhow::Result<Value> {
+/// cada una contra el nodo (todo salvo las 21 confirmaciones de la última). `valor` es el de la
+/// salida puente inicial.
+pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str, valor: u64) -> anyhow::Result<Value> {
     let o = quantic_l2_servicio::outpoint(inicial).context("--puente-inicial: txid:vout")?;
-    let mut p = quantic_l2_federada::puente::Puente::nuevo(
-        params()?,
-        ChainParams::regtest(),
-        (o, PUENTE_INICIAL),
-    )?;
+    let mut p =
+        quantic_l2_federada::puente::Puente::nuevo(params()?, ChainParams::regtest(), (o, valor))?;
     let h = quantic_l2_servicio::PorRpc(r);
     let mut txids = Vec::new();
+    let mut txids_lote = Vec::new();
     let mut n = 0u64;
     loop {
         let ruta = lotes.join(format!("{n}.hex"));
@@ -414,12 +426,15 @@ pub fn reconstruir(r: &Rpc, lotes: &Path, inicial: &str) -> anyhow::Result<Value
         p.reaplicar(&publ, &h)
             .map_err(|e| anyhow::anyhow!("lote {n}: {e}"))?;
         txids.extend(publ.lote.txs.iter().map(|t| hex::encode(t.txid().0)));
+        txids_lote.push(hex::encode(ids::txid(&publ.tx).0));
         n += 1;
     }
     Ok(json!({
         "lotes": n,
         "raiz_estado": hex::encode(p.estado().raiz().0),
         "txids": txids,
+        // La transacción de la cadena base de cada lote, en orden.
+        "txids_lote": txids_lote,
     }))
 }
 
