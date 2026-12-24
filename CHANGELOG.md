@@ -578,6 +578,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   arrancar con otros puertos solo ante ese error (hasta 20 veces); cualquier otro error, o no
   responder en los 60 s de siempre, hace fallar la prueba enseguida con la salida del nodo. El
   tiempo de espera no cambia.
+- **Prueba de los espejos sin carreras** (`dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen`):
+  falló una vez en macOS (#147) porque el espejo B copió el lote 1 verdadero sin ver que el falso
+  de la mentirosa no se aplica: una ronda que pidió el lote a la mentirosa antes de que tuviera el
+  falso, o que verificó el falso justo antes del bloque, verificaba el verdadero después del
+  bloque. Ahora B copia del servicio a través de una puerta honrada que no da el lote 1 hasta que
+  B ha visto que el falso no se aplica. El espejo C espera al fallo propio que dice «mi disco», y
+  no al siguiente que cuente (podía ser otro «mi nodo falló»). Solo cambia la sincronización: las
+  comprobaciones son las mismas y los tiempos de espera también.
 - **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
   § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
   firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
