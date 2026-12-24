@@ -516,6 +516,21 @@ limita, por eso, **la tarifa total de los lotes que firma en una ventana móvil 
   las sigue (se firman en orden), y dentro de la ventana si no hay ninguna. Las líneas de una sola
   transacción (las de antes de los reemplazos y los números dudosos) no tienen tarifa y no
   cuentan.
+- **De `v` a `w`.** No hay que migrar nada: el miembro nuevo lee las líneas `v` como antes,
+  con las mismas reglas (ningún número se firma con otro lote, un reemplazo solo con más
+  tarifa), y escribe `w` desde la primera firma. Lo ya gastado no se pone a cero: los lotes `v`
+  posteriores a la última `w` cuentan enteros, como firmados a la altura de su nodo la primera
+  vez que arranca la versión nueva (se firmaron antes, así que nunca quedan menos dentro). Esa
+  altura se guarda sincronizada en `firmados-v.altura`, así que un reinicio no la mueve; si el
+  archivo se pierde, se vuelve a crear con la altura de ese momento (cuentan más tiempo, nunca
+  menos), y si está mal formado el miembro no arranca. Al arrancar lo avisa (`AVISO: … líneas
+  v, sin altura …`, con cuántos lotes, cuánta tarifa y hasta qué altura). Desde la primera `w`,
+  cuentan a la altura de esa `w`. Si lo de antes ya llega al límite, el miembro no firma nada
+  nuevo durante esos 720 bloques.
+- **Ritmo.** El coordinador arma como mucho `lotes_por_bloque` lotes nuevos (1 por defecto) por
+  cada punta de la cadena: con un bloque nuevo, o una reorganización, puede armar otro. Lo que
+  llegue mientras tanto se acumula para el siguiente. Los reemplazos por tarifa y las propuestas
+  guardadas antes de un corte no esperan. Con `0`, sin ritmo (como antes).
 - **Al llegar al límite.** El miembro no firma y responde `409` con `"limite_gasto": true`. El
   coordinador lo avisa (`AVISO: … límite de gasto`) y no publica nada: las transacciones y los
   depósitos siguen pendientes y entran en cuanto salen lotes de la ventana. No se pierde nada,

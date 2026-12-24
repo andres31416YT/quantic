@@ -149,7 +149,20 @@ struct L2Toml {
     puente_inicial: String,
     #[serde(default)]
     intervalo_lote_s: u64,
+    /// Lotes nuevos como mucho por cada punta de la cadena (un bloque nuevo o una
+    /// reorganización); 0, sin límite. Los reemplazos por tarifa no cuentan
+    /// (`docs/l2/federada.md` § 13).
+    #[serde(default = "lotes_por_bloque")]
+    lotes_por_bloque: u64,
 }
+
+fn lotes_por_bloque() -> u64 {
+    LOTES_POR_BLOQUE
+}
+
+/// Lotes nuevos por bloque por defecto: uno. Mientras espera, las transacciones se acumulan para
+/// el siguiente.
+pub const LOTES_POR_BLOQUE: u64 = 1;
 
 /// Un miembro separado en `[[l2.miembros]]`.
 #[derive(Deserialize)]
@@ -412,6 +425,9 @@ struct Interno {
     depositos: Vec<Deposito>,
     /// La punta de la cadena con la que se recalcularon las pendientes por última vez.
     punta: Option<String>,
+    /// La punta en la que se armó el último lote nuevo y el número del primer lote armado en
+    /// ella: para no pasar de `lotes_por_bloque` lotes nuevos por punta.
+    ritmo: Option<(String, u64)>,
 }
 
 /// El servicio.
@@ -422,6 +438,8 @@ pub struct Servicio {
     http: reqwest::Client,
     /// Firmas que hacen falta (`k`).
     k: usize,
+    /// Ver [`LOTES_POR_BLOQUE`]; 0, sin límite.
+    lotes_por_bloque: u64,
     interno: Mutex<Interno>,
     visitantes: Visitantes,
     turnos: Semaphore,
@@ -748,6 +766,25 @@ impl Servicio {
                         }
                     }
                 }
+            }
+        }
+        // Un lote nuevo como mucho cada `lotes_por_bloque` por punta: lo que llegue mientras
+        // tanto entra en el siguiente. Lo de arriba (reemplazos y propuestas guardadas) no
+        // espera.
+        if self.lotes_por_bloque > 0 {
+            let info = self.rpc.call("getblockchaininfo", vec![]).await?;
+            let punta = info["bestblockhash"]
+                .as_str()
+                .context("getblockchaininfo sin bestblockhash")?
+                .to_string();
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
+            match &i.ritmo {
+                Some((p, desde)) if *p == punta => {
+                    if sig.saturating_sub(*desde) >= self.lotes_por_bloque {
+                        return Ok(None);
+                    }
+                }
+                _ => i.ritmo = Some((punta, sig)),
             }
         }
         let tasa = self.tasa().await?;
@@ -1316,6 +1353,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         pendientes,
         depositos: disco.depositos()?,
         punta: None,
+        ritmo: None,
     };
     eprintln!(
         "{} lotes cargados, {} transacciones pendientes, {} depósitos por barrer",
@@ -1332,6 +1370,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
             .timeout(ESPERA_MIEMBRO)
             .build()?,
         k: usize::from(l2.k),
+        lotes_por_bloque: l2.lotes_por_bloque,
         interno: Mutex::new(interno),
         visitantes: Visitantes::new(&cfg.servidor),
         turnos: Semaphore::new(A_LA_VEZ),

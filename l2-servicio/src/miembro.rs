@@ -67,6 +67,9 @@ pub const TASA_MAXIMA_FACTOR: u64 = 2;
 /// Registro de las firmas dadas.
 const FIRMADOS: &str = "firmados.reg";
 
+/// Altura a la que cuentan los lotes `v` sin altura (ver [`Firmados::fijar_altura_v`]).
+const ALTURA_V: &str = "firmados-v.altura";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Toml {
@@ -251,6 +254,10 @@ struct Firmados {
     /// Altura del nodo del miembro al firmar la última versión de cada lote, de las líneas
     /// `w` (ver [`Firmados::gasto_en_ventana`]). Las líneas `v` no la tienen.
     alturas: BTreeMap<u64, u64>,
+    /// La altura a la que cuentan como firmados los lotes `v` sin altura posteriores a la
+    /// última `w`: la del nodo la primera vez que los abrió esta versión (ver
+    /// [`Firmados::fijar_altura_v`]). `None`: cuentan siempre.
+    altura_v: Option<u64>,
     /// Suma de comprobación de la última línea (ceros si no hay ninguna).
     cadena: [u8; MARCA_BYTES],
     /// Una anotación falló y no se pudo deshacer: no se firma nada más hasta reiniciar.
@@ -581,6 +588,7 @@ impl Firmados {
                     mapa,
                     versiones: BTreeMap::new(),
                     alturas: BTreeMap::new(),
+                    altura_v: None,
                     cadena,
                     roto: false,
                 });
@@ -608,6 +616,7 @@ impl Firmados {
             mapa: BTreeMap::new(),
             versiones: BTreeMap::new(),
             alturas: BTreeMap::new(),
+            altura_v: None,
             cadena: [0; MARCA_BYTES],
             roto: false,
         };
@@ -809,11 +818,55 @@ impl Firmados {
     /// del lote siguiente que la tenga (se firman en orden), o dentro de la ventana si no hay
     /// ninguno. Las de una sola transacción (el formato de antes de los reemplazos, también las
     /// migradas, y los números dudosos) no tienen tarifa anotada y no cuentan.
+    /// Los lotes con versiones sin altura (líneas `v`) después de la última línea `w`, y su
+    /// tarifa: cuentan dentro de la ventana hasta que el miembro firme un lote con altura.
+    fn sin_altura(&self) -> (usize, u128) {
+        let mut n = 0;
+        let mut total = 0u128;
+        for (k, (_, vs)) in self.versiones.iter().rev() {
+            if self.alturas.contains_key(k) {
+                break;
+            }
+            n += 1;
+            total += u128::from(vs.iter().map(|(_, t)| *t).max().unwrap_or(0));
+        }
+        (n, total)
+    }
+
+    /// Fija [`Firmados::altura_v`] desde `firmados-v.altura`, en la carpeta del registro: si
+    /// no existe, lo crea, sincronizado, con `altura_nodo`. Los lotes `v` se firmaron antes de
+    /// esa altura, así que contarlos ahí nunca deja menos dentro de la ventana; y como queda en
+    /// disco, un reinicio no los vuelve a meter. Si el archivo se pierde, se vuelve a crear con
+    /// la altura de ese momento, que es mayor: cuentan más tiempo, nunca menos. Devuelve la
+    /// altura.
+    fn fijar_altura_v(&mut self, altura_nodo: u64) -> anyhow::Result<u64> {
+        let ruta = self.ruta.with_file_name(ALTURA_V);
+        let a = match std::fs::read_to_string(&ruta) {
+            Ok(t) => {
+                let t = t.trim_end_matches('\n');
+                t.parse::<u64>()
+                    .ok()
+                    .filter(|v| v.to_string() == t)
+                    .with_context(|| format!("{} mal formado: no se arranca", ruta.display()))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crear_sincronizado(&ruta, format!("{altura_nodo}\n").as_bytes())?;
+                altura_nodo
+            }
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("no se pudo leer {}: no se arranca", ruta.display()));
+            }
+        };
+        self.altura_v = Some(a);
+        Ok(a)
+    }
+
     fn gasto_en_ventana(&self, altura: u64, bloques: u64, excepto: Option<u64>) -> u128 {
         let mut total = 0u128;
         let mut siguiente: Option<u64> = None;
         for (n, (_, vs)) in self.versiones.iter().rev() {
-            let firmado = self.alturas.get(n).copied().or(siguiente);
+            let firmado = self.alturas.get(n).copied().or(siguiente).or(self.altura_v);
             if let Some(a) = self.alturas.get(n) {
                 siguiente = Some(*a);
             }
@@ -1452,12 +1505,29 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
         })?;
     }
     let siguiente = puente.ultimo().map_or(0, |e| e.numero + 1);
-    let firmados = Firmados::abrir(&m.datos, nueva, siguiente, rehacer_firmados)?;
+    let mut firmados = Firmados::abrir(&m.datos, nueva, siguiente, rehacer_firmados)?;
     eprintln!(
         "miembro {indice}: {} lotes cargados, {} firmas anotadas",
         puente.ultimo().map_or(0, |e| e.numero + 1),
         firmados.anotados()
     );
+    let (sin, gasto) = firmados.sin_altura();
+    if sin > 0 {
+        let altura = rpc
+            .call("getblockcount", vec![])
+            .await
+            .ok()
+            .and_then(|v| v.as_u64())
+            .context("nodo: sin altura")?;
+        let desde = firmados.fijar_altura_v(altura)?;
+        eprintln!(
+            "AVISO: {FIRMADOS} tiene {sin} lotes del formato anterior (líneas v, sin altura) \
+             después del último con altura: sus {gasto} quanta de tarifa cuentan dentro de la \
+             ventana del límite de gasto como firmados a la altura {desde}, hasta la {} \
+             (docs/l2/federada.md § 13)",
+            desde.saturating_add(m.ventana_gasto)
+        );
+    }
     let miembro = Arc::new(Miembro {
         rpc,
         disco,
@@ -1802,6 +1872,62 @@ mod tests {
         assert_eq!(f.gasto_en_ventana(819, VENTANA_GASTO, None), 1400);
         // Más adelante, el 3 entra.
         f.reservar_version(3, version(4, 6, 1), en(821, 1000)).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pasar_de_v_a_w_no_firma_dos_veces_ni_olvida_lo_gastado() {
+        // Un registro de la versión anterior: solo líneas `v`, sin altura.
+        let d = tmp("v-a-w");
+        std::fs::create_dir_all(&d).unwrap();
+        let mut t = String::new();
+        let mut c = [0; MARCA_BYTES];
+        for l in [
+            Linea::Version(0, version(1, 1, 300)),
+            Linea::Version(1, version(2, 2, 200)),
+            Linea::Version(2, version(3, 3, 100)),
+            Linea::Version(2, version(3, 4, 150)),
+        ] {
+            t.push_str(&l.texto(&c));
+            c = l.suma(&c);
+        }
+        std::fs::write(d.join(FIRMADOS), &t).unwrap();
+        let mut f = Firmados::abrir(&d, false, 3, false).unwrap();
+        // Lo ya gastado no se pone a cero: cuenta entero, a cualquier altura, y se avisa.
+        assert_eq!(f.sin_altura(), (3, 650));
+        assert_eq!(f.gasto_en_ventana(1_000_000, VENTANA_GASTO, None), 650);
+        // Al arrancar se fija la altura del nodo en disco: cuentan hasta 720 bloques después, y
+        // un reinicio no la cambia.
+        assert_eq!(f.fijar_altura_v(5).unwrap(), 5);
+        assert_eq!(f.gasto_en_ventana(5 + VENTANA_GASTO - 1, VENTANA_GASTO, None), 650);
+        assert_eq!(f.gasto_en_ventana(5 + VENTANA_GASTO, VENTANA_GASTO, None), 0);
+        let mut g = Firmados::abrir(&d, false, 3, false).unwrap();
+        assert_eq!(g.fijar_altura_v(999).unwrap(), 5);
+        drop(g);
+        std::fs::write(d.join(ALTURA_V), "05\n").unwrap();
+        let mut g = Firmados::abrir(&d, false, 3, false).unwrap();
+        assert!(g.fijar_altura_v(999).is_err(), "mal formado: no arranca");
+        drop(g);
+        std::fs::write(d.join(ALTURA_V), "5\n").unwrap();
+        // Ninguno de esos números se firma con otro lote, ni el último sin más tarifa; y un lote
+        // nuevo que pasaría del límite con lo de antes, tampoco.
+        for n in 0..3 {
+            assert!(f.reservar_version(n, version(9, 9, 999), en(10, u64::MAX)).is_err(), "{n}");
+        }
+        assert!(f.reservar_version(2, version(3, 5, 150), en(10, u64::MAX)).is_err());
+        assert!(es_limite(f.reservar_version(3, version(4, 6, 51), en(10, 700))));
+        assert_eq!(f.cuantas(3), 0);
+        // Con 50, cabe; desde entonces lo de antes cuenta como firmado a la altura 10.
+        f.reservar_version(3, version(4, 6, 50), en(10, 700)).unwrap();
+        drop(f);
+        let f = Firmados::abrir(&d, false, 4, false).unwrap();
+        assert_eq!(f.sin_altura(), (0, 0));
+        assert_eq!(f.gasto_en_ventana(10 + VENTANA_GASTO - 1, VENTANA_GASTO, None), 700);
+        assert_eq!(f.gasto_en_ventana(10 + VENTANA_GASTO, VENTANA_GASTO, None), 0);
+        // Las líneas `v` siguen ahí, sin tocar, y la nueva es `w`.
+        let ahora = std::fs::read_to_string(d.join(FIRMADOS)).unwrap();
+        assert!(ahora.starts_with(&t), "{ahora}");
+        assert!(ahora[t.len()..].starts_with("w 3 "), "{ahora}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
