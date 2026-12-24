@@ -241,7 +241,8 @@ mod tests {
         firmados(&dir, b"\x05\x00\xff basura\n");
         let _ = std::fs::remove_dir_all(&dir);
         // Las semillas de `fuzz/semillas/l2_firmados` (sumas calculadas aparte, en Python) se
-        // abren todas, tal cual y con las sumas recalculadas.
+        // abren todas tal cual, y con las sumas recalculadas las que no terminan en una
+        // escritura cortada (`semilla-cola_*`).
         let semillas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/semillas/l2_firmados");
         let mut n = 0;
         for e in std::fs::read_dir(&semillas).unwrap() {
@@ -249,7 +250,14 @@ mod tests {
             let b = std::fs::read(&p).unwrap();
             let (tal_cual, rehecho) = firmados_abre(&dir, &b);
             assert!(tal_cual, "{} no se abre", p.display());
-            assert!(rehecho || b.len() == 1, "{} no se abre con las sumas rehechas", p.display());
+            let cola = p
+                .file_name()
+                .is_some_and(|f| f.to_string_lossy().starts_with("semilla-cola_"));
+            assert!(
+                rehecho || cola || b.len() == 1,
+                "{} no se abre con las sumas rehechas",
+                p.display()
+            );
             n += 1;
         }
         assert!(n >= 10, "{n} semillas");
