@@ -24,6 +24,7 @@ use std::{
 use quantic_cli::cartera::{self, Cartera};
 use quantic_consensus::ChainParams;
 use quantic_crypto::{hybrid, ids};
+use quantic_l2_federada::puente::Hechos;
 use quantic_l2_federada::{
     codigo,
     puente::{Parametros, Puente},
@@ -34,7 +35,10 @@ use quantic_l2_servicio::{
     miembro::{Firma, PideFirma},
 };
 use quantic_primitives::{Encodable, Hash48, OutPoint};
-use quantic_testkit::red::{INTENTOS_PUERTO, Nodo, dice_puerto_ocupado, puerto_libre};
+use quantic_testkit::{
+    carga::{Cuenta, Firmante, Lista, plan_fijo},
+    red::{INTENTOS_PUERTO, Nodo, Red, dice_puerto_ocupado, puerto_libre},
+};
 use quantic_wallet::address;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -161,8 +165,15 @@ struct Atiende {
     log: PathBuf,
 }
 
-/// Arranca `bin` con la configuración que da `cfg(puerto)` y espera a que responda `/estado`.
-async fn lanzar(bin: &str, dir: &Path, nombre: &str, cfg: impl Fn(u16) -> String) -> Atiende {
+/// Arranca `bin` con la configuración que da `cfg(puerto)` y las variables de `entorno`, y
+/// espera a que responda `/estado`.
+async fn lanzar_con(
+    bin: &str,
+    dir: &Path,
+    nombre: &str,
+    entorno: &[(&str, &str)],
+    cfg: impl Fn(u16) -> String,
+) -> Atiende {
     let http = cliente();
     for _ in 0..INTENTOS_PUERTO {
         let puerto = puerto_libre();
@@ -180,6 +191,7 @@ async fn lanzar(bin: &str, dir: &Path, nombre: &str, cfg: impl Fn(u16) -> String
             .stdout(salida.try_clone().unwrap())
             .stderr(salida)
             .stdin(Stdio::null())
+            .envs(entorno.iter().copied())
             .spawn()
             .unwrap();
         let mut a = Atiende {
@@ -215,13 +227,24 @@ fn cliente() -> reqwest::Client {
 }
 
 async fn miembro(dir: &Path, i: usize, rpc: u16, inicial: &OutPoint) -> Atiende {
+    miembro_con(dir, i, rpc, inicial, &[]).await
+}
+
+async fn miembro_con(
+    dir: &Path,
+    i: usize,
+    rpc: u16,
+    inicial: &OutPoint,
+    entorno: &[(&str, &str)],
+) -> Atiende {
     let d = dir.display();
     let ini = inicial_txt(inicial);
     let comun = comun(dir);
-    lanzar(
+    lanzar_con(
         env!("CARGO_BIN_EXE_quantic-l2-miembro"),
         dir,
         &format!("miembro-{i}"),
+        entorno,
         |p| {
             format!(
                 "[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{p}'\n\
@@ -236,6 +259,16 @@ async fn miembro(dir: &Path, i: usize, rpc: u16, inicial: &OutPoint) -> Atiende 
 }
 
 async fn coordinador(dir: &Path, rpc: u16, inicial: &OutPoint, urls: &[String]) -> Atiende {
+    coordinador_con(dir, rpc, inicial, urls, &[]).await
+}
+
+async fn coordinador_con(
+    dir: &Path,
+    rpc: u16,
+    inicial: &OutPoint,
+    urls: &[String],
+    entorno: &[(&str, &str)],
+) -> Atiende {
     let d = dir.display();
     let ini = inicial_txt(inicial);
     let comun = comun(dir);
@@ -246,10 +279,11 @@ async fn coordinador(dir: &Path, rpc: u16, inicial: &OutPoint, urls: &[String]) 
             format!("[[l2.miembros]]\nurl = '{u}'\nindice = {i}\nclave_archivo = '{d}/hmac-{i}'\n")
         })
         .collect();
-    lanzar(
+    lanzar_con(
         env!("CARGO_BIN_EXE_quantic-l2-servicio"),
         dir,
         "coordinador",
+        entorno,
         |p| {
             format!(
                 "[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{p}'\n\
@@ -982,4 +1016,497 @@ async fn miembros_atrasados_con_lotes_ya_olvidados() {
         al_dia(&m.url, 2).await;
         assert_eq!(get(&format!("{}/estado", m.url)).await["raiz_estado"], raiz);
     }
+}
+
+// --- Reemplazo por tarifa del mismo lote (docs/l2/federada.md § 11, salida D) ---
+
+/// Usuarios RPC del coordinador y de los 15 miembros, con `txindex`.
+fn extra_rpc() -> String {
+    let usuarios: Vec<String> = std::iter::once("l2".to_string())
+        .chain((0..15).map(|i| format!("m{i}")))
+        .collect();
+    format!(
+        "rpcauth = [{}]\nrpcwhitelist = [{}]\ntxindex = true\n",
+        usuarios
+            .iter()
+            .map(|u| format!("'{}'", rpcauth(u)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        usuarios
+            .iter()
+            .map(|u| format!("'{u}:{}'", METODOS.join(",")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn firmados(dir: &Path, i: usize) -> String {
+    std::fs::read_to_string(dir.join(format!("datos-{i}/firmados.reg"))).unwrap()
+}
+
+fn urls_de(m: &[Option<Atiende>], caido: &str) -> Vec<String> {
+    m.iter()
+        .map(|a| a.as_ref().map_or(caido.to_string(), |a| a.url.clone()))
+        .collect()
+}
+
+/// Espera a que `log` diga `que`.
+async fn esperar_log(log: &Path, que: &str, segundos: u64) {
+    let fin = Instant::now() + Duration::from_secs(segundos);
+    while lineas(log, que) == 0 {
+        assert!(
+            Instant::now() < fin,
+            "{} no dijo «{que}»:\n{}",
+            log.display(),
+            std::fs::read_to_string(log).unwrap_or_default()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// `/armar` sin esperar la respuesta: el coordinador se queda parado en un punto de prueba.
+fn armar_en_segundo_plano(url: &str) {
+    let u = format!("{url}/armar");
+    tokio::spawn(async move {
+        let _ = cliente().post(u).body(String::new()).send().await;
+    });
+}
+
+async fn en_mempool(n: &Nodo, txid: &str) -> bool {
+    n.rpc
+        .call("getrawtransaction", vec![json!(txid), json!(true)])
+        .await
+        .is_ok_and(|v| v["in_mempool"] == json!(true))
+}
+
+/// El txid de la transacción de la publicación que sirve `url` para el lote `k`.
+async fn txid_del_lote(url: &str, k: u64) -> String {
+    let l = get(&format!("{url}/lote/{k}")).await;
+    let b = hex::decode(l["hex"].as_str().unwrap()).unwrap();
+    hex::encode(ids::txid(&codigo::publicacion_de_bytes(&b).unwrap().tx).0)
+}
+
+/// Llena las mempools (de 1 MiB) con `txs` y mina en `en` hasta vaciar la suya: la tasa mínima
+/// queda arriba (baja con una vida media de 360 bloques).
+async fn subir_tasa(red: &Red, en: usize, cuales: &[usize], txs: &[Lista], minero: &str) -> u64 {
+    let n = &red.nodos[en];
+    let antes = Cartera::tasa_minima(&n.rpc).await.unwrap();
+    for l in txs {
+        let _ = n.rpc.call("sendrawtransaction", vec![json!(l.hex)]).await;
+    }
+    let llena = Cartera::tasa_minima(&n.rpc).await.unwrap();
+    assert!(llena > antes, "la tasa no subió: {antes} → {llena}");
+    while n.rpc("getmempoolinfo", vec![]).await["size"] != json!(0) {
+        red.minar(en, 1, minero, cuales).await;
+    }
+    Cartera::tasa_minima(&n.rpc).await.unwrap()
+}
+
+/// Sube la tasa con una propuesta guardada y con un lote publicado: sale otra versión del mismo
+/// lote, con SIGKILL al coordinador y a miembros en cada paso. Un reemplazo con otra raíz, otro
+/// retiro u otra salida puente se rechaza. El lote siguiente espera a que el reemplazado sea
+/// firme. Tras una reorganización se confirma la versión vieja, y coordinador y miembros la
+/// siguen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reemplazo_por_tarifa_del_mismo_lote() {
+    let dir = Carpeta::new("reemplazo");
+    let extra = format!("{}mempool_mb = 1\n", extra_rpc());
+    let q = quanticd();
+    let red = Red::arrancar(q.to_str().unwrap(), "l2-reemplazo", &extra).await;
+    let todos = [0, 1, 2, 3];
+    let n = &red.nodos[0];
+    let c = Cartera::new(ChainParams::regtest(), FRASE, "", 0).unwrap();
+    let minero = c.texto(&c.direcciones()[0]).unwrap();
+    let mut cartera = c;
+    // Monedas para llenar las mempools dos veces. `fondear` usa las primeras coinbase, así que
+    // va antes de minar para la cartera.
+    let mut f = Firmante::new(Cuenta::quantic());
+    let mut monedas = f.fondear(&red, 500).await;
+    red.minar(0, 110, &minero, &todos).await;
+    let tanda1 = f.preparar(n, &plan_fijo(220, 1, 1, 40), &mut monedas).await;
+    let tanda2 = f
+        .preparar(n, &plan_fijo(220, 1, 1, 120), &mut monedas)
+        .await;
+    let p = params();
+    let fed = p.id();
+    let mut pagar = async |compromiso: Hash48, monto: u64| {
+        let a = address::encode(ChainParams::regtest().hrp, &compromiso).unwrap();
+        let envio = cartera
+            .preparar_envio(&n.rpc, &a, monto, None)
+            .await
+            .unwrap();
+        cartera::enviar(&n.rpc, &envio).await.unwrap();
+        let vout = envio
+            .tx
+            .outputs
+            .iter()
+            .position(|o| o.commitment == compromiso && o.value.0 == monto)
+            .unwrap();
+        OutPoint {
+            txid: ids::txid(&envio.tx),
+            vout: u32::try_from(vout).unwrap(),
+        }
+    };
+    // Un bloque después de cada pago: la cartera no sigue lo que gastó en la mempool, y dos
+    // pagos seguidos podrían gastar la misma moneda (full-RBF se quedaría con el segundo).
+    let inicial = pagar(p.compromiso_puente(), QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let origen = pagar(p.compromiso_deposito(&id(201)), 3 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+
+    let caido = format!("http://127.0.0.1:{}", puerto_libre());
+    let mut ms: Vec<Option<Atiende>> = Vec::new();
+    for i in 0..15 {
+        ms.push(Some(miembro(&dir.0, i, n.rpc_port, &inicial).await));
+    }
+    let mut s = coordinador(&dir.0, n.rpc_port, &inicial, &urls_de(&ms, &caido)).await;
+    let dep = |o: &OutPoint, k: u8| {
+        json!({ "origen": inicial_txt(o), "cuenta": hex::encode(id(k).0) }).to_string()
+    };
+    let (st, v) = post(&format!("{}/deposito", s.url), dep(&origen, 201)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+
+    // 1. Con 5 miembros caídos, el lote 0 queda propuesto (y firmado por 10) a la tasa de ahora.
+    for m in &mut ms[10..] {
+        *m = None;
+    }
+    drop(s);
+    s = coordinador(&dir.0, n.rpc_port, &inicial, &urls_de(&ms, &caido)).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_ne!(st, StatusCode::OK, "{v}");
+    let leer_propuesta = || -> PideFirma {
+        serde_json::from_slice(&std::fs::read(dir.0.join("datos/propuesta.json")).unwrap()).unwrap()
+    };
+    let v1 = leer_propuesta();
+    assert_eq!(v1.lote, 0);
+    for i in 0..10 {
+        assert_eq!(
+            firmados(&dir.0, i).matches("v 0 ").count(),
+            1,
+            "miembro {i}"
+        );
+    }
+
+    // 2. Sube la tasa: la propuesta guardada ya no entraría en la mempool.
+    let tasa = subir_tasa(&red, 0, &todos, &tanda1, &minero).await;
+    assert!(tasa > v1.tasa, "{} → {tasa}", v1.tasa);
+
+    // 3. Vuelven los 5. El coordinador pide otra versión del mismo lote; se lo mata con SIGKILL
+    //    después de anotar las versiones, después de guardar la propuesta nueva y después de
+    //    juntar las firmas, y cada vez sigue donde quedó.
+    for (i, m) in ms.iter_mut().enumerate().skip(10) {
+        *m = Some(miembro(&dir.0, i, n.rpc_port, &inicial).await);
+    }
+    let urls = urls_de(&ms, &caido);
+    for etapa in ["versiones", "propuesta", "firmas"] {
+        drop(s);
+        s = coordinador_con(
+            &dir.0,
+            n.rpc_port,
+            &inicial,
+            &urls,
+            &[("QUANTIC_L2_PRUEBA_PARAR", etapa)],
+        )
+        .await;
+        armar_en_segundo_plano(&s.url);
+        esperar_log(&s.log, &format!("parado en {etapa}"), 120).await;
+        assert!(
+            !dir.0.join("datos/lotes/00000000.bin").exists(),
+            "no se publicó nada antes de {etapa}"
+        );
+    }
+    drop(s);
+    s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!((st, v["lote"].clone()), (StatusCode::OK, json!(0)), "{v}");
+    let e = get(&format!("{}/estado", s.url)).await;
+    // La primera vuelta anotó la versión 2 y se cortó antes de pedirla; la segunda, la 3.
+    assert_eq!(e["versiones"]["cuantas"], 3, "{e}");
+    assert_eq!(e["versiones"]["publicadas"], 1, "{e}");
+    red.minar(0, 1, &minero, &todos).await;
+    let tx0 = txid_del_lote(&s.url, 0).await;
+    for (i, m) in ms.iter().enumerate() {
+        let m = m.as_ref().unwrap();
+        al_dia(&m.url, 0).await;
+        assert_eq!(txid_del_lote(&m.url, 0).await, tx0, "miembro {i}");
+        let k = firmados(&dir.0, i).matches("v 0 ").count();
+        assert_eq!(k, if i < 10 { 2 } else { 1 }, "miembro {i}");
+    }
+
+    // 5. El lote 1 espera a que el 0 sea firme: con un depósito por barrer, no se arma. (Un
+    //    barrido solo empieza con menos de T_D − C_dep − 21 = 9 confirmaciones, así que ese
+    //    depósito se descarta mientras tanto, y el lote 1 barre otro nuevo.)
+    let otro = pagar(p.compromiso_deposito(&id(202)), 2 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let (st, v) = post(&format!("{}/deposito", s.url), dep(&otro, 202)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(
+        (st, v["lote"].clone()),
+        (StatusCode::OK, Value::Null),
+        "{v}"
+    );
+    assert_eq!(get(&format!("{}/estado", s.url)).await["depositos"], 1);
+    red.minar(0, 21, &minero, &todos).await;
+    let nuevo = pagar(p.compromiso_deposito(&id(205)), 5 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    // Y otro, sin registrar, para el paso 7.
+    let tercero = pagar(p.compromiso_deposito(&id(204)), 5 * QTIC).await;
+    red.minar(0, 1, &minero, &todos).await;
+    let (st, v) = post(&format!("{}/deposito", s.url), dep(&nuevo, 205)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, v) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(
+        (st, v["lote"].clone()),
+        (StatusCode::OK, json!(1)),
+        "{v}\n{}\n{}",
+        get(&format!("{}/estado", s.url)).await,
+        std::fs::read_to_string(&s.log).unwrap_or_default()
+    );
+    assert!(get(&format!("{}/estado", s.url)).await["versiones"].is_null());
+    let tx_a = v["txid"].as_str().unwrap().to_string();
+    for m in &ms {
+        al_dia(&m.as_ref().unwrap().url, 1).await;
+    }
+    // La versión A del lote 1 llega a las cuatro mempools, y la red se parte.
+    for k in todos {
+        let fin = Instant::now() + Duration::from_secs(60);
+        while !en_mempool(&red.nodos[k], &tx_a).await {
+            assert!(Instant::now() < fin, "n{k} no tiene el lote 1");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    red.partir().await;
+
+    // 6. En n0 y n1 sube la tasa y el lote 1 sale de la mempool. El miembro 0 se para después
+    //    de anotar la versión nueva y el 1 después de guardarla (SIGKILL a los dos); el
+    //    coordinador, después de guardarla en disco y antes de mandarla.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let tasa = subir_tasa(&red, 0, &[0, 1], &tanda2, &minero).await;
+    assert!(
+        !en_mempool(n, &tx_a).await,
+        "el lote 1 sigue en la mempool de n0"
+    );
+
+    // 7. Con el lote 1 fuera de la mempool, otra versión con otra raíz (barre otro depósito),
+    //    con otro retiro o con otra salida puente no se firma. Se pide como lo haría un
+    //    coordinador, con la clave del miembro 2, que firmó la versión A.
+    {
+        let h = PorRpc(&n.rpc);
+        let publicada = |k: u64| {
+            let url = s.url.clone();
+            async move {
+                let l = get(&format!("{url}/lote/{k}")).await;
+                codigo::publicacion_de_bytes(&hex::decode(l["hex"].as_str().unwrap()).unwrap())
+                    .unwrap()
+            }
+        };
+        let p0 = publicada(0).await;
+        let p1 = publicada(1).await;
+        let mut b1 = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
+        b1.reaplicar(&p0, &h).unwrap();
+        let t1 = Cartera::tasa_minima(&n.rpc).await.unwrap();
+        let pide = |prop: &quantic_l2_federada::puente::Propuesta| PideFirma {
+            lote: 1,
+            tasa: t1,
+            txs: prop.lote.txs.iter().map(hx).collect(),
+            barrer: prop
+                .barridos
+                .iter()
+                .map(quantic_l2_servicio::miembro::DepositoJson::de)
+                .collect(),
+            tx: hex::encode(prop.gasto.tx.to_bytes()),
+        };
+        let misma = b1
+            .proponer(p1.lote.txs.clone(), &p1.barridos, &h, t1)
+            .unwrap();
+        let mut barrer = p1.barridos.clone();
+        barrer.push(quantic_l2_federada::puente::Deposito {
+            origen: tercero,
+            valor: 5 * QTIC,
+            cuenta: id(204),
+        });
+        let otra_raiz = b1.proponer(p1.lote.txs.clone(), &barrer, &h, t1).unwrap();
+        let mut otro_puente = pide(&misma);
+        let mut tx = misma.gasto.tx.clone();
+        tx.outputs.last_mut().unwrap().commitment = Hash48([0x5a; 48]);
+        otro_puente.tx = hex::encode(tx.to_bytes());
+        let retiro = Firmada::firmar(
+            Tx::Retiro {
+                de: id(201),
+                destino: Hash48([0x33; 48]),
+                monto: QTIC / 2,
+                tarifa: 100_000,
+                nonce: 0,
+            },
+            &llave(201),
+            &fed,
+        )
+        .unwrap();
+        let mut txs = p1.lote.txs.clone();
+        txs.push(retiro);
+        let otro_retiro = match b1.proponer(txs.clone(), &p1.barridos, &h, t1) {
+            Ok(prop) => pide(&prop),
+            // Si el retiro no vale sobre ese estado, se pide igual: tampoco se firma.
+            Err(e) => {
+                eprintln!("el retiro no vale sobre el estado del lote 0: {e}");
+                PideFirma {
+                    txs: txs.iter().map(hx).collect(),
+                    ..pide(&misma)
+                }
+            }
+        };
+        let url2 = ms[2].as_ref().unwrap().url.clone();
+        for (que, pf) in [
+            ("otra raíz", pide(&otra_raiz)),
+            ("otra salida puente", otro_puente),
+            ("otro retiro", otro_retiro),
+        ] {
+            let antes = firmados(&dir.0, 2);
+            let b = serde_json::to_vec(&pf).unwrap();
+            let (st, v) = pedir(&url2, 2, "/firmar", &b, ahora()).await;
+            assert_ne!(st, StatusCode::OK, "{que}: {v}");
+            assert_eq!(firmados(&dir.0, 2), antes, "{que}: no anota nada");
+        }
+    }
+    ms[0] = None;
+    ms[1] = None;
+    ms[0] = Some(
+        miembro_con(
+            &dir.0,
+            0,
+            n.rpc_port,
+            &inicial,
+            &[("QUANTIC_L2_PRUEBA_PARAR", "firmado-otra-vez")],
+        )
+        .await,
+    );
+    ms[1] = Some(
+        miembro_con(
+            &dir.0,
+            1,
+            n.rpc_port,
+            &inicial,
+            &[("QUANTIC_L2_PRUEBA_PARAR", "sigo-otra-version")],
+        )
+        .await,
+    );
+    let urls = urls_de(&ms, &caido);
+    drop(s);
+    s = coordinador_con(
+        &dir.0,
+        n.rpc_port,
+        &inicial,
+        &urls,
+        &[("QUANTIC_L2_PRUEBA_PARAR", "reemplazado")],
+    )
+    .await;
+    armar_en_segundo_plano(&s.url);
+    esperar_log(&s.log, "parado en reemplazado", 180).await;
+    esperar_log(
+        &ms[0].as_ref().unwrap().log,
+        "parado en firmado-otra-vez",
+        10,
+    )
+    .await;
+    let tx_b = txid_del_lote_en_disco(&dir.0.join("datos/lotes/00000001.bin"));
+    assert_ne!(tx_b, tx_a);
+    ms[0] = None;
+    drop(s);
+    ms[0] = Some(miembro(&dir.0, 0, n.rpc_port, &inicial).await);
+    let urls = urls_de(&ms, &caido);
+    s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    // Al arrancar, el coordinador manda la versión B y avisa a los miembros.
+    let fin = Instant::now() + Duration::from_secs(60);
+    while !en_mempool(n, &tx_b).await {
+        assert!(
+            Instant::now() < fin,
+            "la versión B no llegó a la mempool de n0"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    esperar_log(
+        &ms[1].as_ref().unwrap().log,
+        "parado en sigo-otra-version",
+        60,
+    )
+    .await;
+    ms[1] = None;
+    ms[1] = Some(miembro(&dir.0, 1, n.rpc_port, &inicial).await);
+    let urls = urls_de(&ms, &caido);
+    drop(s);
+    s = coordinador(&dir.0, n.rpc_port, &inicial, &urls).await;
+    let e = get(&format!("{}/estado", s.url)).await;
+    assert_eq!(e["versiones"]["lote"], 1, "{e}");
+    assert_eq!(e["versiones"]["publicadas"], 2, "{e}");
+    let _ = tasa;
+    red.minar(0, 1, &minero, &[0, 1]).await;
+    for (i, m) in ms.iter().enumerate() {
+        let u = &m.as_ref().unwrap().url;
+        let fin = Instant::now() + Duration::from_secs(60);
+        while txid_del_lote(u, 1).await != tx_b {
+            assert!(Instant::now() < fin, "miembro {i} no sigue la versión B");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    // 8. En la otra mitad (n2 y n3) se confirma la versión A, en una rama más larga. Al unir,
+    //    la red se queda con A: el coordinador y los miembros la siguen.
+    let ganadora = red.minar(2, 3, &minero, &[2, 3]).await;
+    assert!(
+        PorRpc(&red.nodos[2].rpc)
+            .confirmaciones(&h48(&tx_a))
+            .is_some()
+    );
+    red.unir().await;
+    red.esperar_punta(&todos, &ganadora).await;
+    esperar_log(&s.log, "se confirmó otra versión", 60).await;
+    assert_eq!(txid_del_lote(&s.url, 1).await, tx_a);
+    let e = get(&format!("{}/estado", s.url)).await;
+    for (i, m) in ms.iter().enumerate() {
+        let u = &m.as_ref().unwrap().url;
+        let fin = Instant::now() + Duration::from_secs(60);
+        while txid_del_lote(u, 1).await != tx_a {
+            assert!(Instant::now() < fin, "miembro {i} no sigue la versión A");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        assert_eq!(
+            get(&format!("{u}/estado")).await["raiz_estado"],
+            e["raiz_estado"],
+            "miembro {i}"
+        );
+    }
+    // Lo que reconstruye cualquiera desde lo publicado coincide.
+    let h = PorRpc(&n.rpc);
+    let mut v = Puente::nuevo(params(), ChainParams::regtest(), (inicial, QTIC)).unwrap();
+    for k in 0..=1 {
+        let l = get(&format!("{}/lote/{k}", s.url)).await;
+        let b = hex::decode(l["hex"].as_str().unwrap()).unwrap();
+        v.reaplicar(&codigo::publicacion_de_bytes(&b).unwrap(), &h)
+            .unwrap();
+    }
+    assert_eq!(e["raiz_estado"], json!(hex::encode(v.estado().raiz().0)));
+    assert!(
+        u128::from(v.vigente().1) >= v.deuda(),
+        "el puente cubre la deuda"
+    );
+
+    // 9. Con A firme, sigue el lote 2 (acredita el primer depósito).
+    red.minar(0, 21, &minero, &todos).await;
+    let (st, r) = post(&format!("{}/armar", s.url), String::new()).await;
+    assert_eq!(
+        (st, r["lote"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{r}\n{}",
+        std::fs::read_to_string(&s.log).unwrap_or_default()
+    );
+}
+
+fn h48(t: &str) -> Hash48 {
+    Hash48(hex::decode(t).unwrap().try_into().unwrap())
+}
+
+fn txid_del_lote_en_disco(ruta: &Path) -> String {
+    let b = std::fs::read(ruta).unwrap();
+    hex::encode(ids::txid(&codigo::publicacion_de_bytes(&b).unwrap().tx).0)
 }
