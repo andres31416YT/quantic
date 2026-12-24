@@ -91,6 +91,36 @@ fn c_dep() -> u32 {
     quantic_l2_federada::CONFIRMACIONES_DEPOSITO
 }
 
+/// Tope absoluto, en quanta/vB, hasta el que un miembro firma aunque pase del doble de su mínima
+/// ([`tasa_maxima`]), si su configuración no dice otro. Tiene que ser el mismo en todos los
+/// miembros (`docs/l2/federada.md` § 12). El coordinador no lo usa.
+pub const TASA_TOPE_POR_DEFECTO: u64 = 64;
+
+fn tasa_tope() -> u64 {
+    TASA_TOPE_POR_DEFECTO
+}
+
+/// La tasa más alta que firma un miembro cuyo nodo tiene la mínima `minima`: el doble de su
+/// mínima o el tope absoluto `tope`, lo que sea mayor. Nunca firma menos que su mínima.
+pub fn tasa_maxima(minima: u64, tope: u64) -> u64 {
+    minima.saturating_mul(miembro::TASA_MAXIMA_FACTOR).max(tope)
+}
+
+/// Respuestas de los miembros a `/tasa` que el coordinador espera, como mucho.
+pub const TIEMPO_TASA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// La tasa de un lote (`docs/l2/federada.md` § 12): la mayor entre la mínima del nodo propio y
+/// la `k`-ésima más baja de las mínimas que dieron los miembros. Así al menos `k` miembros
+/// tienen una mínima que no pasa de ella, y nadie más tiene que bajar de la suya. `None` si
+/// respondieron menos de `k`.
+pub fn tasa_del_lote(propia: u64, mut de_miembros: Vec<u64>, k: usize) -> Option<u64> {
+    if k == 0 || de_miembros.len() < k {
+        return None;
+    }
+    de_miembros.sort_unstable();
+    Some(propia.max(de_miembros[k - 1]))
+}
+
 /// Sección `[l2]`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -387,6 +417,8 @@ pub struct Servicio {
     disco: Disco,
     firmas: Firmas,
     http: reqwest::Client,
+    /// Firmas que hacen falta (`k`).
+    k: usize,
     interno: Mutex<Interno>,
     visitantes: Visitantes,
     turnos: Semaphore,
@@ -397,8 +429,65 @@ impl Servicio {
         PorRpc(&self.rpc)
     }
 
-    async fn tasa(&self) -> anyhow::Result<u64> {
+    /// La tasa mínima del nodo propio. La usan las comprobaciones de admisión (el mínimo de un
+    /// retiro y si un depósito se puede barrer), que no dependen de que respondan los miembros,
+    /// igual que antes de § 12. El lote vuelve a comprobar todo con su propia tasa.
+    async fn tasa_propia(&self) -> anyhow::Result<u64> {
         Cartera::tasa_minima(&self.rpc).await
+    }
+
+    /// La tasa de un lote nuevo o de un reemplazo. Con llaves locales, la mínima del nodo. Con
+    /// miembros separados, [`tasa_del_lote`] con las mínimas que dan los miembros por `/tasa`
+    /// (`docs/l2/federada.md` § 12): cada uno tiene [`TIEMPO_TASA`] para responder, y una
+    /// respuesta que no llega a tiempo, mal formada, sin autenticar o de 0 se descarta. Una
+    /// mínima alta no se descarta: hasta `n − k` mentirosos no mueven la `k`-ésima más baja, y
+    /// descartarlas pararía la L2 cuando las tarifas suben en toda la red. Si quedan menos de
+    /// `k`, no se propone nada.
+    async fn tasa(&self) -> anyhow::Result<u64> {
+        let propia = self.tasa_propia().await?;
+        let Firmas::Remotas(remotos) = &self.firmas else {
+            return Ok(propia);
+        };
+        let mut set = tokio::task::JoinSet::new();
+        for r in remotos.iter().cloned() {
+            let http = self.http.clone();
+            set.spawn(async move {
+                let r2 = r.clone();
+                let v = tokio::time::timeout(TIEMPO_TASA, pedir_miembro(&http, &r2, "/tasa", b""))
+                    .await;
+                (r.indice, v)
+            });
+        }
+        let mut minimas = Vec::new();
+        while let Some(hecho) = set.join_next().await {
+            let Ok((quien, v)) = hecho else { continue };
+            match v {
+                Ok(Ok((200, v))) => match v["tasa_minima"].as_u64() {
+                    Some(t) if t > 0 => minimas.push(t),
+                    Some(_) => eprintln!("miembro {quien}: tasa mínima 0: se descarta"),
+                    None => {
+                        eprintln!("miembro {quien}: respuesta a /tasa mal formada: se descarta")
+                    }
+                },
+                Ok(Ok((c, v))) => eprintln!("miembro {quien}: /tasa respondió {c} {v}"),
+                Ok(Err(e)) => eprintln!("miembro {quien}: /tasa: {e:#}"),
+                Err(_) => eprintln!(
+                    "miembro {quien}: /tasa no respondió en {} s",
+                    TIEMPO_TASA.as_secs()
+                ),
+            }
+        }
+        let n = minimas.len();
+        let tasa = tasa_del_lote(propia, minimas, self.k).with_context(|| {
+            format!(
+                "solo {n} de {} miembros dieron una tasa mínima válida y hacen falta {}: no se \
+                 propone ningún lote",
+                remotos.len(),
+                self.k
+            )
+        })?;
+        eprintln!("tasa del lote: {tasa} (la de mi nodo, {propia}; {n} miembros respondieron)");
+        Ok(tasa)
     }
 
     /// Manda al nodo las transacciones de lote que no están en un bloque ni en la mempool (por
@@ -741,6 +830,7 @@ impl Servicio {
                 let cuerpo = serde_json::to_vec(&pide)?;
                 // Se guarda antes de pedir firmas: si no se publica, se vuelve a pedir este.
                 self.disco.guardar_propuesta(&cuerpo)?;
+                punto_de_prueba("propuesta-nueva");
                 self.juntar(remotos, cuerpo, &prop, i).await?
             }
         };
@@ -1219,6 +1309,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
             .no_proxy()
             .timeout(ESPERA_MIEMBRO)
             .build()?,
+        k: usize::from(l2.k),
         interno: Mutex::new(interno),
         visitantes: Visitantes::new(&cfg.servidor),
         turnos: Semaphore::new(A_LA_VEZ),
@@ -1403,7 +1494,7 @@ async fn recibir_tx(
             ));
         }
         if let Tx::Retiro { monto, .. } = t.tx
-            && monto < minimo_retiro(s.tasa().await.map_err(interno)?)
+            && monto < minimo_retiro(s.tasa_propia().await.map_err(interno)?)
         {
             return Err(mala("retiro por debajo del mínimo"));
         }
@@ -1449,7 +1540,7 @@ async fn deposito(
             serde_json::from_str(&cuerpo).map_err(|_| mala("se espera {origen, cuenta}"))?;
         let origen = outpoint(&p.origen).ok_or(mala("origen: txid:vout"))?;
         let cuenta = h48(&p.cuenta).ok_or(mala("cuenta: 96 caracteres hexadecimales"))?;
-        let tasa = s.tasa().await.map_err(interno)?;
+        let tasa = s.tasa_propia().await.map_err(interno)?;
         let mut i = s.interno.lock().await;
         if i.depositos.len() >= MAX_DEPOSITOS {
             return Err(Error(
@@ -1502,6 +1593,45 @@ async fn armar(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// § 12: la tasa del lote es la mayor entre la mínima propia y la k-ésima más baja de los
+    /// miembros. Con menos de `k` respuestas, ninguna.
+    #[test]
+    fn tasa_del_lote_con_nodos_que_no_coinciden() {
+        // Todos iguales: la de siempre.
+        assert_eq!(tasa_del_lote(2, vec![2; 15], 11), Some(2));
+        // El nodo del coordinador se reinició (2) y 7 miembros siguen en 41.
+        let mut v = vec![2; 8];
+        v.extend([41; 7]);
+        assert_eq!(tasa_del_lote(2, v.clone(), 11), Some(41));
+        // Al revés: el coordinador en 41 y 7 miembros en 2.
+        assert_eq!(tasa_del_lote(41, v, 11), Some(41));
+        // 4 mentirosos con mínimas altas, o enormes, no la mueven.
+        let mut v = vec![3; 11];
+        v.extend([60; 4]);
+        assert_eq!(tasa_del_lote(3, v, 11), Some(3));
+        let mut v = vec![3; 11];
+        v.extend([u64::MAX; 4]);
+        assert_eq!(tasa_del_lote(3, v, 11), Some(3));
+        // Con toda la red en 121 (por encima del tope de los miembros), la de la red.
+        assert_eq!(tasa_del_lote(121, vec![121; 15], 11), Some(121));
+        // 4 mentirosos con mínimas bajas no la bajan de la propia.
+        let mut v = vec![10; 11];
+        v.extend([1; 4]);
+        assert_eq!(tasa_del_lote(10, v, 11), Some(10));
+        // Con 10 respuestas no hay tasa; con k = 0, tampoco.
+        assert_eq!(tasa_del_lote(2, vec![2; 10], 11), None);
+        assert_eq!(tasa_del_lote(2, vec![2; 15], 0), None);
+    }
+
+    /// Un miembro firma hasta el doble de su mínima o hasta el tope, lo que sea mayor.
+    #[test]
+    fn tasa_maxima_de_un_miembro() {
+        assert_eq!(tasa_maxima(2, 64), 64);
+        assert_eq!(tasa_maxima(41, 64), 82);
+        assert_eq!(tasa_maxima(u64::MAX, 64), u64::MAX);
+        assert_eq!(tasa_maxima(2, 0), 4);
+    }
 
     const BASE: &str = "[servidor]\nred = 'regtest'\nrpc_usuario = 'l2'\nrpc_contrasena_archivo = 'c'\n\
         [l2]\ndatos = 'd'\nfederacion_llaves = 'f'\nfirmantes_archivo = 's'\nconsejo_llaves = 'k'\n\

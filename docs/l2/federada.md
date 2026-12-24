@@ -376,7 +376,7 @@ gastan la misma salida puente, **en la cadena solo puede confirmarse una**.
 - que su huella es la del lote `n` que ya firmó, si firmó alguno; si cambia cualquier otra
   cosa, no firma;
 - que la tarifa es mayor que la de todas las versiones que firmó, que la tasa está entre la
-  mínima de su nodo y el doble, y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
+  mínima de su nodo y el máximo de § 12 (el doble o `tasa_tope`, lo que sea mayor), y que no pasa de `MAX_VERSIONES` (4: la original y 3 reemplazos);
 - que no firmó ningún lote después del `n`.
 
 Antes de responder, anota la versión en `firmados.reg` (huella, hash de la transacción y tarifa)
@@ -425,6 +425,75 @@ no podrían firmar otro `n + 1`, y la L2 se detendría.
 - Un coordinador malicioso podría juntar `k` firmas de dos versiones y publicar la que quiera.
   Las dos llevan el mismo lote y pagan los mismos retiros; solo cambia cuánto del sobrante se va
   en tarifa, con el tope de la tasa.
+
+## 12. La tasa cuando los nodos no coinciden
+
+**El caso.** Cada miembro rechaza una tasa por debajo de la mínima de su nodo. Hasta ahora,
+además, rechazaba cualquier tasa por encima del doble de esa mínima. El coordinador pedía la
+mínima de su propio nodo. Las mínimas de los nodos pueden separarse más del doble, por ejemplo
+si un nodo se reinicia después de una subida de tasa: vuelve con la mempool vacía y la mínima
+de siempre, mientras los demás siguen altos. Entonces ningún lote junta `k` firmas. La
+resistencia de 3 h (`resistencia/resultados/2026-12-23-federada-semilla-20261224/`) estuvo
+así unos 125 de 180 minutos. No se perdió nada, pero la L2 no avanzaba.
+
+**La regla nueva.**
+1. Antes de proponer (un lote nuevo o un reemplazo de § 11), el coordinador pide a cada
+   miembro, por `POST /tasa` (autenticada), la tasa mínima de su nodo. Espera como mucho 5 s
+   por miembro. Solo descarta las respuestas inválidas o fuera de tiempo: lo que no llega, lo
+   mal formado o sin autenticar, y el 0. **Una mínima alta no se descarta**: descartarlas
+   pararía la L2 justo cuando las tarifas suben en toda la red.
+2. **Tasa del lote = la mayor entre la mínima de su propio nodo y la `k`-ésima más baja de las
+   mínimas de los miembros** (`k` = 11 de 15). Así, al menos `k` miembros tienen una mínima
+   que no pasa de esa tasa, y el nodo del coordinador la acepta. Si responden menos de `k`, no
+   propone nada y lo dice en su registro. Las comprobaciones de admisión (el mínimo de un retiro
+   y si un depósito se puede barrer) siguen usando la mínima del nodo propio, para no depender
+   de que respondan los miembros. El lote vuelve a comprobar todo con su propia tasa.
+3. Cada miembro sigue rechazando una tasa menor que la mínima de su nodo. **Como mucho firma
+   la mayor entre el doble de su mínima y un tope absoluto**, `tasa_tope`, en quanta/vB. El
+   tope es el mismo en todos los miembros y se configura en cada uno. Por defecto vale 64. El
+   coordinador no lo usa.
+
+**Riesgos y por qué la regla los acota.**
+- *Miembros que mienten con mínimas altas, incluso enormes.* Si son menos de `k` (el modelo
+  admite hasta `n − k` = 4 fallos), la `k`-ésima más baja es la de un miembro honesto.
+- *Miembros que mienten con mínimas bajas.* La tasa nunca baja de la mínima del nodo del
+  coordinador, y cada miembro honesto rechaza lo que quede por debajo de la suya.
+- *Un coordinador que pide de más.* Por encima del máximo de cada miembro, `max(2·mínima,
+  tasa_tope)`, nadie firma. La tarifa sale del sobrante y nunca de los saldos de los usuarios
+  (la solvencia sigue exigida). Un reemplazo de § 11 solo cambia la tarifa, con el mismo
+  máximo, y solo se confirma una versión. Lo que puede gastar, en el peor caso, está abajo.
+
+**Lo que queda sin cubrir.** Con la tasa elegida `t` por encima del tope, un miembro solo firma
+si su mínima `m` cumple `t/2 ≤ m ≤ t`. Un miembro con una mínima por debajo de `t/2` rechaza por
+tasa alta, y uno con una mínima por encima de `t` rechaza por tasa baja (como la `t` es la
+`k`-ésima más baja, son como mucho 4). **Si entre los dos grupos, más los caídos, suman 5 o
+más, no hay 11 firmas** hasta que sus nodos se igualan. En particular, eso pasa si la tasa
+supera 64 y 5 o más miembros tienen una mínima menor que la mitad de la tasa elegida. Es el
+mismo caso del principio, pero solo por encima del tope. Por debajo, el tope lo cubre.
+
+**El gasto en el peor caso.** Sean `m₁ ≤ … ≤ m₁₅` las mínimas reales de los miembros. Un
+coordinador malicioso necesita 11 firmas, así que la tasa más alta que puede conseguir es el
+11.º mayor de los máximos, `t_max = max(2·m₅, tasa_tope)`. Cada lote gasta la salida puente del
+anterior, así que los lotes que aún no están en un bloque forman una cadena, y la mempool admite
+como mucho 101 000 vB de ancestros (`MAX_ANCESTOR_VSIZE`). Además, una transacción estándar tiene
+como mucho 100 000 vB. Con 720 bloques al día (uno cada 120 s):
+
+- **por bloque:** `t_max × 101 000` quanta;
+- **por día:** `t_max × 101 000 × 720` quanta.
+
+| Situación | `t_max` | Por lote (100 000 vB) | Por día |
+|---|---|---|---|
+| Reposo (mínimas de 2) con la regla anterior (el doble) | 4 | 0,004 QTIC | 2,9 QTIC |
+| Reposo, con `tasa_tope` = 64 | 64 | 0,064 QTIC | 46,5 QTIC |
+| Tarifas altas en toda la red, `m₅` = 121 (con cualquiera de las dos reglas) | 242 | 0,242 QTIC | 176,0 QTIC |
+
+Por encima de `tasa_tope / 2` de mínima, el límite vuelve a ser el doble de la mínima, como con
+la regla anterior. El tope solo amplía lo que se puede gastar cuando las tarifas están bajas.
+Ni el puente ni los miembros rechazan un lote vacío, así que el peor caso no necesita tráfico.
+
+**El valor del tope.** En las corridas de resistencia, la mínima más alta fue 31 quanta/vB, tras
+subidas que llenan las mempools a propósito, y la de reposo es 2. El tope de 64 deja el doble
+de margen sobre lo visto, así que con esas subidas ningún miembro rechaza por tasa alta.
 
 ## Decisiones
 

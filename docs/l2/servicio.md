@@ -19,7 +19,10 @@ publica en la cadena base. No es parte del nodo ni cambia ninguna regla de conse
 2. **Registra depósitos** (`POST /deposito` con `{origen, cuenta}`): la salida tiene que estar en
    un bloque, en la dirección de depósito de esa cuenta, con margen para barrerla antes de que
    venza su reembolso, y por encima del mínimo de D5.
-3. **Arma un lote** (`POST /armar`, o cada `intervalo_lote_s` segundos):
+3. **Arma un lote** (`POST /armar`, o cada `intervalo_lote_s` segundos). Con miembros
+   separados, antes pide a cada uno la tasa mínima de su nodo (`POST /tasa`) y usa la mayor
+   entre la de su nodo y la `k`-ésima más baja; con menos de `k` respuestas no arma nada
+   ([federada.md § 12](federada.md)). Luego:
    - acredita los depósitos cuyo barrido ya tiene `C_dep` confirmaciones;
    - barre hasta 3 depósitos registrados;
    - aplica las pendientes (las que ya no valen quedan fuera; un lote nunca salta ninguna);
@@ -132,7 +135,8 @@ mismo verificó) y su nodo:
   en un bloque, y acredita solo los barridos con `c_dep` confirmaciones;
 - arma él mismo la transacción de lote, con retiros, sobrante y solvencia;
 - firma solo si esa transacción es **byte a byte** la que le mandaron, el número es el siguiente
-  al último que verificó y la tasa está entre la mínima de su nodo y el doble.
+  al último que verificó y la tasa está entre la mínima de su nodo y la mayor entre el doble de
+  esa mínima y `tasa_tope` (64 quanta/vB por defecto; [federada.md § 12](federada.md)).
 
 Nunca firma dos lotes distintos con el mismo número. Anota cada firma en `firmados.reg` y la
 sincroniza antes de darla, así que tampoco lo hace después de reiniciarse.
