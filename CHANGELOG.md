@@ -575,6 +575,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Es para encontrar
   la causa de un fallo intermitente («tiempo agotado: el nodo») que se vio en `check.sh`. El
   tiempo de espera no cambia.
+- **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
+  § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
+  firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
+  describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
+  testnet. Solo documentación: no se programa nada.
+- **Nodo: tope de 64 MiB para las memtables de RocksDB**, sumando todas las familias de columnas
+  (`set_db_write_buffer_size`). Antes, cada una de las 11 familias podía guardar 64 MiB por búfer.
+  El tope limita los búferes de escritura, no el RSS total. No cambian ni el WAL ni el formato en
+  disco. Medido con 3 repeticiones por ritmo, en orden al azar: las memtables pasan de 71–87 a
+  55 MiB de pico, con la misma velocidad; 128 MiB no mejora más que la variación. Nueva opción
+  `estadisticas_almacen_s`, que anota la memoria de RocksDB (`KvStore::memoria`). En Linux con
+  glibc, `MALLOC_ARENA_MAX=2` baja el RSS pico un 24 % al ritmo rápido; queda documentado como
+  opción para operadores (`docs/despliegue.md` § 6). Una prueba mata con SIGKILL un proceso que
+  escribe y comprueba que no se pierde ninguna escritura confirmada.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
@@ -703,6 +717,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
+- **Servicio L2: `pendientes.reg` se puede deshacer también en Windows** (`l2-servicio/src/disco.rs`).
+  Se abría con `append`, que en Windows quita el permiso que `set_len` necesita. Una entrada
+  escrita a medias no se podía cortar, y no se aceptaban transacciones hasta el lote siguiente.
+  Ahora se abre para escribir y cada entrada va al final. La sincronización antes de responder
+  «aceptada» no cambia, y una prueba que corre también en Windows lo comprueba.
 - **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
   (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
   SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
