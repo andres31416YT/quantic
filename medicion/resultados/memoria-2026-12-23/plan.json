@@ -1,0 +1,49 @@
+{
+ "semilla": 20261223,
+ "bloques": [
+  [
+   "lento",
+   1
+  ],
+  [
+   "rapido",
+   0
+  ],
+  [
+   "lento",
+   2
+  ],
+  [
+   "lento",
+   0
+  ],
+  [
+   "rapido",
+   1
+  ],
+  [
+   "rapido",
+   2
+  ]
+ ],
+ "variantes": {
+  "sin": [
+   "/home/andres/trabajo-quantic/bin/quanticd-0",
+   {}
+  ],
+  "64": [
+   "/home/andres/trabajo-quantic/bin/quanticd-64",
+   {}
+  ],
+  "128": [
+   "/home/andres/trabajo-quantic/bin/quanticd-128",
+   {}
+  ],
+  "64+arena2": [
+   "/home/andres/trabajo-quantic/bin/quanticd-64",
+   {
+    "MALLOC_ARENA_MAX": "2"
+   }
+  ]
+ }
+}
