@@ -46,6 +46,34 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
   otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
   detrás de la feature `fuzzing`, que solo usa `fuzz/`.
+- **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
+  cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y solo
+  descarta las respuestas inválidas o fuera de tiempo. La tasa del lote es la mayor entre la
+  mínima de su nodo y la 11.ª más baja de los miembros. Si responden menos de `k`, no propone y
+  lo dice. Cada miembro sigue rechazando una tasa menor que su mínima, y firma como mucho la
+  mayor entre el doble de su mínima y `tasa_tope` (64 quanta/vB por defecto, el mismo en todos
+  los miembros). Peor caso con tarifas bajas: 0,064 QTIC del sobrante del puente por lote y
+  46,5 QTIC por día. Por encima de 32 de mínima, el límite vuelve a ser el doble. Queda sin
+  cubrir que, por encima de 64, 5 o más miembros con una mínima fuera de `[t/2, t]` impiden las
+  11 firmas. El reemplazo por tarifa usa la misma regla. Antes, un nodo reiniciado tras una subida de tasa dejaba la L2 parada (en
+  la resistencia de 3 h, unos 125 de 180 minutos). Diseño en `docs/l2/federada.md` § 12; prueba
+  en `tasa_entre_nodos_distintos`; `Red::reiniciar` en el testkit.
+- **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
+  sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
+  bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo
+  número, la misma raíz, los mismos barridos y retiros, y gasta la misma salida puente. Solo
+  cambian la tarifa y el cambio del puente (`huella_lote`), así que en la cadena solo puede
+  confirmarse una de las dos.
+
+  Cada miembro comprueba la huella por su cuenta, que la tarifa sea mayor que la de las
+  versiones que ya firmó, el tope de 4 versiones y el de la tasa (el doble de la mínima de su
+  nodo), y que no haya firmado ningún lote posterior. Lo anota en `firmados.reg` (líneas
+  `v n huella hash tarifa`) antes de firmar. Las líneas de antes se siguen leyendo y no admiten
+  reemplazos.
+
+  Coordinador y miembros siguen la versión que se confirme, también la primera. El lote
+  siguiente espera a que el reemplazado sea firme. Si la propuesta deja de valer por otra causa,
+  no se reemplaza: la L2 se detiene con un aviso. Diseño en `docs/l2/federada.md` § 11, salida D.
 - **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
   horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
   hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
@@ -583,6 +611,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
+  § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
+  firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
+  describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
+  testnet. Solo documentación: no se programa nada.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
@@ -711,6 +744,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
 - **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
   (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
   SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió

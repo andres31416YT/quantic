@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use quantic_l2_servicio::miembro::{ConfigMiembro, servir_miembro};
+use quantic_l2_servicio::miembro::{ConfigMiembro, migrar, servir_miembro};
 
 /// Miembro de la federación de la L2. Solo regtest; solo escucha en loopback.
 #[derive(Parser)]
@@ -20,10 +20,23 @@ struct Args {
     /// esta opción, el miembro no arranca. Ver docs/l2/servicio.md, «Miembros separados».
     #[arg(long)]
     rehacer_firmados: bool,
+    /// Convierte una vez `firmados.reg` del formato anterior (sin suma de comprobación) al de
+    /// ahora, guarda el original en `firmados.reg.sin-suma` y termina, sin atender. Revisa antes
+    /// el registro: lo que diga se da por bueno. Ver docs/l2/servicio.md, «Miembros separados».
+    #[arg(long, conflicts_with = "rehacer_firmados")]
+    migrar_firmados: bool,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let a = Args::parse();
-    servir_miembro(ConfigMiembro::leer(&a.config)?, a.rehacer_firmados).await
+    let cfg = ConfigMiembro::leer(&a.config)?;
+    if a.migrar_firmados {
+        let n = migrar(&cfg)?;
+        eprintln!(
+            "firmados.reg convertido: {n} líneas con suma; el original quedó en firmados.reg.sin-suma"
+        );
+        return Ok(());
+    }
+    servir_miembro(cfg, a.rehacer_firmados).await
 }
