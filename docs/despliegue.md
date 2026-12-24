@@ -151,3 +151,35 @@ Orden del día del lanzamiento (cada paso, **[autorización]**):
   de otro operador. Sin DNSSEC válido, las respuestas se descartan (no se relaja).
 - **Checkpoints:** si hace falta un checkpoint de emergencia, 5 de 7 custodios firman con
   `quantic-ckp` sin conexión ([`checkpoints.md`](checkpoints.md)).
+
+## 6. Memoria del nodo
+
+Con RocksDB (`--features production`), los búferes de escritura (memtables) de todas las familias
+de columnas juntas tienen un tope de **64 MiB** (`TOPE_MEMTABLES`, `set_db_write_buffer_size`).
+Antes, cada una de las 11 familias podía guardar hasta 64 MiB por búfer. El tope **limita esos
+búferes, no el RSS total del proceso**: la caché de bloques, los lectores de tablas, la mempool y
+lo que retiene el asignador de memoria van aparte. El WAL y el formato en disco no cambian.
+
+Medido en regtest, con un nodo solo, 3 repeticiones de cada ritmo en orden al azar
+(`medicion/comparar_memoria.py`, resultados en `medicion/resultados/memoria-2026-12-23/`). Las
+cifras son medianas, con el rango entre corchetes:
+
+| Ritmo | Sin tope: RSS pico | 64 MiB: RSS pico | 64 MiB + `MALLOC_ARENA_MAX=2`: RSS pico | memtables pico, sin tope → 64 |
+|---|---|---|---|---|
+| lento (50 tx por bloque, 3 s) | 180 MiB [178–182] | 193 MiB [192–195] | 160 MiB [152–167] | 71 → 55 MiB |
+| rápido (200 tx por bloque) | 248 MiB [245–300] | 254 MiB [243–264] | 194 MiB [151–200] | 87 → 56 MiB |
+
+La velocidad no cambia (tx/s y latencia de bloque dentro de la variación). Un tope de 128 MiB no
+mejoró ni la velocidad ni el RSS pico más que la variación entre repeticiones. En ninguna corrida
+se perdió un bloque confirmado tras un SIGKILL.
+
+**Opción para operadores en Linux con glibc:** `MALLOC_ARENA_MAX=2` en el entorno de `quanticd`
+(por ejemplo, `Environment=MALLOC_ARENA_MAX=2` en la unidad de systemd). Con muchos hilos, glibc
+abre varias zonas de memoria y retiene lo liberado. Con 2 zonas, el RSS pico bajó un 24 % al ritmo
+rápido (194 frente a 254 MiB, sin que los rangos se toquen), sin cambiar la velocidad. El código
+no cambia de asignador: es solo una opción del entorno. Otros sistemas o asignadores no se
+midieron.
+
+Para seguir la memoria de RocksDB, pon `estadisticas_almacen_s = 60`: el nodo anota cada minuto
+`memoria del almacén` con las memtables, la caché, los lectores y el tamaño de las SST.
+
