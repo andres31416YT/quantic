@@ -91,8 +91,9 @@ fn c_dep() -> u32 {
     quantic_l2_federada::CONFIRMACIONES_DEPOSITO
 }
 
-/// Tope absoluto de la tasa de un lote, en quanta/vB, si la configuración no dice otro. Tiene
-/// que ser el mismo en el coordinador y en todos los miembros (`docs/l2/federada.md` § 12).
+/// Tope absoluto, en quanta/vB, hasta el que un miembro firma aunque pase del doble de su mínima
+/// ([`tasa_maxima`]), si su configuración no dice otro. Tiene que ser el mismo en todos los
+/// miembros (`docs/l2/federada.md` § 12). El coordinador no lo usa.
 pub const TASA_TOPE_POR_DEFECTO: u64 = 64;
 
 fn tasa_tope() -> u64 {
@@ -111,7 +112,7 @@ pub const TIEMPO_TASA: std::time::Duration = std::time::Duration::from_secs(5);
 /// La tasa de un lote (`docs/l2/federada.md` § 12): la mayor entre la mínima del nodo propio y
 /// la `k`-ésima más baja de las mínimas que dieron los miembros. Así al menos `k` miembros
 /// tienen una mínima que no pasa de ella, y nadie más tiene que bajar de la suya. `None` si
-/// respondieron menos de `k`. Las respuestas por encima de `tope` ya vienen descartadas.
+/// respondieron menos de `k`.
 pub fn tasa_del_lote(propia: u64, mut de_miembros: Vec<u64>, k: usize) -> Option<u64> {
     if k == 0 || de_miembros.len() < k {
         return None;
@@ -145,10 +146,6 @@ struct L2Toml {
     puente_inicial: String,
     #[serde(default)]
     intervalo_lote_s: u64,
-    /// Tope absoluto de la tasa de un lote, en quanta/vB (ver [`tasa_maxima`]): el mismo que en
-    /// todos los miembros.
-    #[serde(default = "tasa_tope")]
-    tasa_tope: u64,
 }
 
 /// Un miembro separado en `[[l2.miembros]]`.
@@ -213,7 +210,6 @@ impl Config {
             "el servicio de la L2 solo funciona en regtest: no arranca en {}",
             servidor.params.network.name()
         );
-        ensure!(t.l2.tasa_tope > 0, "tasa_tope tiene que ser mayor que 0");
         ensure!(
             servidor.escuchar.ip().is_loopback(),
             "el servicio de la L2 solo escucha en loopback (127.0.0.1 o ::1), no en {}",
@@ -423,8 +419,6 @@ pub struct Servicio {
     http: reqwest::Client,
     /// Firmas que hacen falta (`k`).
     k: usize,
-    /// Tope absoluto de la tasa (ver [`tasa_maxima`]).
-    tasa_tope: u64,
     interno: Mutex<Interno>,
     visitantes: Visitantes,
     turnos: Semaphore,
@@ -445,8 +439,10 @@ impl Servicio {
     /// La tasa de un lote nuevo o de un reemplazo. Con llaves locales, la mínima del nodo. Con
     /// miembros separados, [`tasa_del_lote`] con las mínimas que dan los miembros por `/tasa`
     /// (`docs/l2/federada.md` § 12): cada uno tiene [`TIEMPO_TASA`] para responder, y una
-    /// respuesta mal formada, sin autenticar, de 0 o por encima del tope se descarta. Si quedan
-    /// menos de `k`, no se propone nada.
+    /// respuesta que no llega a tiempo, mal formada, sin autenticar o de 0 se descarta. Una
+    /// mínima alta no se descarta: hasta `n − k` mentirosos no mueven la `k`-ésima más baja, y
+    /// descartarlas pararía la L2 cuando las tarifas suben en toda la red. Si quedan menos de
+    /// `k`, no se propone nada.
     async fn tasa(&self) -> anyhow::Result<u64> {
         let propia = self.tasa_propia().await?;
         let Firmas::Remotas(remotos) = &self.firmas else {
@@ -467,11 +463,8 @@ impl Servicio {
             let Ok((quien, v)) = hecho else { continue };
             match v {
                 Ok(Ok((200, v))) => match v["tasa_minima"].as_u64() {
-                    Some(t) if t > 0 && t <= self.tasa_tope => minimas.push(t),
-                    Some(t) => eprintln!(
-                        "miembro {quien}: tasa mínima {t} fuera de 1 a {} (el tope): se descarta",
-                        self.tasa_tope
-                    ),
+                    Some(t) if t > 0 => minimas.push(t),
+                    Some(_) => eprintln!("miembro {quien}: tasa mínima 0: se descarta"),
                     None => {
                         eprintln!("miembro {quien}: respuesta a /tasa mal formada: se descarta")
                     }
@@ -1317,7 +1310,6 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
             .timeout(ESPERA_MIEMBRO)
             .build()?,
         k: usize::from(l2.k),
-        tasa_tope: l2.tasa_tope,
         interno: Mutex::new(interno),
         visitantes: Visitantes::new(&cfg.servidor),
         turnos: Semaphore::new(A_LA_VEZ),
@@ -1614,10 +1606,15 @@ mod tests {
         assert_eq!(tasa_del_lote(2, v.clone(), 11), Some(41));
         // Al revés: el coordinador en 41 y 7 miembros en 2.
         assert_eq!(tasa_del_lote(41, v, 11), Some(41));
-        // 4 mentirosos con mínimas altas no la mueven.
+        // 4 mentirosos con mínimas altas, o enormes, no la mueven.
         let mut v = vec![3; 11];
         v.extend([60; 4]);
         assert_eq!(tasa_del_lote(3, v, 11), Some(3));
+        let mut v = vec![3; 11];
+        v.extend([u64::MAX; 4]);
+        assert_eq!(tasa_del_lote(3, v, 11), Some(3));
+        // Con toda la red en 121 (por encima del tope de los miembros), la de la red.
+        assert_eq!(tasa_del_lote(121, vec![121; 15], 11), Some(121));
         // 4 mentirosos con mínimas bajas no la bajan de la propia.
         let mut v = vec![10; 11];
         v.extend([1; 4]);

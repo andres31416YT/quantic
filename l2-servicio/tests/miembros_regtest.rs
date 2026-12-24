@@ -1143,9 +1143,11 @@ async fn reemplazo_por_tarifa_del_mismo_lote() {
     let mut monedas = f.fondear(&red, 500).await;
     red.minar(0, 110, &minero, &todos).await;
     let tanda1 = f.preparar(n, &plan_fijo(220, 1, 1, 40), &mut monedas).await;
-    // La segunda subida queda por debajo del tope de la tasa (64, § 12): por encima, el
-    // coordinador descartaría las mínimas de todos los miembros y no propondría nada.
-    let tanda2 = f.preparar(n, &plan_fijo(220, 1, 1, 55), &mut monedas).await;
+    // La segunda subida pasa del tope de los miembros (64, § 12): con toda la red en 120, la
+    // L2 sigue, porque cada miembro firma hasta el doble de su mínima.
+    let tanda2 = f
+        .preparar(n, &plan_fijo(220, 1, 1, 120), &mut monedas)
+        .await;
     let p = params();
     let fed = p.id();
     let mut pagar = async |compromiso: Hash48, monto: u64| {
@@ -1546,8 +1548,8 @@ async fn tasas(red: &Red) -> Vec<u64> {
 /// § 12 de `docs/l2/federada.md`: la tasa de un lote cuando los nodos no coinciden. Los
 /// miembros 0 a 7 miran a n0 (el del coordinador) y los 8 a 14, a n1. La L2 sigue cuando se
 /// reinicia el nodo del coordinador tras una subida de tasa, cuando se reinicia el nodo de los
-/// miembros y cuando 4 miembros mienten con mínimas altas. Si responden menos de `k`, no se
-/// propone nada. Y si alguien pide más que el tope, ningún miembro firma.
+/// miembros y cuando 4 miembros mienten con mínimas enormes. Si responden menos de `k`, no se
+/// propone nada. Y si alguien pide más que el máximo permitido, ningún miembro firma.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tasa_entre_nodos_distintos() {
     let dir = Carpeta::new("tasa-nodos");
@@ -1641,8 +1643,8 @@ async fn tasa_entre_nodos_distintos() {
     };
     assert_eq!(un_lote(&red, &mut cartera, &s, "lote inicial").await, 0);
 
-    // 1. Cuatro miembros (dos de cada nodo) mienten con una mínima alta, por debajo del tope:
-    //    la k-ésima más baja es la de un honesto y el lote sale a la tasa de siempre.
+    // 1. Cuatro miembros (dos de cada nodo) mienten con una mínima enorme: la k-ésima más baja
+    //    es la de un honesto y el lote sale a la tasa de siempre.
     let mentirosos = [0usize, 1, 8, 9];
     for &i in &mentirosos {
         ms[i] = None;
@@ -1652,7 +1654,7 @@ async fn tasa_entre_nodos_distintos() {
                 i,
                 rpc_de(i),
                 &inicial,
-                &[("QUANTIC_L2_PRUEBA_TASA", "60")],
+                &[("QUANTIC_L2_PRUEBA_TASA", "1000000000")],
             )
             .await,
         );
@@ -1721,11 +1723,15 @@ async fn tasa_entre_nodos_distintos() {
         3
     );
 
-    // 5. Un coordinador que pide más que el tope (y que el doble de cada mínima): nadie firma,
-    //    y nadie anota nada.
+    // 5. Un coordinador que pide más que el máximo permitido (`max(2·mínima, 64)` en cada
+    //    nodo): nadie firma, y nadie anota nada.
+    let pide_tasa = 10_000;
+    for t in tasas(&red).await {
+        assert!(pide_tasa > tasa_maxima(t, TASA_TOPE_POR_DEFECTO), "{t}");
+    }
     let pide = PideFirma {
         lote: 4,
-        tasa: 10_000,
+        tasa: pide_tasa,
         txs: vec![],
         barrer: vec![],
         tx: String::new(),
