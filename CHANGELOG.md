@@ -573,7 +573,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
 - **Documentación de la L2 al día con main** (solo docs). En `architecture.md`, el coordinador,
   los miembros y los espejos. En `audit-scope.md`, las pruebas de la L2 (servicio, miembros,
   espejos), la mutación y la resistencia, como referencia de la segunda ronda. En
-  `pruebas-red.md`, una sección de resistencia.
+  `pruebas-red.md`, una sección de resistencia, con `federada.py` y las dos corridas de 3 h.
 - **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
   carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
   el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.

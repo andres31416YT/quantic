@@ -136,7 +136,17 @@ reorganizaciones de hasta 20 bloques. Cada 20 minutos comprueba:
 Cada minuto anota la memoria, los descriptores y el disco de cada proceso. `resistencia/informe.py`
 dice si algo crece sin parar.
 
-La corrida de 3 h, con su semilla, su informe y sus notas, está en `resistencia/resultados/`. No
-encontró fallos de la cadena ni de la L2. Su `informe.md` cuenta 878 «fallos», y `notas.md` explica
-por qué no lo son. Cómo repetirla está en
-[`resistencia/README.md`](../resistencia/README.md).
+`resistencia/federada.py` hace lo mismo con la L2 federada completa: el coordinador, 15 miembros
+con una llave cada uno y 2 espejos. Además tumba miembros (de 1 a 4, y 5 a la vez), espejos, y llena
+las mempools para subir la tasa. Comprueba también que ningún miembro firma dos lotes distintos
+con el mismo número, que los espejos coinciden con el coordinador y que el puente cubre la deuda.
+
+Las corridas de 3 h, con su semilla, su informe y sus notas, están en `resistencia/resultados/`:
+- `2026-12-23-semilla-20261223` (`resistencia.py`): no encontró fallos de la cadena ni de la L2. Su
+  `informe.md` cuenta 878 «fallos», y `notas.md` explica por qué no lo son.
+- `2026-12-23-federada-semilla-20261224` (`federada.py`): no encontró fallos de seguridad, pero la
+  L2 estuvo detenida unos 125 de los 180 minutos porque los miembros comparaban la tasa con la
+  mínima de su propio nodo. #153 lo arregla; repetida con la misma semilla, la L2 no se detuvo
+  (los detalles están en #153).
+
+Cómo repetirlas está en [`resistencia/README.md`](../resistencia/README.md).
