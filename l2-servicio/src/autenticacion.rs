@@ -157,7 +157,10 @@ mod tests {
     use super::*;
 
     /// Un servidor que responde a cada conexión con `n` trozos de 1000 bytes, en HTTP/1.1
-    /// `chunked` (sin `Content-Length`), o con el largo declarado si `n` es 0.
+    /// `chunked` (sin `Content-Length`), o con el largo declarado si `n` es 0. Contesta un solo
+    /// pedido por conexión y la cierra, así que lo dice (`Connection: close`): si no, el cliente
+    /// podía guardar la conexión y mandar el pedido siguiente por ella justo cuando se cerraba
+    /// («Connection reset by peer», como pasó en macOS).
     async fn servidor(n: usize) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -168,10 +171,12 @@ mod tests {
                 let _ = c.read(&mut pedido).await;
                 let mut r = Vec::new();
                 if n == 0 {
-                    r.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n");
+                    r.extend_from_slice(
+                        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5000\r\n\r\n",
+                    );
                     r.extend_from_slice(&[1u8; 5000]);
                 } else {
-                    r.extend_from_slice(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+                    r.extend_from_slice(b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n");
                     for _ in 0..n {
                         r.extend_from_slice(b"3e8\r\n");
                         r.extend_from_slice(&[7u8; 1000]);
