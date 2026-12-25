@@ -441,7 +441,13 @@ impl Red {
 
     /// Mata el nodo `i` y lo vuelve a arrancar con `bin`, `extra`, la misma carpeta y los mismos
     /// puertos (P2P y RPC), así que quien lo usaba sigue en la misma dirección. Vuelve cuando el
-    /// anillo está otra vez conectado. Su mempool empieza vacía.
+    /// anillo está otra vez conectado y el nodo reiniciado tiene la misma punta que los demás
+    /// (hasta 60 s, como [`esperar`]). Su mempool empieza vacía.
+    ///
+    /// Sin `production` la cadena vive en memoria, así que el nodo vuelve desde el génesis y la
+    /// baja otra vez de sus pares. Si la prueba lo usara antes de que termine (por ejemplo, para
+    /// minar), vería una cadena a medias o crearía un bloque rival a la misma altura que la red,
+    /// con el mismo trabajo: un empate que nadie resuelve hasta el bloque siguiente.
     pub async fn reiniciar(&mut self, i: usize, bin: &str, extra: &str) {
         let (p2p, rpc) = (self.nodos[i].p2p_port, self.nodos[i].rpc_port);
         let (dir, entrada) = self.carpetas[i].clone();
@@ -454,6 +460,7 @@ impl Red {
                 Ok(n) => {
                     self.nodos[i] = n;
                     self.esperar_pares(2).await;
+                    self.esperar_misma_punta(i).await;
                     return;
                 }
                 Err(PuertoOcupado(log)) => {
@@ -463,6 +470,21 @@ impl Red {
             }
         }
         panic!("n{i}: no volvió a arrancar con los mismos puertos:\n{ultimo}");
+    }
+
+    /// Espera a que el nodo `i` y todos los demás tengan la misma punta.
+    async fn esperar_misma_punta(&self, i: usize) {
+        esperar(
+            &format!("n{i} reiniciado con la misma punta que los demás"),
+            async || {
+                let mut puntas = Vec::with_capacity(self.nodos.len());
+                for n in &self.nodos {
+                    puntas.push(n.punta().await);
+                }
+                puntas.windows(2).all(|w| w[0] == w[1])
+            },
+        )
+        .await;
     }
 
     /// Parte la red en {n0, n1} y {n2, n3}; vuelve cuando no queda ningún enlace entre ellos.

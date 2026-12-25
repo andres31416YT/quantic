@@ -17,7 +17,7 @@ nodo regtest efímero. Ninguno cambia el consenso y el nodo no depende de ellos:
 | Faucet | `faucet` | testnet, regtest | [faucet.md](faucet.md) |
 | Cartera web | `cartera-web/nucleo` (WebAssembly) y `cartera-web/servidor` | testnet, regtest | [cartera-web.md](cartera-web.md) |
 | Explorador de bloques (solo lectura) | `explorador` | testnet, regtest | [explorador.md](explorador.md) |
-| Servicio de la L2 federada | `l2-servicio`, sobre el prototipo `l2-federada` | solo regtest, solo loopback | [l2/servicio.md](l2/servicio.md) |
+| Servicio de la L2 federada: coordinador (`quantic-l2-servicio`), miembros con una llave cada uno (`quantic-l2-miembro`) y espejos que verifican los lotes (`quantic-l2-espejo`) | `l2-servicio`, sobre el prototipo `l2-federada` | solo regtest, solo loopback | [l2/servicio.md](l2/servicio.md) |
 | Carga y medición para la tesis | `medicion` | regtest | [medicion/README.md](../medicion/README.md) |
 
 Los servicios web comparten `quantic-web`: comprobación de red (ninguno arranca en mainnet), RPC

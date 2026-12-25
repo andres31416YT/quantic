@@ -69,6 +69,37 @@ bloque.
 tramo más largo sin reinicio y calcula la pendiente y la mediana de cada cuarto. Dice que crece
 si la mediana sube en los cuatro cuartos y el último supera al primero en más de un 10 %.
 
+## L2 federada: coordinador, 15 miembros y 2 espejos
+
+`federada.py` extiende la prueba con la L2 federada completa:
+- un coordinador y 15 miembros, cada uno con una llave. Los pares miran a n0 y los impares a n1;
+- 2 espejos, en n2 y n3, que copian los lotes del coordinador y de un miembro.
+
+Además de los eventos de la cadena, hace caer al azar:
+- `miembros`: de 1 a 4 miembros, entre 60 y 240 s. La L2 tiene que seguir (11 de 15).
+- `cinco_caidos`: se caen 5. No se puede publicar ningún lote, nada aceptado se pierde, y al
+  volver la L2 publica otro.
+- `espejo`: un espejo, entre 5 y 30 s.
+- `tasa`: llena las mempools de los 4 nodos con transacciones que pagan de 3 a 8 veces la tasa
+  mínima (con un tope de 30), para que los lotes guardados o publicados queden por debajo.
+
+Comprueba además:
+- que ningún miembro firmó dos lotes distintos con el mismo número (lee `firmados.reg`);
+- que los espejos coinciden con el coordinador;
+- que el valor del puente cubre la deuda de la L2.
+
+```sh
+cargo build --release -p quantic-node --features production
+cargo build --release -p quantic-medicion -p quantic-l2-servicio
+python3.11 resistencia/federada.py \
+    --quanticd target/release/quanticd --medicion target/release/quantic-medicion \
+    --servicio target/release/quantic-l2-servicio --miembro target/release/quantic-l2-miembro \
+    --espejo target/release/quantic-l2-espejo --horas 3 --semilla 20261224 --salida <carpeta>
+```
+
+El depósito de prueba alcanza, por defecto, para una transferencia por segundo durante
+`--horas`, ×1,5. `--tipos miembros,tasa` limita los eventos, para corridas cortas.
+
 ## Resultados
 
 En [`resultados/`](resultados/), una carpeta por corrida, con su informe.
