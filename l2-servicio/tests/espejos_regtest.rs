@@ -673,7 +673,10 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
             }
             "falta" => std::fs::remove_file(lote(1)).unwrap(),
             _ => {
-                let (uno, dos) = (std::fs::read(lote(1)).unwrap(), std::fs::read(lote(2)).unwrap());
+                let (uno, dos) = (
+                    std::fs::read(lote(1)).unwrap(),
+                    std::fs::read(lote(2)).unwrap(),
+                );
                 std::fs::write(lote(1), dos).unwrap();
                 std::fs::write(lote(2), uno).unwrap();
             }

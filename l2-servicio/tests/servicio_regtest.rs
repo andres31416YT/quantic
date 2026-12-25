@@ -631,7 +631,14 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
         .await
         .unwrap();
     let mismo = otro.ok("/estado").await;
-    for k in ["lote", "lotes_en_vuelo", "raiz_estado", "puente", "deuda", "pendientes"] {
+    for k in [
+        "lote",
+        "lotes_en_vuelo",
+        "raiz_estado",
+        "puente",
+        "deuda",
+        "pendientes",
+    ] {
         assert_eq!(mismo[k], e[k], "{k}");
     }
     drop(otro);

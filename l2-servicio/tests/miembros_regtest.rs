@@ -896,7 +896,10 @@ async fn miembros_separados_con_fallas_y_un_coordinador_malicioso() {
             }
             "falta" => std::fs::remove_file(lote(1)).unwrap(),
             _ => {
-                let (uno, dos) = (std::fs::read(lote(1)).unwrap(), std::fs::read(lote(2)).unwrap());
+                let (uno, dos) = (
+                    std::fs::read(lote(1)).unwrap(),
+                    std::fs::read(lote(2)).unwrap(),
+                );
                 std::fs::write(lote(1), dos).unwrap();
                 std::fs::write(lote(2), uno).unwrap();
             }
