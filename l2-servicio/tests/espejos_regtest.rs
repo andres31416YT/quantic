@@ -650,4 +650,82 @@ async fn dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen()
         (ea["lote"].clone(), ea["raiz_estado"].clone()),
         (json!(3), raiz)
     );
+
+    // Lee los lotes de a uno al arrancar, con las mismas comprobaciones: con un lote dañado,
+    // uno que falta o dos cambiados de lugar, no arranca.
+    drop(a);
+    let cfg = std::fs::read_to_string(dir.0.join("espejo-a.toml")).unwrap();
+    let suyos = dir.0.join("datos-espejo-a");
+    for (caso, dice) in [
+        ("danado", "lote 2 mal formado"),
+        ("falta", "faltan lotes"),
+        ("desordenado", "no se puede volver a aplicar"),
+    ] {
+        let nombre = format!("espejo-{caso}");
+        let datos = dir.0.join(format!("datos-{nombre}"));
+        copiar(&suyos, &datos);
+        let lote = |k: u64| datos.join("lotes").join(format!("{k:08}.bin"));
+        match caso {
+            "danado" => {
+                let mut b = std::fs::read(lote(2)).unwrap();
+                b.truncate(b.len() / 2);
+                std::fs::write(lote(2), b).unwrap();
+            }
+            "falta" => std::fs::remove_file(lote(1)).unwrap(),
+            _ => {
+                let (uno, dos) = (std::fs::read(lote(1)).unwrap(), std::fs::read(lote(2)).unwrap());
+                std::fs::write(lote(1), dos).unwrap();
+                std::fs::write(lote(2), uno).unwrap();
+            }
+        }
+        let t = no_arranca(
+            env!("CARGO_BIN_EXE_quantic-l2-espejo"),
+            &dir.0,
+            &nombre,
+            &cfg.replace("datos-espejo-a'", &format!("datos-{nombre}'")),
+        );
+        assert!(t.contains(dice), "{caso}: {t}");
+    }
+}
+
+/// Copia una carpeta entera, con sus permisos.
+fn copiar(de: &Path, a: &Path) {
+    std::fs::create_dir_all(a).unwrap();
+    for e in std::fs::read_dir(de).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copiar(&e.path(), &a.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), a.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+/// Lanza `bin` con la configuración `cfg` y espera que termine solo, antes de 60 s y sin
+/// éxito: devuelve lo que escribió.
+fn no_arranca(bin: &str, dir: &Path, nombre: &str, cfg: &str) -> String {
+    let ruta = dir.join(format!("{nombre}.toml"));
+    std::fs::write(&ruta, cfg).unwrap();
+    let log = dir.join(format!("{nombre}.log"));
+    let salida = std::fs::File::create(&log).unwrap();
+    let mut hijo = Proceso(
+        Command::new(bin)
+            .arg("--config")
+            .arg(&ruta)
+            .stdout(salida.try_clone().unwrap())
+            .stderr(salida)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let fin = Instant::now() + Duration::from_secs(60);
+    let estado = loop {
+        if let Some(e) = hijo.0.try_wait().unwrap() {
+            break e;
+        }
+        assert!(Instant::now() < fin, "{nombre} sigue en marcha");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(!estado.success(), "{nombre} terminó bien");
+    std::fs::read_to_string(&log).unwrap()
 }

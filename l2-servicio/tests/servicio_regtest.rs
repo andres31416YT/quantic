@@ -107,6 +107,19 @@ impl Drop for Carpeta {
     }
 }
 
+/// Copia una carpeta entera, con sus permisos.
+fn copiar(de: &Path, a: &Path) {
+    std::fs::create_dir_all(a).unwrap();
+    for e in std::fs::read_dir(de).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copiar(&e.path(), &a.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), a.join(e.file_name())).unwrap();
+        }
+    }
+}
+
 fn quanticd() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let q = exe.parent().unwrap().parent().unwrap().join("quanticd");
@@ -605,6 +618,44 @@ async fn de_punta_a_punta_con_cortes_y_reconstruccion() {
             hex::encode(std::fs::read(datos.join("lotes").join(format!("{k:08}.bin"))).unwrap())
         );
     }
+
+    // El arranque lee los lotes de a uno: con una copia de la carpeta, el mismo estado; con un
+    // lote dañado, uno que falta o dos cambiados de lugar, no arranca.
+    let copia = |nombre: &str| {
+        let c = Carpeta::new(nombre);
+        copiar(&datos, &c.0.join("datos"));
+        c
+    };
+    let c = copia("arranque-igual");
+    let otro = intentar(&c.0, n.rpc_port, &inicial, "regtest", "", "copia")
+        .await
+        .unwrap();
+    let mismo = otro.ok("/estado").await;
+    for k in ["lote", "lotes_en_vuelo", "raiz_estado", "puente", "deuda", "pendientes"] {
+        assert_eq!(mismo[k], e[k], "{k}");
+    }
+    drop(otro);
+    let lote = |c: &Carpeta, k: u64| c.0.join("datos").join("lotes").join(format!("{k:08}.bin"));
+    let no_arranca = async |c: &Carpeta, dice: &str| {
+        let t = intentar(&c.0, n.rpc_port, &inicial, "regtest", "", "copia")
+            .await
+            .err()
+            .expect("arrancó");
+        assert!(t.contains(dice), "{dice}: {t}");
+    };
+    let c = copia("arranque-danado");
+    let mut b = std::fs::read(lote(&c, 2)).unwrap();
+    b.truncate(b.len() / 2);
+    std::fs::write(lote(&c, 2), b).unwrap();
+    no_arranca(&c, "lote 2 mal formado").await;
+    let c = copia("arranque-falta");
+    std::fs::remove_file(lote(&c, 1)).unwrap();
+    no_arranca(&c, "faltan lotes").await;
+    let c = copia("arranque-desordenado");
+    std::fs::rename(lote(&c, 1), c.0.join("uno")).unwrap();
+    std::fs::rename(lote(&c, 2), lote(&c, 1)).unwrap();
+    std::fs::rename(c.0.join("uno"), lote(&c, 2)).unwrap();
+    no_arranca(&c, "no se puede volver a aplicar").await;
 
     // Límite de peticiones por IP: otra instancia de solo lectura con un límite de 5.
     drop(s);

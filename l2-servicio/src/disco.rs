@@ -283,25 +283,43 @@ impl Disco {
     }
 
     /// Todos los lotes, en orden. Falla si falta uno en el medio o alguno está mal formado.
+    /// Los tiene todos en memoria a la vez: para arrancar, [`Disco::recorrer_lotes`].
     pub fn lotes(&self) -> anyhow::Result<Vec<Publicacion>> {
         let mut v = Vec::new();
-        while let Some(b) = self.lote(v.len() as u64)? {
-            let p = codigo::publicacion_de_bytes(&b)
-                .with_context(|| format!("lote {} mal formado", v.len()))?;
+        self.recorrer_lotes(|p, _| {
             v.push(p);
-        }
+            Ok(())
+        })?;
+        Ok(v)
+    }
+
+    /// Pasa los lotes a `f` en orden, de a uno, sin tenerlos todos en memoria: el segundo
+    /// argumento dice si es el último. Devuelve cuántos hay.
+    ///
+    /// Las mismas comprobaciones que [`Disco::lotes`]: falla si falta uno en el medio o alguno
+    /// está mal formado. Como cuenta los archivos antes de leer, un hueco se ve en el primer
+    /// lote que falta, antes de pasar los que siguen; los anteriores ya pasaron por `f`, así que
+    /// el que llama no debe usar lo que armó si esto falla.
+    pub fn recorrer_lotes(
+        &self,
+        mut f: impl FnMut(Publicacion, bool) -> anyhow::Result<()>,
+    ) -> anyhow::Result<u64> {
         let hay = fs::read_dir(self.dir.join("lotes"))?
             .filter_map(Result::ok)
             .filter(|e| e.path().extension().is_some_and(|x| x == "bin"))
-            .count();
-        if hay != v.len() {
-            bail!(
-                "faltan lotes en {}: hay {hay} archivos y {} seguidos desde el 0",
-                self.dir.display(),
-                v.len()
-            );
+            .count() as u64;
+        for n in 0..hay {
+            let Some(b) = self.lote(n)? else {
+                bail!(
+                    "faltan lotes en {}: hay {hay} archivos y {n} seguidos desde el 0",
+                    self.dir.display()
+                );
+            };
+            let p = codigo::publicacion_de_bytes(&b)
+                .with_context(|| format!("lote {n} mal formado"))?;
+            f(p, n + 1 == hay)?;
         }
-        Ok(v)
+        Ok(hay)
     }
 
     /// Guarda el lote `n`. Si ya hay uno con ese número, tiene que ser idéntico.
@@ -618,6 +636,17 @@ mod tests {
         assert!(d.lotes().is_err());
         fs::write(t.0.join("lotes").join("00000000.bin"), [0]).unwrap();
         assert!(d.lotes().is_err(), "lote mal formado");
+        // Recorriéndolos, igual, y sin pasar ninguno: el hueco se ve antes del lote 1, y el 0
+        // está mal formado.
+        let mut vistos = 0;
+        assert!(
+            d.recorrer_lotes(|_, _| {
+                vistos += 1;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(vistos, 0);
     }
 
     fn pendiente(n: u8) -> Firmada {

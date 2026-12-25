@@ -626,6 +626,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **La L2 arranca sin cargar toda la historia** (`l2-servicio`): el coordinador, los miembros y
+  los espejos leen y aplican sus lotes de a uno (`Disco::recorrer_lotes`), en vez de tenerlos
+  todos en memoria a la vez. Las comprobaciones son las mismas: un lote dañado, uno que falta o
+  dos cambiados de lugar siguen impidiendo arrancar. El coordinador guarda en memoria solo los
+  lotes que todavía no son firmes, igual que después de su primera vuelta, y copia el puente solo
+  antes del último lote.
 - **Documentación de la L2 al día con main** (solo docs). En `architecture.md`, el coordinador,
   los miembros y los espejos. En `audit-scope.md`, las pruebas de la L2 (servicio, miembros,
   espejos), la mutación y la resistencia, como referencia de la segunda ronda. En
