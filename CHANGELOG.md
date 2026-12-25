@@ -33,6 +33,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Límite de gasto del coordinador en la L2** (`docs/l2/federada.md` § 13): cada miembro
+  firma como mucho `limite_tarifas` quanta de tarifa (12 QTIC por defecto) en los lotes de
+  una ventana móvil de `ventana_gasto` bloques de su nodo (720). Cada lote cuenta una vez, con la
+  tarifa mayor de sus versiones, confirmado o no; las alturas se anotan en `firmados.reg` (líneas
+  `w`, que se leen junto con las `v` de antes), así que sobreviven a un reinicio y no dependen del
+  coordinador. Los miembros no firman lotes sin transacciones ni depósitos, y el coordinador no los
+  propone. Al llegar al límite, el coordinador avisa y la L2 espera sin perder nada.
 - **Medición: análisis estadístico de la tesis** (`medicion/analisis.py`, solo probado con datos
   sintéticos). Por combinación: media, mediana, desviación, p95, IC 95 % y cambio relativo.
   Cinco contrastes unilaterales corregidos por Holm, con tablas CSV, gráficos e informe con todos

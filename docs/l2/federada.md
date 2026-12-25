@@ -489,11 +489,99 @@ como mucho 100 000 vB. Con 720 bloques al día (uno cada 120 s):
 
 Por encima de `tasa_tope / 2` de mínima, el límite vuelve a ser el doble de la mínima, como con
 la regla anterior. El tope solo amplía lo que se puede gastar cuando las tarifas están bajas.
-Ni el puente ni los miembros rechazan un lote vacío, así que el peor caso no necesita tráfico.
+Sin más límites, el peor caso no necesitaba tráfico: ni el puente ni los miembros rechazaban un
+lote vacío. Ahora los miembros lo rechazan, y § 13 acota el gasto por día.
 
 **El valor del tope.** En las corridas de resistencia, la mínima más alta fue 31 quanta/vB, tras
 subidas que llenan las mempools a propósito, y la de reposo es 2. El tope de 64 deja el doble
 de margen sobre lo visto, así que con esas subidas ningún miembro rechaza por tasa alta.
+
+## 13. Límite de gasto del coordinador
+
+§ 12 acota lo que paga cada lote, pero no cuántos lotes hay: un coordinador malicioso puede
+encadenar lotes al máximo de tasa y vaciar el sobrante del puente (P1) en días. Cada miembro
+limita, por eso, **la tarifa total de los lotes que firma en una ventana móvil de 720 bloques**
+(un día) de su propio nodo: `limite_tarifas` (por defecto 12 QTIC) y `ventana_gasto`
+(720) en la sección `[miembro]`.
+
+- **Qué cuenta.** Cada lote firmado cuenta una vez, con la tarifa mayor de sus versiones (un
+  reemplazo por tarifa, § 11, no suma dos veces), esté confirmado o no. Un lote sale de la
+  ventana 720 bloques después de que el miembro firmó su última versión.
+- **De dónde sale.** De `firmados.reg`, que se sincroniza antes de firmar: cada versión se anota
+  en una línea `w n huella hash tarifa altura suma`, con la tarifa que calculó el propio miembro
+  al rehacer el lote y la altura de su nodo al firmar. Nada sale de lo que diga el coordinador, y
+  todo sobrevive a un reinicio. Si una reorganización baja la altura, quedan más lotes dentro de
+  la ventana, nunca menos; una reorganización que saca un lote de la cadena no libera su tarifa.
+  Las líneas `v` anteriores, sin altura, cuentan como firmadas a la altura de la primera `w` que
+  las sigue (se firman en orden), y dentro de la ventana si no hay ninguna. Las líneas de una sola
+  transacción (las de antes de los reemplazos y los números dudosos) no tienen tarifa y no
+  cuentan.
+- **De `v` a `w`.** No hay que migrar nada: el miembro nuevo lee las líneas `v` como antes,
+  con las mismas reglas (ningún número se firma con otro lote, un reemplazo solo con más
+  tarifa), y escribe `w` desde la primera firma. Lo ya gastado no se pone a cero: los lotes `v`
+  posteriores a la última `w` cuentan enteros, como firmados a la altura de su nodo la primera
+  vez que arranca la versión nueva (se firmaron antes, así que nunca quedan menos dentro). Esa
+  altura se guarda sincronizada en `firmados-v.altura`, así que un reinicio no la mueve; si el
+  archivo se pierde, se vuelve a crear con la altura de ese momento (cuentan más tiempo, nunca
+  menos), y si está mal formado el miembro no arranca. Al arrancar lo avisa (`AVISO: … líneas
+  v, sin altura …`, con cuántos lotes, cuánta tarifa y hasta qué altura). Desde la primera `w`,
+  cuentan a la altura de esa `w`. Si lo de antes ya llega al límite, el miembro no firma nada
+  nuevo durante esos 720 bloques.
+- **Ritmo.** El coordinador arma como mucho `lotes_por_bloque` lotes nuevos (1 por defecto) por
+  cada punta de la cadena: con un bloque nuevo, o una reorganización, puede armar otro. Lo que
+  llegue mientras tanto se acumula para el siguiente. Los reemplazos por tarifa y las propuestas
+  guardadas antes de un corte no esperan. Con `0`, sin ritmo (como antes).
+- **Al llegar al límite.** El miembro no firma y responde `409` con `"limite_gasto": true`. El
+  coordinador lo avisa (`AVISO: … límite de gasto`) y no publica nada: las transacciones y los
+  depósitos siguen pendientes y entran en cuanto salen lotes de la ventana. No se pierde nada,
+  pero la L2 espera.
+- **Lotes vacíos.** Un lote sin transacciones ni depósitos que barrer solo gasta tarifa. Los
+  miembros no lo firman y el coordinador no lo propone (tampoco si todas sus transacciones
+  resultan inválidas).
+
+**El peor caso.** Cada lote necesita 11 firmas de 15, y cada miembro honrado firma como mucho
+`L = limite_tarifas` en su ventana. Si todos los miembros son honrados, en una ventana se publican
+como mucho `15·L/11` de tarifas (cada lote cuenta para al menos 11 miembros). Los nodos de los
+miembros pueden ir unos bloques desfasados, así que la cota es de un día más esos bloques.
+Además, un lote firmado que tarda en confirmarse puede pagar su tarifa en la ventana siguiente:
+la cadena de lotes sin confirmar está acotada por la mempool (`MAX_ANCESTOR_VSIZE`, § 12).
+
+Con el valor por defecto, `L` = 12 QTIC: como mucho 15·12/11 ≈ 16,4 QTIC al día. Con el
+sobrante de la corrida de 3 h (≈ 48,6 QTIC, datos de prueba), un coordinador malicioso lo vacía
+en unos **3 días**, y los miembros tienen ese tiempo para verlo (el aviso de límite de cada
+miembro y la tarifa de cada lote en `firmados.reg`) y cambiar de coordinador. Sin límite, al
+máximo de tasa y sin ritmo, lo vaciaría en horas.
+
+**El equilibrio.** Un límite bajo acota el daño de un coordinador malicioso, pero también
+detiene la L2 con tráfico legítimo: si las tarifas suben en toda la red, o hay mucho tráfico,
+los lotes honrados llegan al límite y la L2 espera hasta el día siguiente. Un límite alto nunca
+detiene la L2, pero deja vaciar el sobrante antes.
+
+El valor sale de corridas cortas (30 min, misma carga de ≈ 0,95 transacciones por segundo, nada
+más en la máquina), con el ritmo de antes y con un lote por bloque en reposo, y con un lote por
+bloque y dos subidas de tasa (de 2 a 7 y de 7 a 31 quanta/vB). La corrida con el ritmo de antes y
+las subidas de tasa no se usa: hay que repetirla.
+
+| | antes, reposo | 1 por bloque, reposo | 1 por bloque, tasa alta |
+|---|---|---|---|
+| tarifa por día | 1,30 QTIC | 0,43 QTIC | 4,09 QTIC |
+| tarifa por transacción | 1 577 quanta | 524 quanta | 4 930 quanta |
+| transacciones por lote (mediana) | 27 | 92 | 62 |
+| espera hasta entrar en un lote | 13 s | 46 s | 53 s |
+
+El tamaño del lote no cambia con el ritmo (mediana 20 478 vB, 40 854 con barridos), así que un
+lote por bloque reparte la misma tarifa entre más transacciones. Un coordinador honrado con un
+lote por bloque gasta como mucho 720 × 64 × 20 478 ≈ 9,4 QTIC al día si todos los lotes van al
+tope de tasa (§ 12) con el tamaño mediano: 12 QTIC queda por encima, con margen para algunos
+barridos. Si la tasa se queda en el tope todo un día y además hay muchos barridos, la L2 puede
+esperar unas horas; no se pierde nada.
+
+**Gasto neto.** Con la comisión de 1 000 quanta por transferencia, el sobrante crece en reposo
+con un lote por bloque (entra 1 000, sale 524 por transacción) y baja con tasas altas (sale
+≈ 4 930): con un coordinador honrado, el puente solo se sostiene solo si la tasa de la cadena
+base es baja. Para sostenerse con la tasa alta medida haría falta una comisión de unos
+5 000 quanta, y de unos 10 000 en el tope de 64; o una comisión que siga a la tasa. Es una
+propuesta: la comisión no cambia en este PR.
 
 ## Decisiones
 

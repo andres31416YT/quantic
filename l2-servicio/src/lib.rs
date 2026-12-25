@@ -149,7 +149,20 @@ struct L2Toml {
     puente_inicial: String,
     #[serde(default)]
     intervalo_lote_s: u64,
+    /// Lotes nuevos como mucho por cada punta de la cadena (un bloque nuevo o una
+    /// reorganización); 0, sin límite. Los reemplazos por tarifa no cuentan
+    /// (`docs/l2/federada.md` § 13).
+    #[serde(default = "lotes_por_bloque")]
+    lotes_por_bloque: u64,
 }
+
+fn lotes_por_bloque() -> u64 {
+    LOTES_POR_BLOQUE
+}
+
+/// Lotes nuevos por bloque por defecto: uno. Mientras espera, las transacciones se acumulan para
+/// el siguiente.
+pub const LOTES_POR_BLOQUE: u64 = 1;
 
 /// Un miembro separado en `[[l2.miembros]]`.
 #[derive(Deserialize)]
@@ -412,6 +425,9 @@ struct Interno {
     depositos: Vec<Deposito>,
     /// La punta de la cadena con la que se recalcularon las pendientes por última vez.
     punta: Option<String>,
+    /// La punta en la que se armó el último lote nuevo y el número del primer lote armado en
+    /// ella: para no pasar de `lotes_por_bloque` lotes nuevos por punta.
+    ritmo: Option<(String, u64)>,
 }
 
 /// El servicio.
@@ -422,6 +438,8 @@ pub struct Servicio {
     http: reqwest::Client,
     /// Firmas que hacen falta (`k`).
     k: usize,
+    /// Ver [`LOTES_POR_BLOQUE`]; 0, sin límite.
+    lotes_por_bloque: u64,
     interno: Mutex<Interno>,
     visitantes: Visitantes,
     turnos: Semaphore,
@@ -750,6 +768,25 @@ impl Servicio {
                 }
             }
         }
+        // Un lote nuevo como mucho cada `lotes_por_bloque` por punta: lo que llegue mientras
+        // tanto entra en el siguiente. Lo de arriba (reemplazos y propuestas guardadas) no
+        // espera.
+        if self.lotes_por_bloque > 0 {
+            let info = self.rpc.call("getblockchaininfo", vec![]).await?;
+            let punta = info["bestblockhash"]
+                .as_str()
+                .context("getblockchaininfo sin bestblockhash")?
+                .to_string();
+            let sig = i.puente.ultimo().map_or(0, |e| e.numero + 1);
+            match &i.ritmo {
+                Some((p, desde)) if *p == punta => {
+                    if sig.saturating_sub(*desde) >= self.lotes_por_bloque {
+                        return Ok(None);
+                    }
+                }
+                _ => i.ritmo = Some((punta, sig)),
+            }
+        }
         let tasa = self.tasa().await?;
         let h = self.hechos();
         let c_dep = i.puente.params().c_dep;
@@ -808,6 +845,10 @@ impl Servicio {
                 Err(PuenteError::Lote(LoteError::Tx(n, e))) if n < txs.len() => {
                     eprintln!("transacción {n} fuera del lote: {e}");
                     txs.remove(n);
+                    // Sin nada que meter, no se propone un lote vacío (§ 13).
+                    if txs.is_empty() && barrer.is_empty() {
+                        return Ok(None);
+                    }
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -1015,6 +1056,7 @@ impl Servicio {
         let k = usize::from(i.puente.params().k);
         let cuerpo = Arc::new(cuerpo);
         let mut validas = std::collections::BTreeMap::new();
+        let mut en_el_limite = 0;
         let mut quienes: Vec<usize> = (0..remotos.len()).collect();
         for ronda in 0..2 {
             let mut set = tokio::task::JoinSet::new();
@@ -1049,6 +1091,13 @@ impl Servicio {
                     }
                     Ok((409, v)) if v["falta_desde"].as_u64().is_some() && ronda == 0 => {
                         atrasados.push((j, v["falta_desde"].as_u64().unwrap_or(0)));
+                    }
+                    Ok((409, v)) if v["limite_gasto"] == true => {
+                        en_el_limite += 1;
+                        eprintln!(
+                            "AVISO: miembro {quien} llegó a su límite de gasto en tarifas: {}",
+                            v["error"]
+                        );
                     }
                     Ok((c, v)) => eprintln!("miembro {quien} no firma: {c} {v}"),
                     Err(e) => eprintln!("miembro {quien}: {e:#}"),
@@ -1108,6 +1157,13 @@ impl Servicio {
                     quienes.push(j);
                 }
             }
+        }
+        if validas.len() < k && en_el_limite > 0 {
+            eprintln!(
+                "AVISO: {en_el_limite} miembros están en su límite de gasto en tarifas \
+                 (docs/l2/federada.md § 13): la L2 espera a que salgan lotes de su ventana; las \
+                 transacciones siguen pendientes"
+            );
         }
         ensure!(
             validas.len() >= k,
@@ -1297,6 +1353,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         pendientes,
         depositos: disco.depositos()?,
         punta: None,
+        ritmo: None,
     };
     eprintln!(
         "{} lotes cargados, {} transacciones pendientes, {} depósitos por barrer",
@@ -1313,6 +1370,7 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
             .timeout(ESPERA_MIEMBRO)
             .build()?,
         k: usize::from(l2.k),
+        lotes_por_bloque: l2.lotes_por_bloque,
         interno: Mutex::new(interno),
         visitantes: Visitantes::new(&cfg.servidor),
         turnos: Semaphore::new(A_LA_VEZ),

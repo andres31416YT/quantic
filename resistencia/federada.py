@@ -379,15 +379,23 @@ class Federada(r.Prueba):
                 texto = f.read_text()
             except OSError:
                 continue
-            for l in texto.splitlines():
+            lineas = texto.splitlines()
+            if lineas and not texto.endswith("\n"):
+                lineas.pop()  # cola a medio escribir (SIGKILL): el miembro la descarta al abrir
+            for l in lineas:
                 c = l.split()
+                if not c:
+                    continue
                 # «v n huella hash tarifa» (y una suma al final, con la suma de comprobación);
-                # «n hash» (y una suma).
-                if len(c) in (5, 6) and c[0] == "v":
+                # «w n huella hash tarifa altura suma» (lo mismo, con la altura del límite de
+                # gasto, docs/l2/federada.md § 13); «n hash» (y una suma).
+                if (len(c) in (5, 6) and c[0] == "v") or (len(c) == 7 and c[0] == "w"):
                     por_numero.setdefault(int(c[1]), set()).add("h:" + c[2])
                     versiones += 1
                 elif len(c) in (2, 3):
                     por_numero.setdefault(int(c[0]), set()).add("t:" + c[1])
+                else:
+                    self.fallo(f"firmados.reg del miembro {i}: línea que no se reconoce: {l[:40]}")
         dobles = {n: len(s) for n, s in por_numero.items() if len(s) > 1}
         if dobles:
             self.fallo(f"lotes distintos firmados con el mismo número: {dobles}")
