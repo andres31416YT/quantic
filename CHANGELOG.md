@@ -626,6 +626,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Documentación de la L2 al día con main** (solo docs). En `architecture.md`, el coordinador,
+  los miembros y los espejos. En `audit-scope.md`, las pruebas de la L2 (servicio, miembros,
+  espejos), la mutación y la resistencia, como referencia de la segunda ronda. En
+  `pruebas-red.md`, una sección de resistencia, con `federada.py` y las dos corridas de 3 h.
 - **Prueba `leer_limitado_corta_aunque_no_se_diga_el_largo` sin carrera** (`l2-servicio`): su
   servidor falso contesta un pedido por conexión y la cierra sin decirlo, así que el cliente podía
   guardar la conexión y mandar el pedido siguiente por ella mientras se cerraba («Connection reset
