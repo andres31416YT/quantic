@@ -626,6 +626,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Prueba `leer_limitado_corta_aunque_no_se_diga_el_largo` sin carrera** (`l2-servicio`): su
+  servidor falso contesta un pedido por conexión y la cierra sin decirlo, así que el cliente podía
+  guardar la conexión y mandar el pedido siguiente por ella mientras se cerraba («Connection reset
+  by peer»; falló así en el macOS de #149). Ahora las dos respuestas del servidor falso llevan
+  `Connection: close`. No cambian el cliente, `leer_limitado` ni las comprobaciones.
 - **Prueba `enviar_de_punta_a_punta_y_rechazos` de la cartera web:** la salida del nodo ya no se
   descarta. Va a `nodo-salida.log`, y si el nodo no responde en los 60 s de siempre, el fallo dice
   si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Con esa salida se
