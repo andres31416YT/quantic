@@ -633,6 +633,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Documentación de la L2: la espera tras un reemplazo y las corridas con tasa alta** (solo
+  docs). En `docs/l2/federada.md` § 11, la espera del lote siguiente tras un reemplazo por tarifa
+  (21 bloques, unos 42 minutos con bloques de 120 s). En § 13, las dos corridas con tasa alta son
+  una sola muestra cada una y no se pueden comparar, porque solo una tuvo un reemplazo. Nuevo
+  diseño, sin código, con opciones para acortar esa espera
+  ([`docs/l2/espera-tras-reemplazo.md`](docs/l2/espera-tras-reemplazo.md)). En `miembro.rs`, el
+  comentario de `gasto_en_ventana` vuelve a su sitio.
 - **La L2 arranca sin cargar toda la historia** (`l2-servicio`): el coordinador, los miembros y
   los espejos leen y aplican sus lotes de a uno (`Disco::recorrer_lotes`), en vez de tenerlos
   todos en memoria a la vez. Las comprobaciones son las mismas: un lote dañado, uno que falta o

@@ -404,10 +404,13 @@ con `CONFIRMACIONES_MIN` (21) confirmaciones, más que `MAX_REORG`, así que no 
 una reorganización pueda quitar.
 
 **Después de un reemplazo, el lote `n + 1` espera a que el `n` sea firme.** Es decir, a que la
-versión de la cadena tenga más de `MAX_REORG` confirmaciones. Lo exigen el coordinador al
-proponer y cada miembro al firmar. Sin esta regla, un `n + 1` armado sobre una versión podría
-quedar sin valor si una reorganización confirma la otra. Los miembros que ya lo hubieran firmado
-no podrían firmar otro `n + 1`, y la L2 se detendría.
+versión de la cadena tenga más de `MAX_REORG` confirmaciones: 21 bloques desde que entra en uno,
+unos 42 minutos con bloques de 120 s (más lo que tarde en entrar). Mientras tanto no sale ningún
+lote y las transacciones se acumulan para el `n + 1`; no se pierde ninguna. Lo exigen el
+coordinador al proponer y cada miembro al firmar. Sin esta regla, un `n + 1` armado sobre una
+versión podría quedar sin valor si una reorganización confirma la otra. Los miembros que ya lo
+hubieran firmado no podrían firmar otro `n + 1`, y la L2 se detendría. Cómo acortar esa espera,
+en [`espera-tras-reemplazo.md`](espera-tras-reemplazo.md) (solo diseño).
 
 **Por qué no permite dos lotes distintos con el mismo número:**
 - Todas las versiones del `n` llevan el mismo lote de la L2 (misma huella, misma raíz) y gastan
@@ -568,14 +571,19 @@ tasa (de 2 a 7 y de 7 a 31 quanta/vB).
 | transacciones por lote (mediana) | 27 | 92 | 26 | 62 |
 | espera hasta entrar en un lote | 13 s | 46 s | 232 s | 53 s |
 
-En la corrida con el ritmo de antes y tasa alta, la segunda subida llegó con el lote 33 publicado a
-tasa 7 y sin entrar en un bloque. El coordinador pidió otra versión a 31 y, como manda § 11, no
-armó el lote 34 hasta que el 33 fue firme: unos 15 minutos sin lotes, en los que se juntaron unas
-850 transacciones que entraron todas en el 34. Esa espera explica la media de 232 s y que la tarifa
-por transacción quede por debajo de la de un lote por bloque. Sin el reemplazo, el ritmo de antes
-arma un lote en cuanto hay transacciones (65 en 30 min en reposo) y paga la tasa alta en cada uno.
-Las dos corridas con tasa alta terminaron con los 4 nodos en la misma punta, sin transacciones
-perdidas.
+**Las dos columnas con tasa alta no se pueden comparar entre sí.** Cada una es una sola corrida, y
+solo la del ritmo de antes tuvo un reemplazo por tarifa. La segunda subida llegó con el lote 33
+publicado a tasa 7, fuera de la mempool (la cadena de lotes sin confirmar ya pasaba el límite de
+ancestros) y sin entrar en un bloque. El coordinador pidió otra versión a 31 y, como manda § 11, no
+armó el lote 34 hasta que el 33 fue firme. La corrida terminó antes: al cierre se minaron los
+bloques que faltaban, y unas 850 transacciones entraron juntas en el 34 tras unos 15 minutos sin
+lotes. Con bloques de 120 s, esa espera habría sido de unos 42 minutos.
+
+Esa espera es la que da la media de 232 s y una tarifa por transacción más baja: un lote grande
+reparte su tarifa entre muchas transacciones. **Estas corridas no demuestran que un lote por
+bloque salga más caro que el ritmo de antes.** Para comparar los dos ritmos con tasa alta harían
+falta varias corridas de cada uno, con y sin reemplazo. Las dos terminaron con los 4 nodos en la
+misma punta y sin transacciones perdidas.
 
 El tamaño del lote no cambia con el ritmo (mediana 20 478 vB, 40 854 con barridos), así que un
 lote por bloque reparte la misma tarifa entre más transacciones. Un coordinador honrado con un
@@ -586,10 +594,10 @@ esperar unas horas; no se pierde nada.
 
 **Gasto neto.** Con la comisión de 1 000 quanta por transferencia, el sobrante crece en reposo
 con un lote por bloque (entra 1 000, sale 524 por transacción) y baja con tasas altas (sale
-≈ 4 930): con un coordinador honrado, el puente solo se sostiene solo si la tasa de la cadena
-base es baja. Para sostenerse con la tasa alta medida haría falta una comisión de unos
-5 000 quanta, y de unos 10 000 en el tope de 64; o una comisión que siga a la tasa. Es una
-propuesta: la comisión no cambia en este PR.
+≈ 4 930 en la única corrida de un lote por bloque con tasa alta): con un coordinador honrado, el
+puente solo se sostiene si la tasa de la cadena base es baja. Para sostenerse con la tasa alta
+medida haría falta una comisión de unos 5 000 quanta, y de unos 10 000 en el tope de 64; o una
+comisión que siga a la tasa. Es una propuesta: la comisión todavía no cambia.
 
 ## Decisiones
 

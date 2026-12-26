@@ -810,17 +810,6 @@ impl Firmados {
         Ok(())
     }
 
-    /// La tarifa total de los lotes firmados en los últimos `bloques` bloques del nodo del
-    /// miembro, con la altura `altura`, sin contar el lote `excepto`. Cada lote cuenta una vez,
-    /// con la tarifa mayor de sus versiones, se haya confirmado o no; sale de la ventana
-    /// `bloques` bloques después de firmar su última versión. Si una reorganización
-    /// baja la altura, quedan más lotes dentro: nunca menos.
-    ///
-    /// Todo sale del registro, que se sincroniza antes de firmar, y de su propio nodo: nada de
-    /// lo que diga el coordinador. Las líneas `v`, sin altura, se dan por firmadas a la altura
-    /// del lote siguiente que la tenga (se firman en orden), o dentro de la ventana si no hay
-    /// ninguno. Las de una sola transacción (el formato de antes de los reemplazos, también las
-    /// migradas, y los números dudosos) no tienen tarifa anotada y no cuentan.
     /// Los lotes con versiones sin altura (líneas `v`) después de la última línea `w`, y su
     /// tarifa: cuentan dentro de la ventana hasta que el miembro firme un lote con altura.
     fn sin_altura(&self) -> (usize, u128) {
@@ -865,6 +854,17 @@ impl Firmados {
         Ok(a)
     }
 
+    /// La tarifa total de los lotes firmados en los últimos `bloques` bloques del nodo del
+    /// miembro, con la altura `altura`, sin contar el lote `excepto`. Cada lote cuenta una vez,
+    /// con la tarifa mayor de sus versiones, se haya confirmado o no; sale de la ventana
+    /// `bloques` bloques después de firmar su última versión. Si una reorganización
+    /// baja la altura, quedan más lotes dentro: nunca menos.
+    ///
+    /// Todo sale del registro, que se sincroniza antes de firmar, y de su propio nodo: nada de
+    /// lo que diga el coordinador. Las líneas `v`, sin altura, se dan por firmadas a la altura
+    /// del lote siguiente que la tenga (se firman en orden), o dentro de la ventana si no hay
+    /// ninguno. Las de una sola transacción (el formato de antes de los reemplazos, también las
+    /// migradas, y los números dudosos) no tienen tarifa anotada y no cuentan.
     fn gasto_en_ventana(&self, altura: u64, bloques: u64, excepto: Option<u64>) -> u128 {
         let mut total = 0u128;
         let mut siguiente: Option<u64> = None;

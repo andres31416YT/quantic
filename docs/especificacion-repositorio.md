@@ -159,7 +159,7 @@ quantic/
 │   ├── especificacion-repositorio.md   # este documento
 │   ├── img/                     # diagramas de capas y hoja de ruta
 │   ├── adr/0001-rust … 0009-mineria-testnet.md
-│   ├── l2/ federada.md · servicio.md · diseno-encabezado-lote.md
+│   ├── l2/ federada.md · servicio.md · diseno-encabezado-lote.md · espera-tras-reemplazo.md
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
 ├── fuzz/                         # cargo-fuzz (Cargo.toml · fuzz_targets/)
