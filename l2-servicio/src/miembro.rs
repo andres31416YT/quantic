@@ -1267,16 +1267,20 @@ pub async fn servir_miembro(cfg: ConfigMiembro, rehacer_firmados: bool) -> anyho
     // Antes de abrir el disco, que crea archivos en la carpeta.
     let nueva = carpeta_nueva(&m.datos)?;
     let disco = Disco::abrir(&m.datos)?;
+    // De a uno, sin tenerlos todos en memoria; `anterior` es el puente antes del último.
     let mut anterior = None;
-    for p in disco.lotes()? {
-        anterior = Some(puente.clone());
+    disco.recorrer_lotes(|p, ultimo| {
+        if ultimo {
+            anterior = Some(puente.clone());
+        }
         puente.reaplicar(&p, &h).with_context(|| {
             format!(
                 "el lote {} guardado no se puede volver a aplicar",
                 p.lote.encabezado.numero
             )
         })?;
-    }
+        Ok(())
+    })?;
     let siguiente = puente.ultimo().map_or(0, |e| e.numero + 1);
     let firmados = Firmados::abrir(&m.datos, nueva, siguiente, rehacer_firmados)?;
     eprintln!(

@@ -68,6 +68,9 @@ pub const MAX_DEPOSITOS: usize = 100;
 pub const MAX_BARRIDOS_POR_LOTE: usize = 3;
 /// Cada cuántos segundos se mira si cambió la punta de la cadena.
 const PUNTA_CADA_S: u64 = 2;
+/// Al arrancar, cada cuántos lotes leídos se mira si el último ya es firme, para olvidarlo
+/// con los anteriores: así no quedan todos en memoria a la vez.
+const OLVIDAR_CADA: usize = 64;
 /// Peticiones atendidas a la vez; las demás reciben 503.
 const A_LA_VEZ: usize = 8;
 /// Tiempo máximo de una petición.
@@ -1266,17 +1269,33 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
     );
     let mut puente = Puente::nuevo(params, ChainParams::regtest(), (inicial, salida.value.0))?;
     let disco = Disco::abrir(&l2.datos)?;
-    let publicadas = disco.lotes()?;
+    // Los lotes se aplican de a uno, sin tenerlos todos en memoria. En `publicadas` quedan solo
+    // los que todavía se pueden deshacer, como después de `republicar`: cada `OLVIDAR_CADA`
+    // lotes, y en el último, si el último leído es firme, él y todos los anteriores salen (cada
+    // lote gasta la salida puente del anterior).
+    let mut publicadas = Vec::new();
     let mut anterior = None;
-    for p in &publicadas {
-        anterior = Some(puente.clone());
-        puente.reaplicar(p, &h).with_context(|| {
+    let cargados = disco.recorrer_lotes(|p, ultimo| {
+        if ultimo {
+            anterior = Some(puente.clone());
+        }
+        puente.reaplicar(&p, &h).with_context(|| {
             format!(
                 "el lote {} guardado no se puede volver a aplicar",
                 p.lote.encabezado.numero
             )
         })?;
-    }
+        publicadas.push(p);
+        if (ultimo || publicadas.len() >= OLVIDAR_CADA)
+            && publicadas.last().is_some_and(|u| {
+                h.confirmaciones(&quantic_crypto::ids::txid(&u.tx))
+                    .is_some_and(|c| c > MAX_REORG)
+            })
+        {
+            publicadas.clear();
+        }
+        Ok(())
+    })?;
     let (pendientes, fuera) = Pendientes::recalcular(puente.estado(), disco.pendientes()?);
     if fuera > 0 {
         eprintln!("{fuera} transacciones pendientes descartadas: ya no valen");
@@ -1299,7 +1318,8 @@ pub async fn servir(cfg: Config) -> anyhow::Result<()> {
         punta: None,
     };
     eprintln!(
-        "{} lotes cargados, {} transacciones pendientes, {} depósitos por barrer",
+        "{cargados} lotes cargados ({} sin ser firmes), {} transacciones pendientes, {} \
+         depósitos por barrer",
         interno.publicadas.len(),
         interno.pendientes.len(),
         interno.depositos.len()

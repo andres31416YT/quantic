@@ -505,14 +505,16 @@ pub async fn servir_espejo(cfg: ConfigEspejo) -> anyhow::Result<()> {
     );
     let mut puente = Puente::nuevo(params, ChainParams::regtest(), (inicial, salida.value.0))?;
     let disco = Disco::abrir(&e.datos)?;
-    for p in disco.lotes()? {
+    // De a uno, sin tenerlos todos en memoria.
+    disco.recorrer_lotes(|p, _| {
         puente.reaplicar(&p, &h).with_context(|| {
             format!(
                 "el lote {} guardado no se puede volver a aplicar",
                 p.lote.encabezado.numero
             )
         })?;
-    }
+        Ok(())
+    })?;
     eprintln!(
         "espejo: {} lotes cargados de su disco",
         puente.ultimo().map_or(0, |e| e.numero + 1)
