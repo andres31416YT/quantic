@@ -2017,7 +2017,13 @@ mod tests {
         s.on_ready(&c, a, &info(), ahora, t);
         s.on_ready(&c, b, &info(), ahora, t);
         let mut pedidos = getdata(&s.on_message(&mut c, a, headers(&blocks), ahora, t));
-        pedidos.extend(getdata(&s.on_message(&mut c, b, headers(&blocks), ahora, t)));
+        pedidos.extend(getdata(&s.on_message(
+            &mut c,
+            b,
+            headers(&blocks),
+            ahora,
+            t,
+        )));
         assert_eq!(pedidos.len(), 1, "{pedidos:?}");
         assert!(!s.ibd, "la prueba es fuera de IBD");
         let id = ids::block_id(&blocks[2].header);
@@ -2032,7 +2038,10 @@ mod tests {
         };
         let (quien, _) = pedidos[0];
         let acts = s.on_cmpct(&mut c, &Mempool::default(), quien, a_medias(), ahora);
-        assert!(matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(_))]), "{acts:?}");
+        assert!(
+            matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(_))]),
+            "{acts:?}"
+        );
         // No lo tiene (o no lo puede leer): el compacto a medias se olvida y el bloque se pide
         // de nuevo.
         let acts = s.on_message(
