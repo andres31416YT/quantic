@@ -138,8 +138,11 @@ const COMPACT_SERVE_DEPTH: u64 = 10;
 const NOTFOUND_RETRY_MIN: Duration = Duration::from_secs(2);
 /// Tope del plazo de [`NOTFOUND_RETRY_MIN`].
 const NOTFOUND_RETRY_MAX: Duration = Duration::from_secs(60);
-/// Bloques con `notfound` que se recuerdan por par: con más, se olvida el de plazo más cercano.
-const MAX_NOTFOUND_PER_PEER: usize = 256;
+/// Un `notfound` cuyo plazo venció hace más que esto sin que se le volviera a pedir el bloque a
+/// ese par (ya no hacía falta) se olvida. Uno con el plazo vigente no se olvida nunca: el
+/// registro de cada par tiene sitio para toda la ventana ([`SyncConfig::window`]), y con el
+/// registro lleno no se le piden bloques nuevos a ese par.
+const NOTFOUND_FORGET: Duration = Duration::from_secs(600);
 
 /// Contadores de bloques compactos recibidos.
 #[derive(Debug, Default)]
@@ -942,20 +945,10 @@ impl Sync {
     }
 
     /// Anota un `notfound` de `p` para el bloque `id` que se le había pedido: no se le vuelve a
-    /// pedir hasta pasado el plazo, que crece con cada `notfound` suyo de ese bloque.
+    /// pedir hasta pasado el plazo, que crece con cada `notfound` suyo de ese bloque. No borra
+    /// ninguna otra entrada: el sitio lo reserva [`Sync::request_blocks`] antes de pedir.
     fn note_notfound(p: &mut Peer, id: Hash48, now: Instant) {
         let veces = p.notfound.get(&id).map_or(0, |(_, n)| *n);
-        if !p.notfound.contains_key(&id) && p.notfound.len() >= MAX_NOTFOUND_PER_PEER {
-            // El de plazo más cercano: es el que menos se iba a esperar de todas formas.
-            if let Some(k) = p
-                .notfound
-                .iter()
-                .min_by_key(|(_, (t, _))| *t)
-                .map(|(k, _)| *k)
-            {
-                p.notfound.remove(&k);
-            }
-        }
         let espera = NOTFOUND_RETRY_MIN
             .saturating_mul(1u32 << veces.min(16))
             .min(NOTFOUND_RETRY_MAX);
@@ -974,11 +967,16 @@ impl Sync {
             .max(1);
         let budget = (self.cfg.max_inflight_bytes / est) as usize;
         let mut out = Vec::new();
-        // Los `notfound` de bloques que ya están no hacen falta.
+        // Los `notfound` de bloques que ya están (o que ya no se conocen) no hacen falta, ni los
+        // que vencieron hace rato sin que se volviera a pedir el bloque. Uno con el plazo
+        // vigente no se borra nunca.
         for p in self.peers.values_mut() {
-            p.notfound
-                .retain(|id, _| chain.entry(id).is_some_and(|e| !e.has(status::HAVE_DATA)));
+            p.notfound.retain(|id, (t, _)| {
+                chain.entry(id).is_some_and(|e| !e.has(status::HAVE_DATA))
+                    && now.saturating_duration_since(*t) <= NOTFOUND_FORGET
+            });
         }
+        let tope_nf = usize::try_from(self.cfg.window).unwrap_or(usize::MAX);
         let mut addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
         addrs.sort_by_key(|a| self.peers.get(a).map_or(0, |p| p.in_flight));
         for addr in addrs {
@@ -999,6 +997,17 @@ impl Sync {
             let Some(fork) = chain.index().find_fork(&tip.id, &best.id) else {
                 continue;
             };
+            // Sitio en su registro de `notfound` para los bloques que todavía no tiene anotados:
+            // cada uno que se le pida puede volver con `notfound`, igual que los que ya están en
+            // vuelo con él. Con el registro lleno, solo se le vuelven a pedir los anotados.
+            let en_vuelo_sin_nota = self
+                .flights
+                .iter()
+                .filter(|(id, f)| f.peer == addr && !peer.notfound.contains_key(*id))
+                .count();
+            let mut sitio = tope_nf
+                .saturating_sub(peer.notfound.len())
+                .saturating_sub(en_vuelo_sin_nota);
             let mut ids = Vec::new();
             for h in fork.height + 1..=best.height.min(max_h) {
                 if ids.len() >= free.min(room) {
@@ -1020,6 +1029,12 @@ impl Sync {
                 // A un nodo podado no se le piden bloques que ya pudo haber borrado.
                 if peer.limited && best.height.saturating_sub(h) >= MIN_BLOCKS_TO_KEEP {
                     continue;
+                }
+                if !peer.notfound.contains_key(&e.id) {
+                    if sitio == 0 {
+                        continue;
+                    }
+                    sitio -= 1;
                 }
                 ids.push(e.id);
             }
@@ -2296,14 +2311,81 @@ mod tests {
     }
 
     #[test]
-    fn notfound_recuerda_como_mucho_un_tope_de_bloques_por_par() {
-        let mut p = Peer::default();
+    fn con_el_registro_de_notfound_lleno_no_se_piden_bloques_nuevos_a_ese_par() {
+        // Ventana de 4: tras 4 notfound vigentes, al par no se le pide nada más, y ninguna de
+        // las 4 entradas se olvida mientras su plazo siga vigente.
+        let (_, blocks) = source(8);
+        let mut c = chain();
+        let cfg = SyncConfig {
+            window: 4,
+            ..SyncConfig::default()
+        };
+        let mut s = Sync::new(cfg);
         let t = Instant::now();
-        for i in 0..MAX_NOTFOUND_PER_PEER + 10 {
-            let mut h = [0u8; 48];
-            h[..8].copy_from_slice(&(i as u64).to_le_bytes());
-            Sync::note_notfound(&mut p, Hash48(h), t + Duration::from_secs(i as u64));
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), NOW, t);
+        let acts = s.on_message(&mut c, a, headers(&blocks), NOW, t);
+        let pedidos: Vec<Hash48> = getdata(&acts).into_iter().flat_map(|(_, v)| v).collect();
+        assert_eq!(pedidos.len(), 4, "{acts:?}");
+        let nf = pedidos.iter().map(|id| (InvKind::Block, *id)).collect();
+        let acts = s.on_message(&mut c, a, Message::NotFound(nf), NOW, t);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        assert_eq!(s.peers[&a].notfound.len(), 4);
+        let casi = t + NOTFOUND_RETRY_MIN - Duration::from_millis(1);
+        assert!(getdata(&s.tick(&c, casi)).is_empty());
+        assert!(
+            pedidos
+                .iter()
+                .all(|id| s.peers[&a].notfound.contains_key(id))
+        );
+        // Al vencer el plazo se le vuelven a pedir esos mismos, no otros.
+        let mas: Vec<Hash48> = getdata(&s.tick(&c, t + NOTFOUND_RETRY_MIN))
+            .into_iter()
+            .flat_map(|(_, v)| v)
+            .collect();
+        assert_eq!(mas.len(), 4);
+        assert!(mas.iter().all(|id| pedidos.contains(id)));
+    }
+
+    #[test]
+    fn con_mas_bloques_que_la_ventana_y_el_reloj_parado_cada_bloque_se_pide_una_vez() {
+        // Un solo par, que responde notfound a todo, y más bloques que la ventana (1024): con el
+        // reloj parado ninguna espera vence, así que ningún bloque se debe pedir dos veces.
+        let (_, blocks) = source(1_100);
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), NOW, t);
+        let mut acts = s.on_message(&mut c, a, headers(&blocks), NOW, t);
+        let mut veces: HashMap<Hash48, u32> = HashMap::new();
+        let mut vueltas = 0;
+        loop {
+            sin_castigo(&acts);
+            let pedidos: Vec<Hash48> = getdata(&acts).into_iter().flat_map(|(_, v)| v).collect();
+            if pedidos.is_empty() {
+                acts = s.tick(&c, t);
+                if getdata(&acts).is_empty() {
+                    break;
+                }
+                continue;
+            }
+            for id in &pedidos {
+                *veces.entry(*id).or_default() += 1;
+            }
+            vueltas += 1;
+            assert!(
+                vueltas < 1_000,
+                "no termina: {} pedidos",
+                veces.values().sum::<u32>()
+            );
+            let nf = pedidos.into_iter().map(|id| (InvKind::Block, id)).collect();
+            acts = s.on_message(&mut c, a, Message::NotFound(nf), NOW, t);
         }
-        assert_eq!(p.notfound.len(), MAX_NOTFOUND_PER_PEER);
+        let repetidos = veces.values().filter(|&&n| n > 1).count();
+        assert_eq!(repetidos, 0, "{repetidos} bloques pedidos más de una vez");
+        assert_eq!(veces.len(), 1_024, "toda la ventana, una vez");
+        // Lo anotado no pasa de la ventana.
+        assert!(s.peers[&a].notfound.len() <= 1_024);
     }
 }
