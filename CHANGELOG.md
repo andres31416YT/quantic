@@ -826,6 +826,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
     compacto del mismo bloque que mandara otro par.
 
   No cambian el consenso, las firmas ni el formato de los mensajes.
+- **Tras un `notfound` de un bloque, se le volvía a pedir enseguida al mismo par**
+  (`quantic-node`, sincronización). El par quedaba con cupo libre y, como los pares se recorren
+  de menos a más ocupado, el mismo bloque le volvía a tocar en la misma vuelta, sin espera ni
+  tope. Ahora, después de un `notfound`, ese par no recibe ese bloque durante un plazo de 2 s, que
+  se dobla con cada `notfound` suyo del mismo bloque hasta un tope de 60 s. Si otro par lo tiene,
+  lo recibe en la misma vuelta. El par no recibe ningún castigo, porque un par honesto puede no
+  tener todavía el bloque o haberlo borrado. Se recuerdan como mucho 256 bloques por par, y se olvidan cuando
+  el bloque ya está. No cambian el consenso, las firmas ni el formato de los mensajes.
 - **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
   cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
   miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una

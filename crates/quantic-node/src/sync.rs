@@ -131,6 +131,15 @@ const MAX_ANNOUNCE_HEADERS: usize = 8;
 const COMPACT_AHEAD: u64 = 2;
 /// Profundidad máxima de un bloque que se sirve compacto o con `getblocktxn`.
 const COMPACT_SERVE_DEPTH: u64 = 10;
+/// Tras un `notfound` de un bloque, no se le vuelve a pedir ese bloque al mismo par antes de
+/// este plazo; se dobla con cada `notfound` suyo del mismo bloque, hasta
+/// [`NOTFOUND_RETRY_MAX`]. Mientras tanto, otro par que lo tenga lo recibe enseguida. No es
+/// un castigo: un par honesto puede no tener todavía el bloque o haberlo borrado.
+const NOTFOUND_RETRY_MIN: Duration = Duration::from_secs(2);
+/// Tope del plazo de [`NOTFOUND_RETRY_MIN`].
+const NOTFOUND_RETRY_MAX: Duration = Duration::from_secs(60);
+/// Bloques con `notfound` que se recuerdan por par: con más, se olvida el de plazo más cercano.
+const MAX_NOTFOUND_PER_PEER: usize = 256;
 
 /// Contadores de bloques compactos recibidos.
 #[derive(Debug, Default)]
@@ -167,6 +176,9 @@ struct Peer {
     /// Nodo podado (`NODE_NETWORK_LIMITED` sin `NODE_NETWORK`): solo tiene los últimos
     /// [`MIN_BLOCKS_TO_KEEP`] bloques.
     limited: bool,
+    /// Bloques que nos respondió con `notfound`: desde cuándo se le pueden volver a pedir y
+    /// cuántas veces lo respondió ([`NOTFOUND_RETRY_MIN`]).
+    notfound: HashMap<Hash48, (Instant, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -363,6 +375,7 @@ impl Sync {
                         self.flights.remove(&id);
                         if let Some(p) = self.peers.get_mut(&addr) {
                             p.in_flight = p.in_flight.saturating_sub(1);
+                            Self::note_notfound(p, id, now);
                         }
                     }
                     // Su compacto a medias tampoco sirve ya: si quedara, el compacto del mismo
@@ -928,6 +941,28 @@ impl Sync {
         out
     }
 
+    /// Anota un `notfound` de `p` para el bloque `id` que se le había pedido: no se le vuelve a
+    /// pedir hasta pasado el plazo, que crece con cada `notfound` suyo de ese bloque.
+    fn note_notfound(p: &mut Peer, id: Hash48, now: Instant) {
+        let veces = p.notfound.get(&id).map_or(0, |(_, n)| *n);
+        if !p.notfound.contains_key(&id) && p.notfound.len() >= MAX_NOTFOUND_PER_PEER {
+            // El de plazo más cercano: es el que menos se iba a esperar de todas formas.
+            if let Some(k) = p
+                .notfound
+                .iter()
+                .min_by_key(|(_, (t, _))| *t)
+                .map(|(k, _)| *k)
+            {
+                p.notfound.remove(&k);
+            }
+        }
+        let espera = NOTFOUND_RETRY_MIN
+            .saturating_mul(1u32 << veces.min(16))
+            .min(NOTFOUND_RETRY_MAX);
+        p.notfound
+            .insert(id, (now + espera, veces.saturating_add(1)));
+    }
+
     /// Pide bloques a los pares con cupo, dentro de la ventana.
     fn request_blocks(&mut self, chain: &Chain, now: Instant) -> Vec<Action> {
         let Some(tip) = chain.tip() else {
@@ -939,6 +974,11 @@ impl Sync {
             .max(1);
         let budget = (self.cfg.max_inflight_bytes / est) as usize;
         let mut out = Vec::new();
+        // Los `notfound` de bloques que ya están no hacen falta.
+        for p in self.peers.values_mut() {
+            p.notfound
+                .retain(|id, _| chain.entry(id).is_some_and(|e| !e.has(status::HAVE_DATA)));
+        }
         let mut addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
         addrs.sort_by_key(|a| self.peers.get(a).map_or(0, |p| p.in_flight));
         for addr in addrs {
@@ -971,6 +1011,10 @@ impl Sync {
                     break;
                 }
                 if e.has(status::HAVE_DATA) || self.flights.contains_key(&e.id) {
+                    continue;
+                }
+                // Nos respondió `notfound` hace poco: lo pide otro par, o este más tarde.
+                if peer.notfound.get(&e.id).is_some_and(|(t, _)| now < *t) {
                     continue;
                 }
                 // A un nodo podado no se le piden bloques que ya pudo haber borrado.
@@ -2107,5 +2151,159 @@ mod tests {
             acts.iter()
                 .any(|a| matches!(a, Action::Send(_, Message::Headers(v)) if v.len() == 20))
         );
+    }
+
+    /// Dos de tres bloques ya en la cadena y los pares listos con los encabezados de los tres:
+    /// el tercero queda pedido a uno de ellos.
+    fn falta_uno(pares: &[SocketAddr]) -> (Chain, Vec<Block>, Sync, Instant, SocketAddr) {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let mut pedidos = Vec::new();
+        for &a in pares {
+            s.on_ready(&c, a, &info(), ahora, t);
+            pedidos.extend(getdata(&s.on_message(
+                &mut c,
+                a,
+                headers(&blocks),
+                ahora,
+                t,
+            )));
+        }
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        (c, blocks, s, t, pedidos[0].0)
+    }
+
+    fn sin_castigo(acts: &[Action]) {
+        assert!(
+            acts.iter()
+                .all(|a| !matches!(a, Action::Punish(..) | Action::Disconnect(..))),
+            "{acts:?}"
+        );
+    }
+
+    #[test]
+    fn notfound_lo_pide_enseguida_a_otro_par_y_no_al_mismo() {
+        let (mut c, blocks, mut s, t, quien) = falta_uno(&[addr(1), addr(2)]);
+        let id = ids::block_id(&blocks[2].header);
+        let acts = s.on_message(
+            &mut c,
+            quien,
+            Message::NotFound(vec![(InvKind::Block, id)]),
+            T0 + 10,
+            t,
+        );
+        sin_castigo(&acts);
+        let otra = getdata(&acts);
+        assert_eq!(otra.len(), 1, "{acts:?}");
+        let (otro, ref pedido) = otra[0];
+        assert_ne!(otro, quien, "no se le vuelve a pedir al que no lo tiene");
+        assert_eq!(pedido, &vec![id]);
+        // Llega del otro par, sin esperar.
+        s.on_message(
+            &mut c,
+            otro,
+            Message::Block(Box::new(blocks[2].clone())),
+            T0 + 10,
+            t,
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+        // Y lo anotado del primero ya no hace falta.
+        s.tick(&c, t);
+        assert!(s.peers[&quien].notfound.is_empty());
+    }
+
+    #[test]
+    fn con_un_solo_par_notfound_se_reintenta_despues_con_espera_creciente() {
+        let (mut c, blocks, mut s, t, a) = falta_uno(&[addr(1)]);
+        let id = ids::block_id(&blocks[2].header);
+        let nf = || Message::NotFound(vec![(InvKind::Block, id)]);
+        // Primer notfound: no se vuelve a pedir enseguida ni antes de 2 s.
+        let acts = s.on_message(&mut c, a, nf(), T0 + 10, t);
+        sin_castigo(&acts);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        let acts = s.tick(&c, t + Duration::from_millis(1_999));
+        sin_castigo(&acts);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        // A los 2 s, sí.
+        let t1 = t + NOTFOUND_RETRY_MIN;
+        let acts = s.tick(&c, t1);
+        assert_eq!(getdata(&acts), vec![(a, vec![id])]);
+        // Segundo notfound: ahora espera el doble.
+        let acts = s.on_message(&mut c, a, nf(), T0 + 10, t1);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        assert!(getdata(&s.tick(&c, t1 + Duration::from_millis(3_999))).is_empty());
+        let t2 = t1 + 2 * NOTFOUND_RETRY_MIN;
+        assert_eq!(getdata(&s.tick(&c, t2)), vec![(a, vec![id])]);
+        // Si al final lo tiene, se acepta.
+        s.on_message(
+            &mut c,
+            a,
+            Message::Block(Box::new(blocks[2].clone())),
+            T0 + 10,
+            t2,
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+    }
+
+    #[test]
+    fn un_par_que_siempre_responde_notfound_no_provoca_un_bucle() {
+        let (mut c, blocks, mut s, t, a) = falta_uno(&[addr(1)]);
+        let id = ids::block_id(&blocks[2].header);
+        let mut ahora = t;
+        let mut pedidos = 1;
+        let mut esperas = Vec::new();
+        // Un minuto de cada vez durante media hora: cada respuesta dobla la espera, hasta el
+        // tope; nunca se pide otra vez en la misma vuelta del notfound.
+        let mut desde = ahora;
+        for _ in 0..30 * 60 {
+            let acts = s.on_message(
+                &mut c,
+                a,
+                Message::NotFound(vec![(InvKind::Block, id)]),
+                T0 + 10,
+                ahora,
+            );
+            sin_castigo(&acts);
+            assert!(getdata(&acts).is_empty(), "{acts:?}");
+            // Se avanza de a 1 s hasta que se vuelve a pedir.
+            loop {
+                ahora += Duration::from_secs(1);
+                let acts = s.tick(&c, ahora);
+                sin_castigo(&acts);
+                if !getdata(&acts).is_empty() {
+                    break;
+                }
+                assert!(ahora.duration_since(desde) <= NOTFOUND_RETRY_MAX);
+            }
+            esperas.push(ahora.duration_since(desde).as_secs());
+            desde = ahora;
+            pedidos += 1;
+            if ahora.duration_since(t) > Duration::from_secs(30 * 60) {
+                break;
+            }
+        }
+        assert_eq!(&esperas[..6], &[2, 4, 8, 16, 32, 60], "{esperas:?}");
+        assert!(esperas[6..].iter().all(|&e| e == 60), "{esperas:?}");
+        // En media hora, unos 35 pedidos y no miles.
+        assert!(pedidos < 40, "{pedidos}");
+        assert_eq!(c.tip().map(|e| e.height), Some(2));
+    }
+
+    #[test]
+    fn notfound_recuerda_como_mucho_un_tope_de_bloques_por_par() {
+        let mut p = Peer::default();
+        let t = Instant::now();
+        for i in 0..MAX_NOTFOUND_PER_PEER + 10 {
+            let mut h = [0u8; 48];
+            h[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            Sync::note_notfound(&mut p, Hash48(h), t + Duration::from_secs(i as u64));
+        }
+        assert_eq!(p.notfound.len(), MAX_NOTFOUND_PER_PEER);
     }
 }
