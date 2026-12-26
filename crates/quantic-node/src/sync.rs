@@ -365,6 +365,11 @@ impl Sync {
                             p.in_flight = p.in_flight.saturating_sub(1);
                         }
                     }
+                    // Su compacto a medias tampoco sirve ya: si quedara, el compacto del mismo
+                    // bloque que mande otro par se ignoraría.
+                    if k != InvKind::Tx && self.partials.get(&id).is_some_and(|(a, _)| *a == addr) {
+                        self.partials.remove(&id);
+                    }
                 }
                 Vec::new()
             }
@@ -435,18 +440,35 @@ impl Sync {
         out
     }
 
-    /// `getblocktxn`: solo para bloques a ≤ 10 de la punta; índices fuera del bloque cortan.
+    /// `getblocktxn`: las transacciones pedidas de un bloque a ≤ 10 de la punta; índices fuera
+    /// del bloque cortan. De uno más hondo, el bloque completo: se pudo servir compacto justo
+    /// antes de que la punta avanzara, y sin respuesta el que lo pidió se quedaba esperando todo
+    /// el plazo del vuelo (como Bitcoin Core con `MAX_BLOCKTXN_DEPTH`). Si no se tiene el bloque
+    /// o no se puede leer, `notfound`: así el otro lo pide a otro par en vez de esperar.
     fn serve_blocktxn(&self, chain: &Chain, addr: SocketAddr, g: &GetBlockTxn) -> Vec<Action> {
         let tip_h = chain.tip().map_or(0, |t| t.height);
-        let recent = chain
-            .entry(&g.block)
-            .is_some_and(|e| tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH);
-        if !recent {
-            return Vec::new();
-        }
-        let Ok(Some(b)) = chain.block(&g.block) else {
-            return Vec::new();
+        let no_esta = || {
+            vec![Action::Send(
+                addr,
+                Message::NotFound(vec![(InvKind::Block, g.block)]),
+            )]
         };
+        let Some(e) = chain.entry(&g.block) else {
+            return no_esta();
+        };
+        let recent = tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH;
+        let Ok(Some(b)) = chain.block(&g.block) else {
+            return no_esta();
+        };
+        if g.indexes.iter().any(|i| *i as usize >= b.txs.len()) {
+            return vec![Action::Disconnect(
+                addr,
+                "getblocktxn fuera del bloque".into(),
+            )];
+        }
+        if !recent {
+            return vec![Action::Send(addr, Message::Block(Box::new(b)))];
+        }
         let mut txs = Vec::with_capacity(g.indexes.len());
         for i in &g.indexes {
             match b.txs.get(*i as usize) {
@@ -855,6 +877,11 @@ impl Sync {
         let requested = self.flights.get(&id).is_some_and(|f| f.peer == addr);
         if requested {
             self.flights.remove(&id);
+            // Si estaba a medias como compacto (el par mandó el bloque completo en vez de las
+            // transacciones que faltaban), ya no hace falta.
+            if self.partials.get(&id).is_some_and(|(a, _)| *a == addr) {
+                self.partials.remove(&id);
+            }
             if let Some(p) = self.peers.get_mut(&addr) {
                 p.in_flight = p.in_flight.saturating_sub(1);
             }
@@ -1886,12 +1913,154 @@ mod tests {
         assert!(matches!(&acts[0], Action::Send(_, Message::BlockTxn(bt)) if bt.txs.len() == 1));
         let acts = s.on_message(&mut src, addr(1), ask(vec![0, 1]), NOW, t);
         assert!(matches!(&acts[0], Action::Disconnect(..)));
-        // De un bloque viejo no se sirve.
+        // De un bloque viejo, el bloque completo.
         let old = Message::GetBlockTxn(GetBlockTxn {
             block: id(&blocks[4]),
             indexes: vec![0],
         });
-        assert!(s.on_message(&mut src, addr(1), old, NOW, t).is_empty());
+        let acts = s.on_message(&mut src, addr(1), old, NOW, t);
+        assert!(matches!(&acts[0], Action::Send(_, Message::Block(b)) if **b == blocks[4]));
+    }
+
+    #[test]
+    fn getblocktxn_de_un_bloque_que_dejo_de_ser_reciente_recibe_el_bloque_completo() {
+        // Se sirvió compacto y la punta avanzó más de 10 antes del getblocktxn (una ráfaga):
+        // sin respuesta, el que pidió esperaba todo el plazo del vuelo.
+        let (mut src, blocks) = source(20);
+        let t = Instant::now();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&src, addr(1), &info(), NOW, t);
+        let ask = |indexes: Vec<u32>| {
+            Message::GetBlockTxn(GetBlockTxn {
+                block: ids::block_id(&blocks[4].header),
+                indexes,
+            })
+        };
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0]), NOW, t);
+        assert!(
+            matches!(&acts[..], [Action::Send(a, Message::Block(b))] if *a == addr(1) && **b == blocks[4]),
+            "{acts:?}"
+        );
+        // Los índices se siguen comprobando: fuera del bloque, corta.
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0, 1]), NOW, t);
+        assert!(matches!(&acts[..], [Action::Disconnect(..)]), "{acts:?}");
+        // Un bloque que no tiene: notfound, para que el otro lo pida a otro par.
+        let nada = Message::GetBlockTxn(GetBlockTxn {
+            block: Hash48([7; 48]),
+            indexes: vec![0],
+        });
+        let acts = s.on_message(&mut src, addr(1), nada, NOW, t);
+        assert!(
+            matches!(&acts[..], [Action::Send(a, Message::NotFound(v))]
+                if *a == addr(1) && *v == vec![(InvKind::Block, Hash48([7; 48]))]),
+            "{acts:?}"
+        );
+    }
+
+    #[test]
+    fn compacto_a_medias_se_completa_con_el_bloque_entero() {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), ahora, t);
+        let pedidos = getdata(&s.on_message(&mut c, a, headers(&blocks), ahora, t));
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        assert!(!s.ibd, "la prueba es fuera de IBD");
+        // Un compacto al que le falta la coinbase (como si no estuviera en la mempool).
+        let id = ids::block_id(&blocks[2].header);
+        let mut cb = crate::compact::build(&blocks[2], 7);
+        let key = quantic_p2p::compact::ShortIdKey::new(&blocks[2].header, 7);
+        cb.prefilled.clear();
+        cb.short_ids
+            .insert(0, key.short_id(&ids::wtxid(&blocks[2].txs[0])));
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), a, cb, ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(g))] if g.block == id && g.indexes == vec![0]),
+            "{acts:?}"
+        );
+        assert_eq!(s.partials.len(), 1);
+        // El par manda el bloque completo (ya no era reciente): se conecta y el compacto a
+        // medias se olvida.
+        let acts = s.on_message(
+            &mut c,
+            a,
+            Message::Block(Box::new(blocks[2].clone())),
+            ahora,
+            t,
+        );
+        assert!(
+            acts.iter()
+                .all(|x| !matches!(x, Action::Punish(..) | Action::Disconnect(..))),
+            "{acts:?}"
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+        assert!(s.partials.is_empty());
+    }
+
+    #[test]
+    fn notfound_borra_el_compacto_a_medias_y_se_acepta_el_de_otro_par() {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let (a, b) = (addr(1), addr(2));
+        s.on_ready(&c, a, &info(), ahora, t);
+        s.on_ready(&c, b, &info(), ahora, t);
+        let mut pedidos = getdata(&s.on_message(&mut c, a, headers(&blocks), ahora, t));
+        pedidos.extend(getdata(&s.on_message(
+            &mut c,
+            b,
+            headers(&blocks),
+            ahora,
+            t,
+        )));
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        assert!(!s.ibd, "la prueba es fuera de IBD");
+        let id = ids::block_id(&blocks[2].header);
+        // Un compacto al que le falta la coinbase (como si no estuviera en la mempool).
+        let a_medias = || {
+            let mut cb = crate::compact::build(&blocks[2], 7);
+            let key = quantic_p2p::compact::ShortIdKey::new(&blocks[2].header, 7);
+            cb.prefilled.clear();
+            cb.short_ids
+                .insert(0, key.short_id(&ids::wtxid(&blocks[2].txs[0])));
+            cb
+        };
+        let (quien, _) = pedidos[0];
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), quien, a_medias(), ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(_))]),
+            "{acts:?}"
+        );
+        // No lo tiene (o no lo puede leer): el compacto a medias se olvida y el bloque se pide
+        // de nuevo.
+        let acts = s.on_message(
+            &mut c,
+            quien,
+            Message::NotFound(vec![(InvKind::Block, id)]),
+            ahora,
+            t,
+        );
+        assert!(s.partials.is_empty());
+        let otra = getdata(&acts);
+        assert_eq!(otra.len(), 1, "{acts:?}");
+        // El compacto del par al que se le pidió ahora no se ignora.
+        let (nuevo, _) = otra[0];
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), nuevo, a_medias(), ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(x, Message::GetBlockTxn(g))] if *x == nuevo && g.block == id),
+            "{acts:?}"
+        );
     }
 
     #[test]
