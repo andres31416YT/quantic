@@ -807,6 +807,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Un `getblocktxn` sin respuesta dejaba a un nodo esperando un bloque hasta 3 minutos**
+  (`quantic-node`, sincronización). Un nodo que había servido un bloque compacto no respondía
+  al `getblocktxn` de ese bloque si su punta había avanzado más de 10 bloques mientras tanto, o
+  si ya no tenía el bloque. El que lo pidió esperaba todo el plazo del vuelo y después cortaba al
+  par. Ahora:
+  - de un bloque que ya no es reciente se responde con el bloque completo, como Bitcoin Core
+    (los índices se siguen comprobando antes);
+  - de uno que no se tiene o no se puede leer, con `notfound`;
+  - el compacto a medias se borra al llegar el bloque completo de ese par o su `notfound`. Antes
+    quedaba en memoria hasta que el par se desconectaba, y mientras tanto se ignoraba el
+    compacto del mismo bloque que mandara otro par.
+
+  No cambian el consenso, las firmas ni el formato de los mensajes.
 - **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
   cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
   miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
