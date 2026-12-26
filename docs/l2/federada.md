@@ -558,16 +558,24 @@ los lotes honrados llegan al límite y la L2 espera hasta el día siguiente. Un 
 detiene la L2, pero deja vaciar el sobrante antes.
 
 El valor sale de corridas cortas (30 min, misma carga de ≈ 0,95 transacciones por segundo, nada
-más en la máquina), con el ritmo de antes y con un lote por bloque en reposo, y con un lote por
-bloque y dos subidas de tasa (de 2 a 7 y de 7 a 31 quanta/vB). La corrida con el ritmo de antes y
-las subidas de tasa no se usa: hay que repetirla.
+más en la máquina), con el ritmo de antes y con un lote por bloque, en reposo y con dos subidas de
+tasa (de 2 a 7 y de 7 a 31 quanta/vB).
 
-| | antes, reposo | 1 por bloque, reposo | 1 por bloque, tasa alta |
-|---|---|---|---|
-| tarifa por día | 1,30 QTIC | 0,43 QTIC | 4,09 QTIC |
-| tarifa por transacción | 1 577 quanta | 524 quanta | 4 930 quanta |
-| transacciones por lote (mediana) | 27 | 92 | 62 |
-| espera hasta entrar en un lote | 13 s | 46 s | 53 s |
+| | antes, reposo | 1 por bloque, reposo | antes, tasa alta | 1 por bloque, tasa alta |
+|---|---|---|---|---|
+| tarifa por día | 1,30 QTIC | 0,43 QTIC | 2,73 QTIC | 4,09 QTIC |
+| tarifa por transacción | 1 577 quanta | 524 quanta | 3 319 quanta | 4 930 quanta |
+| transacciones por lote (mediana) | 27 | 92 | 26 | 62 |
+| espera hasta entrar en un lote | 13 s | 46 s | 232 s | 53 s |
+
+En la corrida con el ritmo de antes y tasa alta, la segunda subida llegó con el lote 33 publicado a
+tasa 7 y sin entrar en un bloque. El coordinador pidió otra versión a 31 y, como manda § 11, no
+armó el lote 34 hasta que el 33 fue firme: unos 15 minutos sin lotes, en los que se juntaron unas
+850 transacciones que entraron todas en el 34. Esa espera explica la media de 232 s y que la tarifa
+por transacción quede por debajo de la de un lote por bloque. Sin el reemplazo, el ritmo de antes
+arma un lote en cuanto hay transacciones (65 en 30 min en reposo) y paga la tasa alta en cada uno.
+Las dos corridas con tasa alta terminaron con los 4 nodos en la misma punta, sin transacciones
+perdidas.
 
 El tamaño del lote no cambia con el ritmo (mediana 20 478 vB, 40 854 con barridos), así que un
 lote por bloque reparte la misma tarifa entre más transacciones. Un coordinador honrado con un
