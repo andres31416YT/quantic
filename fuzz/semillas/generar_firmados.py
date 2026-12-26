@@ -5,6 +5,7 @@ Cada semilla es: un byte (el número siguiente al último verificado) y el regis
 se calculan aquí con hashlib, aparte del código que se prueba:
   simple:  sha3_384("QTC-L2-FIRMADOS-MARCA-v1"   ‖ anterior ‖ n(le64) ‖ hash)[:16]
   versión: sha3_384("QTC-L2-FIRMADOS-VERSION-v1" ‖ anterior ‖ n(le64) ‖ huella ‖ tx ‖ tarifa(le64))[:16]
+  firmada: sha3_384("QTC-L2-FIRMADOS-VERSION-v2" ‖ anterior ‖ n ‖ huella ‖ tx ‖ tarifa ‖ altura(le64))[:16]
 Uso: semillas_firmados.py <carpeta>
 """
 import hashlib
@@ -35,6 +36,13 @@ class Registro:
         self.anterior = s
         return self
 
+    def firmada(self, n: int, huella: bytes, tx: bytes, tarifa: int, altura: int):
+        s = hashlib.sha3_384(b"QTC-L2-FIRMADOS-VERSION-v2" + self.anterior + struct.pack("<Q", n)
+                             + huella + tx + struct.pack("<Q", tarifa) + struct.pack("<Q", altura)).digest()[:16]
+        self.texto += f"w {n} {huella.hex()} {tx.hex()} {tarifa} {altura} {s.hex()}\n"
+        self.anterior = s
+        return self
+
 
 def semillas():
     yield "vacio", 0, ""
@@ -54,6 +62,11 @@ def semillas():
     yield "cola_cortada", 2, t + "2 " + h(9).hex()[:40]
     yield "cola_v_cortada", 2, t + "v 2 " + h(9).hex()
     yield "tarifa_grande", 1, Registro().version(0, h(70), h(71), 2**64 - 2).texto
+    yield "con_altura", 3, (Registro().version(0, h(80), h(81), 100)
+                            .firmada(1, h(82), h(83), 200, 500).firmada(1, h(82), h(84), 300, 501)
+                            .firmada(2, h(85), h(86), 50, 900).texto)
+    t = Registro().firmada(0, h(90), h(91), 7, 10).texto
+    yield "cola_w_cortada", 1, t + "w 1 " + h(9).hex() + " " + h(8).hex() + " 5 1"
 
 
 def main():

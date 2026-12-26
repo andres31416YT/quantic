@@ -136,14 +136,20 @@ mismo verificó) y su nodo:
 - arma él mismo la transacción de lote, con retiros, sobrante y solvencia;
 - firma solo si esa transacción es **byte a byte** la que le mandaron, el número es el siguiente
   al último que verificó y la tasa está entre la mínima de su nodo y la mayor entre el doble de
-  esa mínima y `tasa_tope` (64 quanta/vB por defecto; [federada.md § 12](federada.md)).
+  esa mínima y `tasa_tope` (64 quanta/vB por defecto; [federada.md § 12](federada.md));
+- no firma un lote sin transacciones ni depósitos que barrer, ni uno con el que la tarifa de los
+  lotes que firmó en los últimos `ventana_gasto` bloques de su nodo (720) pasaría de
+  `limite_tarifas` ([federada.md § 13](federada.md)). Entonces responde `409` con
+  `"limite_gasto": true`, y el coordinador lo avisa y espera: nada se pierde.
 
 Nunca firma dos lotes distintos con el mismo número. Anota cada firma en `firmados.reg` y la
 sincroniza antes de darla, así que tampoco lo hace después de reiniciarse.
 
 Cada línea es `n hash suma` (una firma de una sola transacción, o un número dudoso) o
-`v n huella hash tarifa suma` (una versión de un lote, con el reemplazo por tarifa de
-`docs/l2/federada.md` § 11). La suma son 16 bytes de SHA3-384 etiquetado sobre todos los campos,
+`w n huella hash tarifa altura suma` (una versión de un lote, con el reemplazo por tarifa de
+`docs/l2/federada.md` § 11, y la altura de su nodo al firmarla, para el límite de gasto de § 13).
+Las líneas `v n huella hash tarifa suma`, sin la altura, las escribía la versión anterior y se
+siguen leyendo. La suma son 16 bytes de SHA3-384 etiquetado sobre todos los campos,
 el número incluido, y la suma de la línea anterior. Cada clase de línea tiene su etiqueta. Así, un dígito cambiado en el número (que dejaría firmar otra vez ese lote),
 un byte cambiado en cualquier otra parte o una línea quitada del medio se notan al arrancar.
 
