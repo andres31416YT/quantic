@@ -156,6 +156,13 @@ python3.11 -m venv .venv-analisis && .venv-analisis/bin/pip install -r medicion/
 .venv-analisis/bin/python -m unittest discover -s medicion/pruebas_analisis   # solo datos sintéticos
 ```
 
+**Puertos.** `piloto.py`, `l1l2.py` y `memoria_nodo.py` toman los puertos de `puertos.py`, el
+mismo módulo que usa el arnés de resistencia. Son puertos fuera del rango efímero del sistema,
+sin repetir y libres al elegirlos. Al arrancar quanticd, bitcoind o el servicio de la L2 se
+comprueba que quien responde es el proceso arrancado y no otro en su puerto; si no, la
+corrida se detiene. Pruebas, sin binarios de Quantic ni de Bitcoin Core:
+`python3 -m unittest discover -s medicion/pruebas_puertos`.
+
 - **Unidad de análisis: la corrida.** Se contrasta `quantic` (híbrida) con `solo-schnorr`.
   `bitcoind` solo se describe.
 - **Por combinación:** media, mediana, desviación, p95, IC 95 % de la media y cambio relativo.

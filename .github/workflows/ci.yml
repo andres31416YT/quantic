@@ -66,6 +66,10 @@ jobs:
       # Exportador de monitoreo contra un nodo regtest efímero (127.0.0.1).
       - run: cargo build -p quantic-node
       - run: python3 -m unittest discover -s monitoreo/pruebas -v
+      # Puertos de los scripts de medición y del arnés de resistencia: fuera del rango efímero y
+      # que quien responde sea el proceso arrancado. Con procesos falsos, sin binarios de Quantic.
+      - run: python3 -m unittest discover -s medicion/pruebas_puertos -v
+      - run: python3 -m unittest discover -s resistencia/pruebas -v
       # Prueba de trabajo del faucet que corre en el navegador.
       - run: node --test faucet/pruebas/pow.test.mjs
       # Cartera web: se compila a WebAssembly y se usa en Firefox sin interfaz (viene en la imagen,

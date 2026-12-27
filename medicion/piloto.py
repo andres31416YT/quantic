@@ -48,6 +48,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Puertos fuera del rango efímero y la comprobación de quién escucha (`puertos.py`), los mismos
+# que usa el arnés de resistencia.
+from puertos import comprobar_que_escucha, puerto_libre  # noqa: E402,F401
+
 CAMPOS = [
     "corrida", "orden", "sistema", "escenario", "rep", "n_generadas", "n_incluidas",
     "bytes_tx", "vbytes_tx", "bytes_entrada", "envio_s", "tx_por_s", "bytes_por_s",
@@ -65,12 +70,6 @@ METRICAS = [
     "minado_ms", "espera_anuncio_ms", "anuncio_a_pedido_ms", "recepcion_ms", "validacion_ms",
     "latencia_desde_anuncio_ms", "hasta_anuncio_ms",
 ]
-
-
-def puerto_libre() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Rpc:
@@ -132,7 +131,9 @@ class Nodo:
                 self.proc.wait()
 
 
-def esperar_cookie(proc, cookie: Path, crear_rpc, log: Path) -> Rpc:
+def esperar_cookie(proc, cookie: Path, crear_rpc, log: Path, puertos: tuple[int, ...] = ()) -> Rpc:
+    """Espera a que el nodo responda por RPC. Con `puertos`, además, que sea él quien escucha
+    en ellos y no otro proceso que los tomó."""
     fin = time.time() + 90
     while time.time() < fin:
         if proc.poll() is not None:
@@ -141,9 +142,17 @@ def esperar_cookie(proc, cookie: Path, crear_rpc, log: Path) -> Rpc:
             r = crear_rpc(cookie.read_text().strip())
             try:
                 r.llamar("getblockchaininfo")
-                return r
             except Exception:
-                pass
+                time.sleep(0.1)
+                continue
+            try:
+                comprobar_que_escucha(f"el nodo de {log.parent}", proc.pid, *puertos)
+            except RuntimeError:
+                # No se deja vivo un proceso que no es quien responde.
+                proc.terminate()
+                proc.wait(30)
+                raise
+            return r
         time.sleep(0.1)
     raise RuntimeError("el nodo no arrancó")
 
@@ -161,7 +170,7 @@ def quanticd(bin_: Path, dir_: Path, conecta: int) -> Nodo:
     proc = subprocess.Popen([str(bin_), "--config", str(cfg)], stdout=log.open("w"),
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     cookie = dir_ / "datos" / "regtest" / ".cookie"
-    rpc = esperar_cookie(proc, cookie, lambda t: Rpc(rpcp, t, True), log)
+    rpc = esperar_cookie(proc, cookie, lambda t: Rpc(rpcp, t, True), log, (p2p, rpcp))
     return Nodo(proc, rpc, p2p, rpcp, dir_, cookie)
 
 
@@ -181,7 +190,7 @@ def bitcoind(bin_dir: Path, dir_: Path, conecta: int, extra: list[str]) -> Nodo:
          "-checkmempool=0", "-checkblockindex=0", *extra],
         stdout=log.open("w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     cookie = dir_ / "regtest" / ".cookie"
-    rpc = esperar_cookie(proc, cookie, lambda t: Rpc(rpcp, t, False), log)
+    rpc = esperar_cookie(proc, cookie, lambda t: Rpc(rpcp, t, False), log, (p2p, rpcp))
     return Nodo(proc, rpc, p2p, rpcp, dir_, cookie)
 
 
@@ -244,8 +253,15 @@ class Proxy:
             await asyncio.gather(copiar(r_b, w_a, "B>A"), copiar(r_a, w_b, "A>B"))
 
         async def iniciar():
-            self.servidor = await asyncio.start_server(atender, "127.0.0.1", 0)
-            self.puerto = self.servidor.sockets[0].getsockname()[1]
+            # Un puerto fuera del rango efímero; si otro lo toma entre elegirlo y abrirlo, otro.
+            for _ in range(100):
+                p = puerto_libre()
+                try:
+                    self.servidor = await asyncio.start_server(atender, "127.0.0.1", p)
+                    break
+                except OSError:
+                    continue
+            self.puerto = p
             listo.set()
 
         def correr():

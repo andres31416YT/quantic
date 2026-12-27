@@ -820,6 +820,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Scripts de medición: los mismos puertos que el arnés de resistencia** (`medicion/`, solo
+  pruebas). `piloto.py`, `l1l2.py` y `memoria_nodo.py` seguían tomando puertos efímeros, que el
+  sistema podía dar a otro proceso entre elegirlos y arrancar. Ahora toman los puertos de
+  `medicion/puertos.py`, un módulo común con `resistencia/`: fuera del rango efímero, sin
+  repetir y libres. Además comprueban que quien responde es el proceso arrancado (quanticd,
+  bitcoind o el servicio de la L2), y si no, paran ese proceso y la corrida. No cambian qué se
+  mide, las cargas, los parámetros ni el formato de los resultados. El CI corre estas pruebas y
+  las de `resistencia/pruebas` en el job `vectors`.
 - **Arnés de resistencia: puertos sin choques y ningún proceso que falte sin que se note**
   (`resistencia/`, solo pruebas). Antes cada proceso tomaba un puerto efímero que el sistema podía
   volver a dar a otro, también dentro de la misma corrida. Un nodo podía no arrancar en 60
