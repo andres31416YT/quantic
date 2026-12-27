@@ -34,7 +34,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from piloto import Rpc, puerto_libre  # noqa: E402
+from piloto import Rpc  # noqa: E402
+from puertos import comprobar_que_escucha, puerto_libre  # noqa: E402
 
 PATRON = re.compile(
     r'memoria del almacén.*?memtables_mib="?([\d.]+)"?.*?inmutables=(\d+).*?'
@@ -103,9 +104,15 @@ class Nodo:
                 try:
                     self.rpc = Rpc(self.rpc_puerto, self.cookie.read_text().strip(), True)
                     self.rpc.llamar("getblockchaininfo")
-                    return
                 except Exception:
-                    pass
+                    time.sleep(0.2)
+                    continue
+                try:
+                    comprobar_que_escucha("quanticd", self.proc.pid, self.p2p, self.rpc_puerto)
+                except RuntimeError:
+                    self.matar()
+                    raise
+                return
             time.sleep(0.2)
         raise RuntimeError("quanticd no respondió")
 

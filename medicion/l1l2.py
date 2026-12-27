@@ -57,7 +57,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from piloto import Rpc, carga, esperar, esperar_cookie, puerto_libre  # noqa: E402
+from piloto import Rpc, carga, esperar, esperar_cookie  # noqa: E402
+from puertos import comprobar_que_escucha, puerto_libre  # noqa: E402
 
 REPS = 5
 LOTES = (1, 10, 100, 1000)
@@ -118,7 +119,8 @@ class Nodo:
         self.proc = subprocess.Popen([str(bin_), "--config", str(cfg)], stdout=log.open("w"),
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         self.cookie = dir_ / "datos" / "regtest" / ".cookie"
-        self.rpc = esperar_cookie(self.proc, self.cookie, lambda t: Rpc(self.rpc_puerto, t, True), log)
+        self.rpc = esperar_cookie(self.proc, self.cookie, lambda t: Rpc(self.rpc_puerto, t, True), log,
+                                  (self.p2p, self.rpc_puerto))
 
     @property
     def url(self) -> str:
@@ -304,6 +306,7 @@ def correr_l2(binq: Path, binm: Path, bins: Path, tmp: Path, n: int) -> dict:
                 return False
 
         esperar("servicio", arriba, 60, 0.2)
+        comprobar_que_escucha("el servicio de la L2", serv.pid, web)
         # Depósito y barrido (lote 0).
         api.ok("POST", "/deposito", json.dumps({"origen": prep["deposito"], "cuenta": prep["cuenta"]}))
         barrido = api.ok("POST", "/armar")["txid"]
