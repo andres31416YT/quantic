@@ -820,6 +820,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Arnés de resistencia: puertos sin choques y ningún proceso que falte sin que se note**
+  (`resistencia/`, solo pruebas). Antes cada proceso tomaba un puerto efímero que el sistema podía
+  volver a dar a otro, también dentro de la misma corrida. Un nodo podía no arrancar en 60
+  intentos, y un miembro que no pudo abrir su puerto se daba por arrancado porque otro proceso
+  contestaba en él (una corrida siguió con 14 de 15 miembros). Ahora los puertos salen de fuera
+  del rango efímero, sin repetir y libres al elegirlos. Si en el primer arranque uno está ocupado,
+  se elige otro y se cambia en las configuraciones; los reinicios conservan el suyo. Antes del
+  tráfico, cada proceso tiene que seguir vivo, escuchar él mismo en sus puertos y responder. Con
+  pruebas propias en `resistencia/pruebas` (un puerto ocupado a propósito, un miembro que no
+  arranca, uno caído y uno cuyo puerto contesta otro proceso).
 - **Un `getblocktxn` sin respuesta dejaba a un nodo esperando un bloque hasta 3 minutos**
   (`quantic-node`, sincronización). Un nodo que había servido un bloque compacto no respondía
   al `getblocktxn` de ese bloque si su punta había avanzado más de 10 bloques mientras tanto, o
