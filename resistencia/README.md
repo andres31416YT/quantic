@@ -58,6 +58,18 @@ y los minutos entre eventos). El tráfico depende del reloj, así que la secuenc
 transacciones y bloques es parecida pero no idéntica, y un evento no cae siempre en el mismo
 bloque.
 
+**Puertos.** Cada proceso (nodos, coordinador, miembros, espejos y puentes) recibe un puerto
+fuera del rango efímero del sistema (`/proc/sys/net/ipv4/ip_local_port_range`), sin repetir en
+la corrida y libre al elegirlo: el sistema no se lo da a otro proceso por su cuenta. Si en el
+primer arranque está ocupado igual, se elige otro y se cambia en las configuraciones que lo usan;
+en los reinicios a mitad de corrida se conserva el mismo. Antes del tráfico se comprueba que cada
+proceso sigue vivo, que es él quien escucha en sus puertos (no otro que los tomó) y que responde;
+si falta uno, la corrida se detiene diciendo cuál. Pruebas, sin binarios de Quantic:
+
+```sh
+python3 -m unittest discover -s resistencia/pruebas
+```
+
 ## Qué deja
 
 - `bitacora.txt`: cada evento y cada comprobación, con la hora.

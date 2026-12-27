@@ -37,6 +37,7 @@ import http.client
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import signal
@@ -48,7 +49,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "medicion"))
-from piloto import Rpc, puerto_libre  # noqa: E402
+from piloto import Rpc  # noqa: E402
 
 METODOS_L2 = "getblockchaininfo,getmempoolinfo,getrawtransaction,gettxout,sendrawtransaction"
 MAX_REORG = 20
@@ -82,6 +83,108 @@ class Bitacora:
             self.f.flush()
 
 
+# ------------------------------------------------------------------------------ puertos
+
+RANGO_EFIMERO = Path("/proc/sys/net/ipv4/ip_local_port_range")
+# Por debajo, puertos de servicios conocidos; no se usan.
+PUERTO_MIN = 20_000
+
+
+def rango_efimero(ruta: Path = RANGO_EFIMERO) -> tuple[int, int]:
+    """El rango del que el sistema saca los puertos efímeros (bind al 0, conexiones salientes)."""
+    try:
+        lo, hi = (int(x) for x in ruta.read_text().split())
+        return lo, hi
+    except (OSError, ValueError):
+        return 32768, 60999  # el de Linux por defecto
+
+
+def puerto_libre_ahora(p: int) -> bool:
+    """Si se puede escuchar en 127.0.0.1:p ahora mismo (con SO_REUSEADDR, como los procesos)."""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", p))
+            s.listen(1)
+            return True
+        except OSError:
+            return False
+
+
+class Puertos:
+    """Los puertos de una corrida: fuera del rango efímero del sistema, sin repetir y libres al
+    elegirlos. Fuera del rango efímero, el sistema no se los da a otro proceso por su cuenta
+    (bind al 0, conexiones salientes), así que nadie los toma entre elegirlos y arrancar."""
+
+    def __init__(self, ruta: Path = RANGO_EFIMERO):
+        lo, hi = rango_efimero(ruta)
+        self.candidatos = [p for p in range(PUERTO_MIN, 65536) if not lo <= p <= hi]
+        if not self.candidatos:
+            raise RuntimeError(f"no quedan puertos fuera del rango efímero {lo}-{hi}")
+        self.usados: set[int] = set()
+        # Su propio azar: el de la prueba (semilla) no cambia por elegir puertos.
+        self.azar = random.SystemRandom()
+
+    def nuevo(self) -> int:
+        for _ in range(10_000):
+            p = self.azar.choice(self.candidatos)
+            if p not in self.usados and puerto_libre_ahora(p):
+                self.usados.add(p)
+                return p
+        raise RuntimeError("no se encontró un puerto libre fuera del rango efímero")
+
+
+PUERTOS = Puertos()
+
+
+def puerto_libre() -> int:
+    """Un puerto nuevo para esta corrida (ver [`Puertos`])."""
+    return PUERTOS.nuevo()
+
+
+def escucha(pid: int, puerto: int) -> bool:
+    """Si el proceso `pid` es el que escucha en el puerto TCP `puerto` (Linux, /proc)."""
+    inodos = set()
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lineas = Path(f).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for l in lineas:
+            c = l.split()
+            # local_address = IP:PUERTO en hex; st 0A = LISTEN; c[9] = inodo.
+            if len(c) > 9 and c[3] == "0A" and int(c[1].rsplit(":", 1)[1], 16) == puerto:
+                inodos.add(c[9])
+    if not inodos:
+        return False
+    try:
+        fds = list(Path(f"/proc/{pid}/fd").iterdir())
+    except OSError:
+        return False
+    for fd in fds:
+        try:
+            enlace = os.readlink(fd)
+        except OSError:
+            continue
+        if enlace.startswith("socket:[") and enlace[8:-1] in inodos:
+            return True
+    return False
+
+
+def puerto_en_uso(texto: str) -> bool:
+    return "in use" in texto or "en uso" in texto or "ocupad" in texto
+
+
+def cambiar_escuchar(config: Path, viejo: int, nuevo: int):
+    """Cambia el puerto de la línea `escuchar` (o `listen`) de una configuración TOML."""
+    t = config.read_text()
+    t2, n = re.subn(rf"^((?:escuchar|listen)\s*=\s*'127\.0\.0\.1:){viejo}'", rf"\g<1>{nuevo}'",
+                    t, flags=re.M)
+    if n != 1:
+        raise RuntimeError(f"{config}: no hay una línea escuchar con el puerto {viejo}")
+    config.write_text(t2)
+
+
 # ------------------------------------------------------------------------------ puentes TCP
 
 class Puente:
@@ -90,11 +193,19 @@ class Puente:
     def __init__(self, destino: int):
         self.destino = destino
         self.abierto = True
-        self.s = socket.socket()
-        self.s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.s.bind(("127.0.0.1", 0))
+        for _ in range(100):
+            self.s = socket.socket()
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            p = puerto_libre()
+            try:
+                self.s.bind(("127.0.0.1", p))
+                break
+            except OSError:  # lo tomó otro entre elegirlo y abrirlo: se elige otro
+                self.s.close()
+        else:
+            raise RuntimeError("el puente no encuentra un puerto libre")
         self.s.listen(64)
-        self.puerto = self.s.getsockname()[1]
+        self.puerto = p
         self.conexiones: list[socket.socket] = []
         self.lock = threading.Lock()
         self.vivo = True
@@ -192,6 +303,7 @@ class Nodo:
             self.proc = subprocess.Popen([str(self.bin), "--config", str(cfg)], stdout=log,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             fin = time.time() + 120
+            ajeno = False
             while time.time() < fin:
                 if self.proc.poll() is not None:
                     break
@@ -199,17 +311,27 @@ class Nodo:
                     r = Rpc(self.rpc_puerto, cookie.read_text().strip(), True)
                     try:
                         r.llamar("getblockchaininfo")
+                    except Exception:
+                        time.sleep(0.2)
+                        continue
+                    # Que conteste él y no otro proceso en su puerto.
+                    if escucha(self.proc.pid, self.rpc_puerto) and escucha(self.proc.pid, self.p2p):
                         self.rpc = r
                         self.arranques += 1
                         return
-                    except Exception:
-                        pass
+                    ajeno = True
+                    break
                 time.sleep(0.2)
             parar_proc(self.proc, signal.SIGKILL)
             texto = (self.dir / "salida.log").read_text(errors="replace")[-3000:]
-            if "in use" not in texto and "en uso" not in texto and "ocupad" not in texto:
+            if not ajeno and not puerto_en_uso(texto):
                 raise RuntimeError(f"n{self.i} no arrancó:\n{texto}")
-            time.sleep(2)  # puerto todavía ocupado tras un SIGKILL: se espera y se reintenta
+            if self.arranques == 0:
+                # Primer arranque: nadie usa todavía estos puertos, se eligen otros (quien
+                # conecta a este nodo lee `p2p` y `rpc_puerto` después de arrancarlo).
+                self.p2p, self.rpc_puerto = puerto_libre(), puerto_libre()
+                continue
+            time.sleep(2)  # reinicio: el mismo puerto, todavía ocupado tras un SIGKILL
         raise RuntimeError(f"n{self.i}: puertos ocupados tras 60 intentos")
 
     def vivo(self) -> bool:
@@ -224,33 +346,64 @@ class Nodo:
 
 
 class Servicio:
+    # Intentos de arranque y pausa entre ellos (las pruebas los bajan).
+    INTENTOS = 30
+    PAUSA_S = 3.0
+
     def __init__(self, bin_: Path, config: str, puerto: int, log: Path):
         self.bin, self.config, self.puerto, self.log = bin_, config, puerto, log
         self.proc: subprocess.Popen | None = None
         self.arranques = 0
+        # Si el primer arranque cambia de puerto, quien lo use tiene que enterarse.
+        self.al_cambiar_puerto = lambda viejo, nuevo: None
+
+    def cambiar_puerto(self, nuevo: int):
+        """Antes del primer arranque: otro puerto, también en su configuración."""
+        cambiar_escuchar(Path(self.config), self.puerto, nuevo)
+        self.puerto = nuevo
 
     def arrancar(self, b: "Bitacora"):
-        for intento in range(30):
+        nombre = getattr(self, "nombre", "servicio")
+        for intento in range(self.INTENTOS):
+            desde = self.log.stat().st_size if self.log.exists() else 0
             self.proc = subprocess.Popen([str(self.bin), "--config", self.config],
                                          stdout=self.log.open("a"), stderr=subprocess.STDOUT,
                                          stdin=subprocess.DEVNULL)
             fin = time.time() + 120
+            ajeno = False
             while time.time() < fin:
                 if self.proc.poll() is not None:
                     break
                 try:
-                    st, _ = self.pedir("GET", "/estado")
+                    st, _ = self.pedir("GET", "/estado", timeout=5)
+                except OSError:
+                    time.sleep(0.2)
+                    continue
+                # Que conteste él y no otro proceso en su puerto.
+                if self.proc.poll() is None and escucha(self.proc.pid, self.puerto):
                     if st == 200:
                         self.arranques += 1
                         return
-                except OSError:
-                    pass
+                else:
+                    ajeno = True
+                    break
                 time.sleep(0.2)
             parar_proc(self.proc, signal.SIGKILL)
-            cola = self.log.read_text(errors="replace")[-2000:]
-            b("servicio no arrancó (intento", intento + 1, "):", cola[-400:].replace("\n", " | "))
-            time.sleep(3)
-        raise RuntimeError("el servicio no arranca")
+            with self.log.open(errors="replace") as f:
+                f.seek(desde)
+                cola = f.read()[-2000:]
+            ocupado = ajeno or puerto_en_uso(cola)
+            b(f"{nombre} no arrancó (intento", intento + 1,
+              "puerto ocupado por otro proceso):" if ocupado else "):",
+              cola[-400:].replace("\n", " | "))
+            if ocupado and self.arranques == 0:
+                # Primer arranque: otro puerto, en su configuración y en las de quien lo use.
+                viejo, nuevo = self.puerto, puerto_libre()
+                self.cambiar_puerto(nuevo)
+                self.al_cambiar_puerto(viejo, nuevo)
+                continue
+            time.sleep(self.PAUSA_S)
+        raise RuntimeError(f"{nombre} no arranca")
 
     def vivo(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -361,11 +514,50 @@ class Prueba:
                            extra) for i in range(4)]
         for n, p in zip(self.nodos, self.puentes):
             p.destino = n.p2p
-        for n in self.nodos:
+        for n, p in zip(self.nodos, self.puentes):
             n.arrancar()
+            p.destino = n.p2p  # si el primer arranque tuvo que cambiar de puerto
         self.minero = medicion(a.medicion, None, "direccion")["direccion"]
         self.minar(0, 110)
         self.converger("arranque")
+
+    def procesos(self) -> list:
+        """(nombre, proceso, puertos en que escucha, si responde) de cada proceso de la corrida."""
+        def nodo_responde(n):
+            try:
+                n.llamar("getblockchaininfo")
+                return True
+            except Exception:
+                return False
+
+        def http_responde(s):
+            try:
+                return s.pedir("GET", "/estado", timeout=20)[0] == 200
+            except OSError:
+                return False
+
+        v = [(f"n{n.i}", n.proc, [n.p2p, n.rpc_puerto], lambda n=n: nodo_responde(n))
+             for n in self.nodos]
+        v.append(("servicio", self.serv.proc, [self.serv.puerto],
+                  lambda: http_responde(self.serv)))
+        return v
+
+    def verificar_procesos(self):
+        """Antes del tráfico: cada proceso sigue vivo, es él quien escucha en sus puertos (no
+        otro proceso que los tomó) y responde. Si falta uno, la corrida no sigue."""
+        faltan = []
+        for nombre, proc, puertos, responde in self.procesos():
+            if proc is None or proc.poll() is not None:
+                faltan.append(f"{nombre} no está en marcha")
+                continue
+            ajenos = [p for p in puertos if not escucha(proc.pid, p)]
+            if ajenos:
+                faltan.append(f"{nombre} no es quien escucha en {ajenos}")
+            elif not responde():
+                faltan.append(f"{nombre} no responde")
+        if faltan:
+            raise RuntimeError("antes del tráfico faltan procesos: " + "; ".join(faltan))
+        self.b(f"procesos comprobados: {len(self.procesos())} vivos, cada uno en sus puertos")
 
     def minar(self, i: int, k: int = 1) -> str:
         n = self.nodos[i]
@@ -660,6 +852,7 @@ class Prueba:
         tope = fin_trafico + a.margen_min * 60
         self.montar()
         self.montar_l2()
+        self.verificar_procesos()
         self.b("listo: 4 nodos y la L2 en marcha")
         rec = (self.sal / "recursos.csv").open("w")
         rec.write("t_s,rol,pid,rss_kib,fds,disco_bytes\n")

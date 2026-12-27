@@ -74,6 +74,10 @@ class Proceso(Servicio):
         self.nombre = nombre
         self.url = f"http://127.0.0.1:{puerto}"
 
+    def cambiar_puerto(self, nuevo: int):
+        super().cambiar_puerto(nuevo)
+        self.url = f"http://127.0.0.1:{nuevo}"
+
 
 class Federada(r.Prueba):
     def __init__(self, a):
@@ -100,8 +104,9 @@ class Federada(r.Prueba):
                            extra) for i in range(4)]
         for n, p in zip(self.nodos, self.puentes):
             p.destino = n.p2p
-        for n in self.nodos:
+        for n, p in zip(self.nodos, self.puentes):
             n.arrancar()
+            p.destino = n.p2p  # si el primer arranque tuvo que cambiar de puerto
         self.minero = medicion(a.medicion, None, "direccion")["direccion"]
         # Más bloques que en resistencia.py: el puente y el depósito son más grandes.
         self.minar(0, 130)
@@ -126,7 +131,6 @@ class Federada(r.Prueba):
                                       r"c_dep|cuenta_tarifas|puente_inicial) =", l))
         # Miembros: cada uno con su llave de PRUEBA (la i+1 de l2-preparar) y su clave HMAC.
         # La mitad en n0 y la otra en n1: en una partición siguen todos del mismo lado.
-        urls = []
         for i in range(MIEMBROS):
             md = d / f"m{i}"
             md.mkdir(parents=True, exist_ok=True)
@@ -143,9 +147,10 @@ class Federada(r.Prueba):
                 f"clave_coordinador_archivo = '{md}/hmac'\n{comunes}")
             m = Proceso(f"m{i}", a.miembro, cfg, puerto, md / "salida.log")
             self.miembros.append(m)
-            urls.append((m.url, i, md / "hmac"))
         for m in self.miembros:
             m.arrancar(self.b)
+        # Después de arrancarlos: si alguno tuvo que cambiar de puerto, ya está en su `url`.
+        urls = [(m.url, i, d / f"m{i}" / "hmac") for i, m in enumerate(self.miembros)]
         # El coordinador: la configuración de l2-preparar sin firmantes, con los 15 miembros.
         cfg = "".join(l + "\n" for l in base.splitlines() if not l.startswith("firmantes_archivo"))
         for u, i, h in urls:
@@ -159,7 +164,7 @@ class Federada(r.Prueba):
             ed.mkdir(parents=True, exist_ok=True)
             puerto = r.puerto_libre()
             nodo = self.nodos[2 + j]
-            fuentes = f"['http://127.0.0.1:{web}', '{self.miembros[j].url}']"
+            fuentes = f"['http://127.0.0.1:{self.serv.puerto}', '{self.miembros[j].url}']"
             c = ed / "espejo.toml"
             c.write_text(
                 f"[servidor]\nred = 'regtest'\nescuchar = '127.0.0.1:{puerto}'\n"
@@ -185,6 +190,16 @@ class Federada(r.Prueba):
                f"(~{self.max_nonce / 3600:.1f} h a una por segundo)")
         self.l2_agotada_en = None
         self.cola_l2: list[str] = []
+
+    def procesos(self) -> list:
+        def responde(p):
+            try:
+                return p.pedir("GET", "/estado", timeout=20)[0] == 200
+            except OSError:
+                return False
+
+        return super().procesos() + [(p.nombre, p.proc, [p.puerto], lambda p=p: responde(p))
+                                     for p in self.miembros + self.espejos]
 
     def estado_de(self, p: Proceso) -> dict | None:
         try:
