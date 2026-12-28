@@ -111,6 +111,13 @@ ese bloque, que sale de la cadena. Con poco tráfico, o al arrancar, `C` baja as
 en vez de quedarse con lotes viejos. Un retiro paga `C(h)` más lo que ocupa su salida en la
 transacción del lote, a `1,25 × r(h)`.
 
+**Poco tráfico con la tasa alta.** Si entran menos de 3 lotes en 5 bloques, la mitad o más de los
+5 valores son la tarifa base, así que la mediana cae a ella y `C` baja a `C_min`. Pasa aunque la
+tasa de la cadena base sea alta, cada lote cueste mucho y lo repartan pocas transferencias, es
+decir, justo cuando cada transferencia sale más cara. El puente pone la diferencia, dentro del
+límite de § 13. Es el precio de que inflar `C` cueste lo mismo con cualquier tráfico. Queda por
+resolver con datos de testnet (ver «Lo que falta antes de programarla»).
+
 **Cada cuánto cambia.** Con cada punta nueva. Si una reorganización cambia los últimos lotes,
 también cambia `C`.
 
@@ -212,6 +219,9 @@ los mismos valores por defecto. Lo que entra por comisiones no lo amplía ni se 
 - Medir en testnet: transferencias por lote, la tarifa base y la propina por separado, y cuántas
   transferencias vencen con la ventana de 3 bloques, sobre todo las que esperan varios lotes.
 - Decidir `k`, `V`, los 5 lotes, los 5 bloques, la ventana `G`, `C_min` y `C_max` con esos datos.
+- Resolver el caso de poco tráfico con la tasa alta (menos de 3 lotes en 5 bloques: `C` cae a
+  `C_min` y el puente pone la diferencia). Hay que ver con datos de testnet cuánto tiempo pasa así
+  y cuánto le cuesta al puente, y si hace falta otro relleno que no sea la tarifa base.
 - `/estado` con `comision`, en el coordinador, los miembros y los espejos, y la comprobación en las
   carteras.
 - La regla de firma nueva del miembro, con su prueba de mutación (una transferencia por debajo del
