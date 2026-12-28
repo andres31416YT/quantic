@@ -190,6 +190,28 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Anota cada `cada_s` segundos la memoria del almacén (`estadisticas_almacen_s`).
+fn anotar_memoria(store: Arc<dyn KvStore>, cada_s: u64) {
+    const MIB: f64 = 1024.0 * 1024.0;
+    std::thread::spawn(move || {
+        loop {
+            if let Some(m) = store.memoria() {
+                info!(
+                    memtables_mib = format!("{:.1}", m.memtables as f64 / MIB),
+                    inmutables = m.inmutables,
+                    cache_bloques_mib = format!("{:.1}", m.cache_bloques as f64 / MIB),
+                    lectores_mib = format!("{:.1}", m.lectores as f64 / MIB),
+                    sst_mib = format!("{:.1}", m.sst as f64 / MIB),
+                    mayor = m.mayor.0,
+                    mayor_mib = format!("{:.1}", m.mayor.1 as f64 / MIB),
+                    "memoria del almacén"
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_secs(cada_s));
+        }
+    });
+}
+
 fn open_store(_cfg: &config::Config) -> anyhow::Result<Arc<dyn KvStore>> {
     #[cfg(feature = "production")]
     {
@@ -326,7 +348,11 @@ async fn main() -> anyhow::Result<()> {
     })?;
     create_private_dir(&cfg.datadir)?;
     config::check_index_mode(cfg.prune_mb, cfg.txindex, cfg.addrindex)?;
-    let mut chain = Chain::open(open_store(&cfg)?, params.clone())?;
+    let store = open_store(&cfg)?;
+    if cfg.estadisticas_almacen_s > 0 {
+        anotar_memoria(store.clone(), cfg.estadisticas_almacen_s);
+    }
+    let mut chain = Chain::open(store, params.clone())?;
     // Un nodo que ya podó no tiene los bloques viejos: no puede volver a anunciarse como
     // archivo. Para eso hay que borrar el directorio de datos y sincronizar desde cero.
     config::check_prune_mode(cfg.prune_mb, chain.prune_height()?)?;

@@ -1,0 +1,50 @@
+18:10:43 L2: saldo de prueba para 20909 transferencias (~5.8 h a una por segundo)
+18:10:43 listo: 4 nodos y la L2 en marcha
+18:11:45 evento tasa {'tasa_antes': 2, 'pagan': 16, 'enviadas': 279, 'tasa_despues': 17, 'tasas_nodos': [17, 17, 17, 17]}
+18:15:47 evento reorg {'profundidad': 5, 'rama_perdedora': [0, 1]}
+18:19:33 evento miembros {'caen': [4], 'fuera_s': 191, 'caidos_ahora': [4]}
+18:24:09 evento miembros {'caen': [7, 8, 14], 'fuera_s': 150, 'caidos_ahora': [7, 8, 14]}
+18:30:51 evento matar_nodo {'nodo': 1, 'fuera_s': 24.3}
+18:30:56 chequeo {"hora": "18:30:51", "final": false, "misma_punta": true, "altura": 271, "utxo": 1829, "utxo_valor": 162567736135, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 162600000000, "coinbase_total": 162600000000, "tarifas_total": 32263865, "l2_lote": 46, "l2_aceptadas": 1116, "l2_incluidas": 1111, "l2_pendientes": 6, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 48, "firmas_versiones": 688, "firmas_dobles": 0, "espejos_lote": [45, 45], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5215747515, "deuda": "229999999", "puente_cubre": true, "s": 5.4}
+18:36:40 evento matar_servicio {'fuera_s': 7.3}
+18:41:02 evento matar_nodo {'nodo': 1, 'fuera_s': 28.7}
+18:46:17 evento matar_nodo {'nodo': 3, 'fuera_s': 5.5}
+18:49:53 evento espejo {'espejo': 0, 'fuera_s': 17.2}
+18:51:01 chequeo {"hora": "18:50:56", "final": false, "misma_punta": true, "altura": 364, "utxo": 2759, "utxo_valor": 218354947488, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 218400000000, "coinbase_total": 218400000000, "tarifas_total": 45052512, "l2_lote": 46, "l2_aceptadas": 2110, "l2_incluidas": 1111, "l2_pendientes": 1000, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 48, "firmas_versiones": 688, "firmas_dobles": 0, "espejos_lote": [46, 46], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5215747515, "deuda": "229999999", "puente_cubre": true, "s": 4.4}
+18:54:46 evento espejo {'espejo': 1, 'fuera_s': 29.0}
+19:01:29 evento reorg {'profundidad': 8, 'rama_perdedora': [2, 3]}
+19:07:41 evento matar_nodo {'nodo': 3, 'fuera_s': 27.2}
+19:11:06 chequeo {"hora": "19:11:01", "final": false, "misma_punta": true, "altura": 469, "utxo": 3707, "utxo_valor": 281343996044, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 281400000000, "coinbase_total": 281400000000, "tarifas_total": 56003956, "l2_lote": 46, "l2_aceptadas": 2110, "l2_incluidas": 1111, "l2_pendientes": 1000, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 48, "firmas_versiones": 688, "firmas_dobles": 0, "espejos_lote": [46, 46], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5215747515, "deuda": "229999999", "puente_cubre": true, "s": 5.6}
+19:14:22 evento reiniciar_nodo {'nodo': 2}
+19:20:49 evento reorg {'profundidad': 6, 'rama_perdedora': [0, 1]}
+19:26:01 evento matar_nodo {'nodo': 3, 'fuera_s': 17.5}
+19:31:13 chequeo {"hora": "19:31:06", "final": false, "misma_punta": true, "altura": 576, "utxo": 4883, "utxo_valor": 345534470273, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 345600000000, "coinbase_total": 345600000000, "tarifas_total": 65529727, "l2_lote": 46, "l2_aceptadas": 2110, "l2_incluidas": 1111, "l2_pendientes": 1000, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 48, "firmas_versiones": 688, "firmas_dobles": 0, "espejos_lote": [46, 46], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5215747515, "deuda": "229999999", "puente_cubre": true, "s": 6.9}
+19:31:19 evento miembros {'caen': [10, 13, 14], 'fuera_s': 211, 'caidos_ahora': [10, 13, 14]}
+19:36:17 evento tasa {'tasa_antes': 8, 'pagan': 30, 'enviadas': 279, 'tasa_despues': 31, 'tasas_nodos': [31, 31, 31, 31]}
+19:42:41 evento reiniciar_nodo {'nodo': 3}
+19:47:06 evento matar_servicio {'fuera_s': 9.8}
+19:50:37 evento reiniciar_nodo {'nodo': 3}
+19:51:25 chequeo {"hora": "19:51:13", "final": false, "misma_punta": true, "altura": 676, "utxo": 6442, "utxo_valor": 405484040094, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 405600000000, "coinbase_total": 405600000000, "tarifas_total": 115959906, "l2_lote": 70, "l2_aceptadas": 2697, "l2_incluidas": 2687, "l2_pendientes": 11, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 71, "firmas_versiones": 1048, "firmas_dobles": 0, "espejos_lote": [70, 70], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5201494827, "deuda": "229999999", "puente_cubre": true, "s": 11.4}
+19:56:03 evento cinco_caidos {'caen': [0, 1, 4, 8, 14], 'lote_antes': 79, 'lote_durante': 79, 'armar_durante': [502, 502], 'lote_al_volver': 80}
+20:00:35 evento miembros {'caen': [2, 7], 'fuera_s': 86, 'caidos_ahora': [2, 7]}
+20:04:01 evento reiniciar_nodo {'nodo': 2}
+20:08:10 evento matar_nodo {'nodo': 0, 'fuera_s': 20.1}
+20:11:38 chequeo {"hora": "20:11:25", "final": false, "misma_punta": true, "altura": 778, "utxo": 7404, "utxo_valor": 466641026488, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 466800000000, "coinbase_total": 466800000000, "tarifas_total": 158973512, "l2_lote": 105, "l2_aceptadas": 3807, "l2_incluidas": 3608, "l2_pendientes": 200, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 107, "firmas_versiones": 1573, "firmas_dobles": 0, "espejos_lote": [105, 105], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5183330841, "deuda": "229999999", "puente_cubre": true, "s": 13.5}
+20:13:05 evento reorg {'profundidad': 5, 'rama_perdedora': [0, 1]}
+20:20:06 evento reorg {'profundidad': 3, 'rama_perdedora': [0, 1]}
+20:24:39 evento matar_nodo {'nodo': 3, 'fuera_s': 21.6}
+20:29:30 evento miembros {'caen': [1, 7, 13, 14], 'fuera_s': 176, 'caidos_ahora': [1, 7, 13, 14]}
+20:31:51 chequeo {"hora": "20:31:38", "final": false, "misma_punta": true, "altura": 887, "utxo": 8278, "utxo_valor": 532036007604, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 532200000000, "coinbase_total": 532200000000, "tarifas_total": 163992396, "l2_lote": 105, "l2_aceptadas": 4607, "l2_incluidas": 3608, "l2_pendientes": 1000, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 107, "firmas_versiones": 1573, "firmas_dobles": 0, "espejos_lote": [105, 105], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5183330841, "deuda": "229999999", "puente_cubre": true, "s": 13.1}
+20:34:43 evento reorg {'profundidad': 8, 'rama_perdedora': [2, 3]}
+20:40:05 evento reorg {'profundidad': 3, 'rama_perdedora': [0, 1]}
+20:46:02 evento matar_servicio {'fuera_s': 2.0}
+20:51:14 evento matar_nodo {'nodo': 0, 'fuera_s': 17.9}
+20:52:07 chequeo {"hora": "20:51:51", "final": false, "misma_punta": true, "altura": 1001, "utxo": 9351, "utxo_valor": 600434477536, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 600600000000, "coinbase_total": 600600000000, "tarifas_total": 165522464, "l2_lote": 105, "l2_aceptadas": 4607, "l2_incluidas": 3608, "l2_pendientes": 1000, "l2_perdidas": 0, "l2_raiz_ok": true, "firmas_numeros": 107, "firmas_versiones": 1573, "firmas_dobles": 0, "espejos_lote": [105, 105], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5183330841, "deuda": "229999999", "puente_cubre": true, "s": 15.3}
+20:56:27 evento reorg {'profundidad': 5, 'rama_perdedora': [2, 3]}
+21:00:55 evento miembros {'caen': [13, 14], 'fuera_s': 92, 'caidos_ahora': [13, 14]}
+21:05:46 evento matar_nodo {'nodo': 0, 'fuera_s': 21.4}
+21:09:03 evento miembros {'caen': [1, 6], 'fuera_s': 237, 'caidos_ahora': [1, 6]}
+21:10:20 cierre: horas cumplidas
+21:10:39 FALLO: L2: 1000 transacciones aceptadas que no están ni en un lote ni pendientes (1000 sin lote, 1000 pendientes)
+21:10:40 chequeo {"hora": "21:10:25", "final": true, "misma_punta": true, "altura": 1139, "utxo": 10202, "utxo_valor": 683233159730, "utxo_diferencias": 0, "emision_ok": true, "subsidio_teorico": 683400000000, "coinbase_total": 683400000000, "tarifas_total": 166840270, "l2_lote": 105, "l2_aceptadas": 4607, "l2_incluidas": 3608, "l2_pendientes": 1000, "l2_perdidas": 1000, "l2_raiz_ok": true, "firmas_numeros": 107, "firmas_versiones": 1573, "firmas_dobles": 0, "espejos_lote": [105, 105], "espejos_distintos": 0, "espejos_mentiras": 0, "valor_puente": 5183330841, "deuda": "229999999", "puente_cubre": true, "s": 15.4}
+21:10:43 fin: 1 fallos; resumen en /home/andres/trabajo-quantic/mediciones/federada-3h/resumen.json

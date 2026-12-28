@@ -758,6 +758,7 @@ impl ConnMan {
         tokio::spawn(async move {
             match tokio::time::timeout(timeout, TcpStream::connect(addr)).await {
                 Ok(Ok(s)) => {
+                    crate::peer::sin_nagle(&s, addr);
                     let link = Link {
                         addr,
                         outbound: true,

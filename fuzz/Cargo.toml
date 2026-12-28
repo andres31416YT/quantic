@@ -18,6 +18,7 @@ quantic-node = { path = "../crates/quantic-node" }
 quantic-crypto = { path = "../crates/quantic-crypto", features = ["dual-verify"] }
 ruint = "1"
 quantic-l2-federada = { path = "../l2-federada" }
+quantic-l2-servicio = { path = "../l2-servicio", features = ["fuzzing"] }
 
 [[bin]]
 name = "decode_tx"
@@ -100,3 +101,38 @@ name = "decode_l2"
 path = "fuzz_targets/decode_l2.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "l2_mensajes"
+path = "fuzz_targets/l2_mensajes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "l2_espejo"
+path = "fuzz_targets/l2_espejo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "l2_propuesta"
+path = "fuzz_targets/l2_propuesta.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "l2_firmados"
+path = "fuzz_targets/l2_firmados.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "l2_pendientes"
+path = "fuzz_targets/l2_pendientes.rs"
+test = false
+doc = false
+bench = false

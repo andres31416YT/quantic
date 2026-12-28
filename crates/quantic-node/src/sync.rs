@@ -10,7 +10,9 @@
 //!   descargan)`. Si la ventana está trabada por un par lento, se le corta a los 2 s; el plazo
 //!   se duplica en cada corte (hasta 64 s) y baja de a poco cuando la punta avanza.
 //! * **Difusión.** Con una punta nueva y fuera de IBD se anuncia con `headers` (a quien pidió
-//!   `sendheaders`) o con `inv`.
+//!   `sendheaders`) o con `inv`, una sola vez por par. Un bloque propio (`generatetoaddress`,
+//!   `submitauxblock`) se anuncia en cuanto el RPC publica la punta, ya validado y guardado: el
+//!   bucle se despierta con ese aviso y no espera a su `tick`, que queda de respaldo.
 //! * **Bloques compactos (M0-3).** Fuera de IBD, los bloques hasta 2 por encima de la punta se
 //!   piden como `cmpctblock` y se arman con la mempool ([`crate::compact`]); lo que falta se pide
 //!   con `getblocktxn`. Si no se pueden armar (choque de ids cortos), se pide el bloque completo
@@ -129,6 +131,18 @@ const MAX_ANNOUNCE_HEADERS: usize = 8;
 const COMPACT_AHEAD: u64 = 2;
 /// Profundidad máxima de un bloque que se sirve compacto o con `getblocktxn`.
 const COMPACT_SERVE_DEPTH: u64 = 10;
+/// Tras un `notfound` de un bloque, no se le vuelve a pedir ese bloque al mismo par antes de
+/// este plazo; se dobla con cada `notfound` suyo del mismo bloque, hasta
+/// [`NOTFOUND_RETRY_MAX`]. Mientras tanto, otro par que lo tenga lo recibe enseguida. No es
+/// un castigo: un par honesto puede no tener todavía el bloque o haberlo borrado.
+const NOTFOUND_RETRY_MIN: Duration = Duration::from_secs(2);
+/// Tope del plazo de [`NOTFOUND_RETRY_MIN`].
+const NOTFOUND_RETRY_MAX: Duration = Duration::from_secs(60);
+/// Un `notfound` cuyo plazo venció hace más que esto sin que se le volviera a pedir el bloque a
+/// ese par (ya no hacía falta) se olvida. Uno con el plazo vigente no se olvida nunca: el
+/// registro de cada par tiene sitio para toda la ventana ([`SyncConfig::window`]), y con el
+/// registro lleno no se le piden bloques nuevos a ese par.
+const NOTFOUND_FORGET: Duration = Duration::from_secs(600);
 
 /// Contadores de bloques compactos recibidos.
 #[derive(Debug, Default)]
@@ -165,6 +179,9 @@ struct Peer {
     /// Nodo podado (`NODE_NETWORK_LIMITED` sin `NODE_NETWORK`): solo tiene los últimos
     /// [`MIN_BLOCKS_TO_KEEP`] bloques.
     limited: bool,
+    /// Bloques que nos respondió con `notfound`: desde cuándo se le pueden volver a pedir y
+    /// cuántas veces lo respondió ([`NOTFOUND_RETRY_MIN`]).
+    notfound: HashMap<Hash48, (Instant, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -361,7 +378,13 @@ impl Sync {
                         self.flights.remove(&id);
                         if let Some(p) = self.peers.get_mut(&addr) {
                             p.in_flight = p.in_flight.saturating_sub(1);
+                            Self::note_notfound(p, id, now);
                         }
+                    }
+                    // Su compacto a medias tampoco sirve ya: si quedara, el compacto del mismo
+                    // bloque que mande otro par se ignoraría.
+                    if k != InvKind::Tx && self.partials.get(&id).is_some_and(|(a, _)| *a == addr) {
+                        self.partials.remove(&id);
                     }
                 }
                 Vec::new()
@@ -433,18 +456,35 @@ impl Sync {
         out
     }
 
-    /// `getblocktxn`: solo para bloques a ≤ 10 de la punta; índices fuera del bloque cortan.
+    /// `getblocktxn`: las transacciones pedidas de un bloque a ≤ 10 de la punta; índices fuera
+    /// del bloque cortan. De uno más hondo, el bloque completo: se pudo servir compacto justo
+    /// antes de que la punta avanzara, y sin respuesta el que lo pidió se quedaba esperando todo
+    /// el plazo del vuelo (como Bitcoin Core con `MAX_BLOCKTXN_DEPTH`). Si no se tiene el bloque
+    /// o no se puede leer, `notfound`: así el otro lo pide a otro par en vez de esperar.
     fn serve_blocktxn(&self, chain: &Chain, addr: SocketAddr, g: &GetBlockTxn) -> Vec<Action> {
         let tip_h = chain.tip().map_or(0, |t| t.height);
-        let recent = chain
-            .entry(&g.block)
-            .is_some_and(|e| tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH);
-        if !recent {
-            return Vec::new();
-        }
-        let Ok(Some(b)) = chain.block(&g.block) else {
-            return Vec::new();
+        let no_esta = || {
+            vec![Action::Send(
+                addr,
+                Message::NotFound(vec![(InvKind::Block, g.block)]),
+            )]
         };
+        let Some(e) = chain.entry(&g.block) else {
+            return no_esta();
+        };
+        let recent = tip_h.saturating_sub(e.height) <= COMPACT_SERVE_DEPTH;
+        let Ok(Some(b)) = chain.block(&g.block) else {
+            return no_esta();
+        };
+        if g.indexes.iter().any(|i| *i as usize >= b.txs.len()) {
+            return vec![Action::Disconnect(
+                addr,
+                "getblocktxn fuera del bloque".into(),
+            )];
+        }
+        if !recent {
+            return vec![Action::Send(addr, Message::Block(Box::new(b)))];
+        }
         let mut txs = Vec::with_capacity(g.indexes.len());
         for i in &g.indexes {
             match b.txs.get(*i as usize) {
@@ -853,6 +893,11 @@ impl Sync {
         let requested = self.flights.get(&id).is_some_and(|f| f.peer == addr);
         if requested {
             self.flights.remove(&id);
+            // Si estaba a medias como compacto (el par mandó el bloque completo en vez de las
+            // transacciones que faltaban), ya no hace falta.
+            if self.partials.get(&id).is_some_and(|(a, _)| *a == addr) {
+                self.partials.remove(&id);
+            }
             if let Some(p) = self.peers.get_mut(&addr) {
                 p.in_flight = p.in_flight.saturating_sub(1);
             }
@@ -899,6 +944,18 @@ impl Sync {
         out
     }
 
+    /// Anota un `notfound` de `p` para el bloque `id` que se le había pedido: no se le vuelve a
+    /// pedir hasta pasado el plazo, que crece con cada `notfound` suyo de ese bloque. No borra
+    /// ninguna otra entrada: el sitio lo reserva [`Sync::request_blocks`] antes de pedir.
+    fn note_notfound(p: &mut Peer, id: Hash48, now: Instant) {
+        let veces = p.notfound.get(&id).map_or(0, |(_, n)| *n);
+        let espera = NOTFOUND_RETRY_MIN
+            .saturating_mul(1u32 << veces.min(16))
+            .min(NOTFOUND_RETRY_MAX);
+        p.notfound
+            .insert(id, (now + espera, veces.saturating_add(1)));
+    }
+
     /// Pide bloques a los pares con cupo, dentro de la ventana.
     fn request_blocks(&mut self, chain: &Chain, now: Instant) -> Vec<Action> {
         let Some(tip) = chain.tip() else {
@@ -910,6 +967,16 @@ impl Sync {
             .max(1);
         let budget = (self.cfg.max_inflight_bytes / est) as usize;
         let mut out = Vec::new();
+        // Los `notfound` de bloques que ya están (o que ya no se conocen) no hacen falta, ni los
+        // que vencieron hace rato sin que se volviera a pedir el bloque. Uno con el plazo
+        // vigente no se borra nunca.
+        for p in self.peers.values_mut() {
+            p.notfound.retain(|id, (t, _)| {
+                chain.entry(id).is_some_and(|e| !e.has(status::HAVE_DATA))
+                    && now.saturating_duration_since(*t) <= NOTFOUND_FORGET
+            });
+        }
+        let tope_nf = usize::try_from(self.cfg.window).unwrap_or(usize::MAX);
         let mut addrs: Vec<SocketAddr> = self.peers.keys().copied().collect();
         addrs.sort_by_key(|a| self.peers.get(a).map_or(0, |p| p.in_flight));
         for addr in addrs {
@@ -930,6 +997,17 @@ impl Sync {
             let Some(fork) = chain.index().find_fork(&tip.id, &best.id) else {
                 continue;
             };
+            // Sitio en su registro de `notfound` para los bloques que todavía no tiene anotados:
+            // cada uno que se le pida puede volver con `notfound`, igual que los que ya están en
+            // vuelo con él. Con el registro lleno, solo se le vuelven a pedir los anotados.
+            let en_vuelo_sin_nota = self
+                .flights
+                .iter()
+                .filter(|(id, f)| f.peer == addr && !peer.notfound.contains_key(*id))
+                .count();
+            let mut sitio = tope_nf
+                .saturating_sub(peer.notfound.len())
+                .saturating_sub(en_vuelo_sin_nota);
             let mut ids = Vec::new();
             for h in fork.height + 1..=best.height.min(max_h) {
                 if ids.len() >= free.min(room) {
@@ -944,9 +1022,19 @@ impl Sync {
                 if e.has(status::HAVE_DATA) || self.flights.contains_key(&e.id) {
                     continue;
                 }
+                // Nos respondió `notfound` hace poco: lo pide otro par, o este más tarde.
+                if peer.notfound.get(&e.id).is_some_and(|(t, _)| now < *t) {
+                    continue;
+                }
                 // A un nodo podado no se le piden bloques que ya pudo haber borrado.
                 if peer.limited && best.height.saturating_sub(h) >= MIN_BLOCKS_TO_KEEP {
                     continue;
+                }
+                if !peer.notfound.contains_key(&e.id) {
+                    if sitio == 0 {
+                        continue;
+                    }
+                    sitio -= 1;
                 }
                 ids.push(e.id);
             }
@@ -1211,6 +1299,11 @@ pub async fn run(
     let mut tick = tokio::time::interval(cfg.tick);
     let mut last_height = None;
     let mut local_open = true;
+    // Puntas publicadas (por el RPC al minar, o por este mismo bucle). La que hay al empezar ya
+    // se conoce.
+    let mut puntas = avisos.subscribe();
+    puntas.mark_unchanged();
+    let mut puntas_open = true;
     loop {
         let mut racts: Vec<RelayAction> = Vec::new();
         let acts = tokio::select! {
@@ -1279,6 +1372,14 @@ pub async fn run(
                 match w {
                     Some(w) => relay.local(w),
                     None => local_open = false,
+                }
+                Vec::new()
+            }
+            r = puntas.changed(), if puntas_open => {
+                // Un bloque propio ya conectado (validado y guardado): nada que procesar acá; al
+                // final de esta vuelta `announce` lo anuncia a cada par que no lo tenga.
+                if r.is_err() {
+                    puntas_open = false;
                 }
                 Vec::new()
             }
@@ -1871,12 +1972,154 @@ mod tests {
         assert!(matches!(&acts[0], Action::Send(_, Message::BlockTxn(bt)) if bt.txs.len() == 1));
         let acts = s.on_message(&mut src, addr(1), ask(vec![0, 1]), NOW, t);
         assert!(matches!(&acts[0], Action::Disconnect(..)));
-        // De un bloque viejo no se sirve.
+        // De un bloque viejo, el bloque completo.
         let old = Message::GetBlockTxn(GetBlockTxn {
             block: id(&blocks[4]),
             indexes: vec![0],
         });
-        assert!(s.on_message(&mut src, addr(1), old, NOW, t).is_empty());
+        let acts = s.on_message(&mut src, addr(1), old, NOW, t);
+        assert!(matches!(&acts[0], Action::Send(_, Message::Block(b)) if **b == blocks[4]));
+    }
+
+    #[test]
+    fn getblocktxn_de_un_bloque_que_dejo_de_ser_reciente_recibe_el_bloque_completo() {
+        // Se sirvió compacto y la punta avanzó más de 10 antes del getblocktxn (una ráfaga):
+        // sin respuesta, el que pidió esperaba todo el plazo del vuelo.
+        let (mut src, blocks) = source(20);
+        let t = Instant::now();
+        let mut s = Sync::new(SyncConfig::default());
+        s.on_ready(&src, addr(1), &info(), NOW, t);
+        let ask = |indexes: Vec<u32>| {
+            Message::GetBlockTxn(GetBlockTxn {
+                block: ids::block_id(&blocks[4].header),
+                indexes,
+            })
+        };
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0]), NOW, t);
+        assert!(
+            matches!(&acts[..], [Action::Send(a, Message::Block(b))] if *a == addr(1) && **b == blocks[4]),
+            "{acts:?}"
+        );
+        // Los índices se siguen comprobando: fuera del bloque, corta.
+        let acts = s.on_message(&mut src, addr(1), ask(vec![0, 1]), NOW, t);
+        assert!(matches!(&acts[..], [Action::Disconnect(..)]), "{acts:?}");
+        // Un bloque que no tiene: notfound, para que el otro lo pida a otro par.
+        let nada = Message::GetBlockTxn(GetBlockTxn {
+            block: Hash48([7; 48]),
+            indexes: vec![0],
+        });
+        let acts = s.on_message(&mut src, addr(1), nada, NOW, t);
+        assert!(
+            matches!(&acts[..], [Action::Send(a, Message::NotFound(v))]
+                if *a == addr(1) && *v == vec![(InvKind::Block, Hash48([7; 48]))]),
+            "{acts:?}"
+        );
+    }
+
+    #[test]
+    fn compacto_a_medias_se_completa_con_el_bloque_entero() {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), ahora, t);
+        let pedidos = getdata(&s.on_message(&mut c, a, headers(&blocks), ahora, t));
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        assert!(!s.ibd, "la prueba es fuera de IBD");
+        // Un compacto al que le falta la coinbase (como si no estuviera en la mempool).
+        let id = ids::block_id(&blocks[2].header);
+        let mut cb = crate::compact::build(&blocks[2], 7);
+        let key = quantic_p2p::compact::ShortIdKey::new(&blocks[2].header, 7);
+        cb.prefilled.clear();
+        cb.short_ids
+            .insert(0, key.short_id(&ids::wtxid(&blocks[2].txs[0])));
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), a, cb, ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(g))] if g.block == id && g.indexes == vec![0]),
+            "{acts:?}"
+        );
+        assert_eq!(s.partials.len(), 1);
+        // El par manda el bloque completo (ya no era reciente): se conecta y el compacto a
+        // medias se olvida.
+        let acts = s.on_message(
+            &mut c,
+            a,
+            Message::Block(Box::new(blocks[2].clone())),
+            ahora,
+            t,
+        );
+        assert!(
+            acts.iter()
+                .all(|x| !matches!(x, Action::Punish(..) | Action::Disconnect(..))),
+            "{acts:?}"
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+        assert!(s.partials.is_empty());
+    }
+
+    #[test]
+    fn notfound_borra_el_compacto_a_medias_y_se_acepta_el_de_otro_par() {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let (a, b) = (addr(1), addr(2));
+        s.on_ready(&c, a, &info(), ahora, t);
+        s.on_ready(&c, b, &info(), ahora, t);
+        let mut pedidos = getdata(&s.on_message(&mut c, a, headers(&blocks), ahora, t));
+        pedidos.extend(getdata(&s.on_message(
+            &mut c,
+            b,
+            headers(&blocks),
+            ahora,
+            t,
+        )));
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        assert!(!s.ibd, "la prueba es fuera de IBD");
+        let id = ids::block_id(&blocks[2].header);
+        // Un compacto al que le falta la coinbase (como si no estuviera en la mempool).
+        let a_medias = || {
+            let mut cb = crate::compact::build(&blocks[2], 7);
+            let key = quantic_p2p::compact::ShortIdKey::new(&blocks[2].header, 7);
+            cb.prefilled.clear();
+            cb.short_ids
+                .insert(0, key.short_id(&ids::wtxid(&blocks[2].txs[0])));
+            cb
+        };
+        let (quien, _) = pedidos[0];
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), quien, a_medias(), ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(_, Message::GetBlockTxn(_))]),
+            "{acts:?}"
+        );
+        // No lo tiene (o no lo puede leer): el compacto a medias se olvida y el bloque se pide
+        // de nuevo.
+        let acts = s.on_message(
+            &mut c,
+            quien,
+            Message::NotFound(vec![(InvKind::Block, id)]),
+            ahora,
+            t,
+        );
+        assert!(s.partials.is_empty());
+        let otra = getdata(&acts);
+        assert_eq!(otra.len(), 1, "{acts:?}");
+        // El compacto del par al que se le pidió ahora no se ignora.
+        let (nuevo, _) = otra[0];
+        let acts = s.on_cmpct(&mut c, &Mempool::default(), nuevo, a_medias(), ahora);
+        assert!(
+            matches!(&acts[..], [Action::Send(x, Message::GetBlockTxn(g))] if *x == nuevo && g.block == id),
+            "{acts:?}"
+        );
     }
 
     #[test]
@@ -1923,5 +2166,226 @@ mod tests {
             acts.iter()
                 .any(|a| matches!(a, Action::Send(_, Message::Headers(v)) if v.len() == 20))
         );
+    }
+
+    /// Dos de tres bloques ya en la cadena y los pares listos con los encabezados de los tres:
+    /// el tercero queda pedido a uno de ellos.
+    fn falta_uno(pares: &[SocketAddr]) -> (Chain, Vec<Block>, Sync, Instant, SocketAddr) {
+        let (_, blocks) = source(3);
+        let mut c = chain();
+        for b in &blocks[..2] {
+            c.process_block(b, NOW).unwrap();
+        }
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let ahora = T0 + 10;
+        let mut pedidos = Vec::new();
+        for &a in pares {
+            s.on_ready(&c, a, &info(), ahora, t);
+            pedidos.extend(getdata(&s.on_message(
+                &mut c,
+                a,
+                headers(&blocks),
+                ahora,
+                t,
+            )));
+        }
+        assert_eq!(pedidos.len(), 1, "{pedidos:?}");
+        (c, blocks, s, t, pedidos[0].0)
+    }
+
+    fn sin_castigo(acts: &[Action]) {
+        assert!(
+            acts.iter()
+                .all(|a| !matches!(a, Action::Punish(..) | Action::Disconnect(..))),
+            "{acts:?}"
+        );
+    }
+
+    #[test]
+    fn notfound_lo_pide_enseguida_a_otro_par_y_no_al_mismo() {
+        let (mut c, blocks, mut s, t, quien) = falta_uno(&[addr(1), addr(2)]);
+        let id = ids::block_id(&blocks[2].header);
+        let acts = s.on_message(
+            &mut c,
+            quien,
+            Message::NotFound(vec![(InvKind::Block, id)]),
+            T0 + 10,
+            t,
+        );
+        sin_castigo(&acts);
+        let otra = getdata(&acts);
+        assert_eq!(otra.len(), 1, "{acts:?}");
+        let (otro, ref pedido) = otra[0];
+        assert_ne!(otro, quien, "no se le vuelve a pedir al que no lo tiene");
+        assert_eq!(pedido, &vec![id]);
+        // Llega del otro par, sin esperar.
+        s.on_message(
+            &mut c,
+            otro,
+            Message::Block(Box::new(blocks[2].clone())),
+            T0 + 10,
+            t,
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+        // Y lo anotado del primero ya no hace falta.
+        s.tick(&c, t);
+        assert!(s.peers[&quien].notfound.is_empty());
+    }
+
+    #[test]
+    fn con_un_solo_par_notfound_se_reintenta_despues_con_espera_creciente() {
+        let (mut c, blocks, mut s, t, a) = falta_uno(&[addr(1)]);
+        let id = ids::block_id(&blocks[2].header);
+        let nf = || Message::NotFound(vec![(InvKind::Block, id)]);
+        // Primer notfound: no se vuelve a pedir enseguida ni antes de 2 s.
+        let acts = s.on_message(&mut c, a, nf(), T0 + 10, t);
+        sin_castigo(&acts);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        let acts = s.tick(&c, t + Duration::from_millis(1_999));
+        sin_castigo(&acts);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        // A los 2 s, sí.
+        let t1 = t + NOTFOUND_RETRY_MIN;
+        let acts = s.tick(&c, t1);
+        assert_eq!(getdata(&acts), vec![(a, vec![id])]);
+        // Segundo notfound: ahora espera el doble.
+        let acts = s.on_message(&mut c, a, nf(), T0 + 10, t1);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        assert!(getdata(&s.tick(&c, t1 + Duration::from_millis(3_999))).is_empty());
+        let t2 = t1 + 2 * NOTFOUND_RETRY_MIN;
+        assert_eq!(getdata(&s.tick(&c, t2)), vec![(a, vec![id])]);
+        // Si al final lo tiene, se acepta.
+        s.on_message(
+            &mut c,
+            a,
+            Message::Block(Box::new(blocks[2].clone())),
+            T0 + 10,
+            t2,
+        );
+        assert_eq!(c.tip().map(|e| e.height), Some(3));
+    }
+
+    #[test]
+    fn un_par_que_siempre_responde_notfound_no_provoca_un_bucle() {
+        let (mut c, blocks, mut s, t, a) = falta_uno(&[addr(1)]);
+        let id = ids::block_id(&blocks[2].header);
+        let mut ahora = t;
+        let mut pedidos = 1;
+        let mut esperas = Vec::new();
+        // Un minuto de cada vez durante media hora: cada respuesta dobla la espera, hasta el
+        // tope; nunca se pide otra vez en la misma vuelta del notfound.
+        let mut desde = ahora;
+        for _ in 0..30 * 60 {
+            let acts = s.on_message(
+                &mut c,
+                a,
+                Message::NotFound(vec![(InvKind::Block, id)]),
+                T0 + 10,
+                ahora,
+            );
+            sin_castigo(&acts);
+            assert!(getdata(&acts).is_empty(), "{acts:?}");
+            // Se avanza de a 1 s hasta que se vuelve a pedir.
+            loop {
+                ahora += Duration::from_secs(1);
+                let acts = s.tick(&c, ahora);
+                sin_castigo(&acts);
+                if !getdata(&acts).is_empty() {
+                    break;
+                }
+                assert!(ahora.duration_since(desde) <= NOTFOUND_RETRY_MAX);
+            }
+            esperas.push(ahora.duration_since(desde).as_secs());
+            desde = ahora;
+            pedidos += 1;
+            if ahora.duration_since(t) > Duration::from_secs(30 * 60) {
+                break;
+            }
+        }
+        assert_eq!(&esperas[..6], &[2, 4, 8, 16, 32, 60], "{esperas:?}");
+        assert!(esperas[6..].iter().all(|&e| e == 60), "{esperas:?}");
+        // En media hora, unos 35 pedidos y no miles.
+        assert!(pedidos < 40, "{pedidos}");
+        assert_eq!(c.tip().map(|e| e.height), Some(2));
+    }
+
+    #[test]
+    fn con_el_registro_de_notfound_lleno_no_se_piden_bloques_nuevos_a_ese_par() {
+        // Ventana de 4: tras 4 notfound vigentes, al par no se le pide nada más, y ninguna de
+        // las 4 entradas se olvida mientras su plazo siga vigente.
+        let (_, blocks) = source(8);
+        let mut c = chain();
+        let cfg = SyncConfig {
+            window: 4,
+            ..SyncConfig::default()
+        };
+        let mut s = Sync::new(cfg);
+        let t = Instant::now();
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), NOW, t);
+        let acts = s.on_message(&mut c, a, headers(&blocks), NOW, t);
+        let pedidos: Vec<Hash48> = getdata(&acts).into_iter().flat_map(|(_, v)| v).collect();
+        assert_eq!(pedidos.len(), 4, "{acts:?}");
+        let nf = pedidos.iter().map(|id| (InvKind::Block, *id)).collect();
+        let acts = s.on_message(&mut c, a, Message::NotFound(nf), NOW, t);
+        assert!(getdata(&acts).is_empty(), "{acts:?}");
+        assert_eq!(s.peers[&a].notfound.len(), 4);
+        let casi = t + NOTFOUND_RETRY_MIN - Duration::from_millis(1);
+        assert!(getdata(&s.tick(&c, casi)).is_empty());
+        assert!(
+            pedidos
+                .iter()
+                .all(|id| s.peers[&a].notfound.contains_key(id))
+        );
+        // Al vencer el plazo se le vuelven a pedir esos mismos, no otros.
+        let mas: Vec<Hash48> = getdata(&s.tick(&c, t + NOTFOUND_RETRY_MIN))
+            .into_iter()
+            .flat_map(|(_, v)| v)
+            .collect();
+        assert_eq!(mas.len(), 4);
+        assert!(mas.iter().all(|id| pedidos.contains(id)));
+    }
+
+    #[test]
+    fn con_mas_bloques_que_la_ventana_y_el_reloj_parado_cada_bloque_se_pide_una_vez() {
+        // Un solo par, que responde notfound a todo, y más bloques que la ventana (1024): con el
+        // reloj parado ninguna espera vence, así que ningún bloque se debe pedir dos veces.
+        let (_, blocks) = source(1_100);
+        let mut c = chain();
+        let mut s = Sync::new(SyncConfig::default());
+        let t = Instant::now();
+        let a = addr(1);
+        s.on_ready(&c, a, &info(), NOW, t);
+        let mut acts = s.on_message(&mut c, a, headers(&blocks), NOW, t);
+        let mut veces: HashMap<Hash48, u32> = HashMap::new();
+        let mut vueltas = 0;
+        loop {
+            sin_castigo(&acts);
+            let pedidos: Vec<Hash48> = getdata(&acts).into_iter().flat_map(|(_, v)| v).collect();
+            if pedidos.is_empty() {
+                acts = s.tick(&c, t);
+                if getdata(&acts).is_empty() {
+                    break;
+                }
+                continue;
+            }
+            for id in &pedidos {
+                *veces.entry(*id).or_default() += 1;
+            }
+            vueltas += 1;
+            assert!(
+                vueltas < 1_000,
+                "no termina: {} pedidos",
+                veces.values().sum::<u32>()
+            );
+            let nf = pedidos.into_iter().map(|id| (InvKind::Block, id)).collect();
+            acts = s.on_message(&mut c, a, Message::NotFound(nf), NOW, t);
+        }
+        let repetidos = veces.values().filter(|&&n| n > 1).count();
+        assert_eq!(repetidos, 0, "{repetidos} bloques pedidos más de una vez");
+        assert_eq!(veces.len(), 1_024, "toda la ventana, una vez");
+        // Lo anotado no pasa de la ventana.
+        assert!(s.peers[&a].notfound.len() <= 1_024);
     }
 }

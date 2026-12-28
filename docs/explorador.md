@@ -62,6 +62,20 @@ El explorador usa el RPC tal como está, sin métodos ni campos nuevos.
   enlaces llevan `?bloque=`). Buscar su txid solo encuentra las que están en la mempool, y la página
   lo dice.
 
+### Mejoras futuras (decididas para más adelante)
+
+El dueño decidió dejar el explorador como está (2026-12-22). Quedan anotadas para más adelante, sin
+plazo, y cualquiera de las tres necesita su propio PR:
+
+- **Índice de extensiones en el nodo.** La página de compromisos de la L2 podría consultarlo en vez
+  de leer los bloques enteros de a 20.
+- **Paginación en el RPC.** Por ejemplo, en `getaddresstxids`, para no recibir la lista entera de
+  una dirección.
+- **Lo quemado por bloque** (tarifa base × vsize, C10). Necesitaría que el RPC dé la tarifa base de
+  un bloque pasado.
+
+El explorador **no se abre a mainnet**: sigue sin arrancar allí.
+
 ## Ponerlo en marcha
 
 1. En el nodo, un usuario de `rpcauth` propio con **exactamente** estos métodos:

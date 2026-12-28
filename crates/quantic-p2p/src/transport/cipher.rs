@@ -79,8 +79,13 @@ impl<W: AsyncWrite + Unpin> FrameWriter<W> {
         let body = c
             .encrypt(&n, payload)
             .map_err(|_| TransportError::BadFrame)?;
-        self.io.write_all(&len).await?;
-        self.io.write_all(&body).await?;
+        // Una sola escritura: los mismos bytes en el mismo orden (largo cifrado y después el
+        // cuerpo, con los nonces de siempre). En dos, la segunda podía esperar al ACK de la
+        // primera (Nagle con ACK diferido, unos 40 ms).
+        let mut trama = Vec::with_capacity(len.len() + body.len());
+        trama.extend_from_slice(&len);
+        trama.extend_from_slice(&body);
+        self.io.write_all(&trama).await?;
         self.io.flush().await?;
         Ok(())
     }
@@ -114,5 +119,72 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         let (c, n) = self.dir.next();
         c.decrypt(&n, body.as_slice())
             .map_err(|_| TransportError::BadFrame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    use super::*;
+
+    /// Escritor que cuenta las llamadas a `poll_write` y guarda los bytes.
+    #[derive(Default)]
+    struct Contador {
+        escrituras: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl AsyncWrite for Contador {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            self.escrituras += 1;
+            self.bytes.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn cada_trama_sale_en_una_sola_escritura_con_los_mismos_bytes() {
+        let llave = Zeroizing::new([7u8; 32]);
+        let mut w = FrameWriter::new(Contador::default(), llave.clone());
+        let mensajes: [&[u8]; 3] = [b"", b"hola", &[9u8; 5000]];
+        for (i, m) in mensajes.iter().enumerate() {
+            w.send(m).await.unwrap();
+            assert_eq!(
+                w.io.escrituras,
+                i + 1,
+                "la trama {i} salió en más de una escritura"
+            );
+        }
+        // Los bytes son los de siempre: largo cifrado con un nonce y cuerpo con el siguiente.
+        let mut d = Dir::new(llave.clone());
+        let mut esperado = Vec::new();
+        for m in mensajes {
+            let (c, n) = d.next();
+            esperado.extend(c.encrypt(&n, &(m.len() as u32).to_le_bytes()[..]).unwrap());
+            let (c, n) = d.next();
+            esperado.extend(c.encrypt(&n, m).unwrap());
+        }
+        assert_eq!(w.io.bytes, esperado);
+        // Y el otro lado las lee igual.
+        let mut r = FrameReader::new(&w.io.bytes[..], llave);
+        for m in mensajes {
+            assert_eq!(r.recv().await.unwrap(), m);
+        }
     }
 }

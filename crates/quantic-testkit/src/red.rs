@@ -142,8 +142,20 @@ impl Nodo {
         connect: u16,
         extra: &str,
     ) -> Result<Self, PuertoOcupado> {
+        Self::intentar_en(bin, dir, p2p_port, puerto_libre(), connect, extra).await
+    }
+
+    /// Como [`Nodo::intentar`], con el puerto RPC dado: para volver a arrancar un nodo con los
+    /// mismos puertos ([`Red::reiniciar`]).
+    pub async fn intentar_en(
+        bin: &Path,
+        dir: &Path,
+        p2p_port: u16,
+        rpc_port: u16,
+        connect: u16,
+        extra: &str,
+    ) -> Result<Self, PuertoOcupado> {
         std::fs::create_dir_all(dir).unwrap();
-        let rpc_port = puerto_libre();
         let cfg = dir.join("q.toml");
         std::fs::write(
             &cfg,
@@ -300,6 +312,9 @@ impl Nodo {
 pub struct Red {
     pub nodos: Vec<Nodo>,
     unida: watch::Sender<bool>,
+    /// Carpeta y puerto de entrada (el puente que lleva al siguiente) de cada nodo, para
+    /// [`Red::reiniciar`].
+    carpetas: Vec<(PathBuf, u16)>,
     _dir: Carpeta,
 }
 
@@ -372,6 +387,7 @@ impl Red {
         // Los enlaces dentro de un grupo no se cortan nunca.
         let (siempre, dentro) = watch::channel(true);
         let mut nodos = Vec::new();
+        let mut carpetas = Vec::new();
         for i in 0..NODOS {
             let sig = (i + 1) % NODOS;
             let escucha = escuchar_libre().await;
@@ -380,6 +396,7 @@ impl Red {
             let estado = if i % 2 == 1 { &cruza } else { &dentro };
             tokio::spawn(puente(escucha, p2p[sig].clone(), estado.clone()));
             let d = dir.0.join(format!("n{i}"));
+            carpetas.push((d.clone(), entrada));
             let mut ultimo = String::new();
             let mut arrancado = None;
             for _ in 0..INTENTOS_PUERTO {
@@ -403,6 +420,7 @@ impl Red {
         let red = Self {
             nodos,
             unida,
+            carpetas,
             _dir: dir,
         };
         red.esperar_pares(2).await;
@@ -418,6 +436,54 @@ impl Red {
             }
             true
         })
+        .await;
+    }
+
+    /// Mata el nodo `i` y lo vuelve a arrancar con `bin`, `extra`, la misma carpeta y los mismos
+    /// puertos (P2P y RPC), así que quien lo usaba sigue en la misma dirección. Vuelve cuando el
+    /// anillo está otra vez conectado y el nodo reiniciado tiene la misma punta que los demás
+    /// (hasta 60 s, como [`esperar`]). Su mempool empieza vacía.
+    ///
+    /// Sin `production` la cadena vive en memoria, así que el nodo vuelve desde el génesis y la
+    /// baja otra vez de sus pares. Si la prueba lo usara antes de que termine (por ejemplo, para
+    /// minar), vería una cadena a medias o crearía un bloque rival a la misma altura que la red,
+    /// con el mismo trabajo: un empate que nadie resuelve hasta el bloque siguiente.
+    pub async fn reiniciar(&mut self, i: usize, bin: &str, extra: &str) {
+        let (p2p, rpc) = (self.nodos[i].p2p_port, self.nodos[i].rpc_port);
+        let (dir, entrada) = self.carpetas[i].clone();
+        // El viejo suelta los puertos antes de que arranque el nuevo.
+        let _ = self.nodos[i].child.kill();
+        let _ = self.nodos[i].child.wait();
+        let mut ultimo = String::new();
+        for _ in 0..INTENTOS_PUERTO {
+            match Nodo::intentar_en(Path::new(bin), &dir, p2p, rpc, entrada, extra).await {
+                Ok(n) => {
+                    self.nodos[i] = n;
+                    self.esperar_pares(2).await;
+                    self.esperar_misma_punta(i).await;
+                    return;
+                }
+                Err(PuertoOcupado(log)) => {
+                    ultimo = log;
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
+        }
+        panic!("n{i}: no volvió a arrancar con los mismos puertos:\n{ultimo}");
+    }
+
+    /// Espera a que el nodo `i` y todos los demás tengan la misma punta.
+    async fn esperar_misma_punta(&self, i: usize) {
+        esperar(
+            &format!("n{i} reiniciado con la misma punta que los demás"),
+            async || {
+                let mut puntas = Vec::with_capacity(self.nodos.len());
+                for n in &self.nodos {
+                    puntas.push(n.punta().await);
+                }
+                puntas.windows(2).all(|w| w[0] == w[1])
+            },
+        )
         .await;
     }
 

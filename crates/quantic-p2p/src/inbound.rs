@@ -76,6 +76,7 @@ pub async fn serve(
                     continue;
                 };
                 info!(%addr, "conexión entrante");
+                crate::peer::sin_nagle(&stream, addr);
                 let link = Link {
                     addr,
                     outbound: false,

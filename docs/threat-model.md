@@ -11,6 +11,12 @@
 | Eclipse | ≥ 10 salientes, diversidad /16 | `addrman.rs` |
 | Spam para subir el bloque | Penalización cuadrática y tarifa base quemada | `blocksize.rs`, `fees.rs` |
 | Custodios de checkpoints coludidos | 5 de 7, caducidad anual, retiro programado | `checkpoint.rs` |
+| Un par manda el encabezado de un bloque honesto con otro cuerpo para que se marque inválido | Las raíces de Merkle se comprueban antes que nada; solo el cuerpo verdadero puede marcar el id. La AuxPoW se mide aparte y tiene topes propios | `validation.rs` (`check_block`), `block.rs` (`MAX_AUXPOW_BYTES`) |
+| Pares que se portan mal o agotan recursos | Puntaje de mal comportamiento y baneo, guardado en disco; una IP baneada se corta antes del apretón de manos (sin gastar ML-KEM) | `banman.rs` |
+| Inundar la mempool | Tope de 300 MB (sale el paquete de menor propina), ≤ 25 ancestros y ≤ 25 descendientes, reglas de reemplazo | `quantic-mempool` |
+| Abuso del RPC | Cookie o `rpcauth` (sal y HMAC-SHA256, nunca la contraseña) con lista de métodos por usuario; comparación en tiempo constante, 250 ms tras un fallo, `Content-Type: application/json`, topes de cuerpo, lote y peticiones a la vez | `quantic-rpc` |
+| Servicios web expuestos (faucet, cartera web, explorador) | Ninguno arranca en mainnet; RPC solo por loopback con un usuario limitado; límite por IP, CSP y cabeceras | `quantic-web` |
+| La federación de la L2 roba (si `k` miembros se ponen de acuerdo) | **No se impide en la cadena**: es una L2 con confianza. Se ve en público y solo se mitiga fuera de la cadena. El prototipo y su servicio funcionan solo en testnet o regtest | [l2/federada.md § 9.1](l2/federada.md) |
 
 ## Commit-reveal: qué cubre y qué no
 

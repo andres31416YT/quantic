@@ -33,6 +33,126 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   después del lanzamiento). `quantic-ckp genesis` avisa en el mismo caso.
 
 ### Añadido
+- **Límite de gasto del coordinador en la L2** (`docs/l2/federada.md` § 13): cada miembro
+  firma como mucho `limite_tarifas` quanta de tarifa (12 QTIC por defecto) en los lotes de
+  una ventana móvil de `ventana_gasto` bloques de su nodo (720). Cada lote cuenta una vez, con la
+  tarifa mayor de sus versiones, confirmado o no; las alturas se anotan en `firmados.reg` (líneas
+  `w`, que se leen junto con las `v` de antes), así que sobreviven a un reinicio y no dependen del
+  coordinador. Los miembros no firman lotes sin transacciones ni depósitos, y el coordinador no los
+  propone. Al llegar al límite, el coordinador avisa y la L2 espera sin perder nada.
+- **Medición: análisis estadístico de la tesis** (`medicion/analisis.py`, solo probado con datos
+  sintéticos). Por combinación: media, mediana, desviación, p95, IC 95 % y cambio relativo.
+  Cinco contrastes unilaterales corregidos por Holm, con tablas CSV, gráficos e informe con todos
+  los valores p. `piloto.py` guarda ahora `duracion_s` y `espera_carga_s`. Las bibliotecas van
+  fijadas en `medicion/requirements-analisis.txt`.
+- **Resistencia de la L2 federada** (`resistencia/federada.py`, solo regtest). Usa 4 nodos, el
+  coordinador, 15 miembros y 2 espejos. Mata al azar nodos, el coordinador, miembros (hasta 4,
+  y a veces 5 para comprobar que la L2 para y vuelve) y espejos, y sube la tasa. Comprueba
+  además que no hay dobles firmas, que los espejos coinciden y que el puente cubre la deuda.
+  `quantic-medicion`: `l2-preparar --deposito-quanta --puente-quanta`,
+  `l2-reconstruir --puente-quanta` y `generar --tasa`.
+- **Fuzzing de la L2.** Cinco objetivos nuevos en `fuzz/`, también en el fuzzing nocturno
+  (`fuzz.yml`, 30 min cada uno):
+  - `l2_mensajes`: la autenticación de pedidos y respuestas entre coordinador y miembro, el
+    pedido de firma, la respuesta con firma y el aviso de lote publicado;
+  - `l2_espejo`: la respuesta de una fuente a un espejo;
+  - `l2_propuesta`: `propuesta.json`;
+  - `l2_firmados`: `firmados.reg`;
+  - `l2_pendientes`: `pendientes.reg`.
+
+  Comprueban que nada entra en pánico ni reserva más de lo que traen los datos, que una MAC
+  solo vale para su cuerpo, ruta y método, y que un `firmados.reg` arbitrario nunca deja firmar
+  otro lote con un número ya anotado. Los puntos de entrada viven en `quantic_l2_servicio::fuzz`,
+  detrás de la feature `fuzzing`, que solo usa `fuzz/`. `l2_firmados` prueba también las
+  versiones del reemplazo por tarifa (otra huella nunca, un reemplazo solo con más tarifa, nada
+  se pierde al reabrir) y cada registro con las sumas recalculadas, y arranca de semillas
+  válidas (`fuzz/semillas/l2_firmados`, con sus sumas calculadas aparte en Python). El CI y
+  `check.sh` compilan ahora con `--features fuzzing` y corren la prueba de los arneses.
+- **L2, la tasa de un lote cuando los nodos no coinciden (solo regtest).** El coordinador pide a
+  cada miembro la tasa mínima de su nodo (`POST /tasa`, autenticada, 5 s como mucho) y solo
+  descarta las respuestas inválidas o fuera de tiempo. La tasa del lote es la mayor entre la
+  mínima de su nodo y la 11.ª más baja de los miembros. Si responden menos de `k`, no propone y
+  lo dice. Cada miembro sigue rechazando una tasa menor que su mínima, y firma como mucho la
+  mayor entre el doble de su mínima y `tasa_tope` (64 quanta/vB por defecto, el mismo en todos
+  los miembros). Peor caso con tarifas bajas: 0,064 QTIC del sobrante del puente por lote y
+  46,5 QTIC por día. Por encima de 32 de mínima, el límite vuelve a ser el doble. Queda sin
+  cubrir que, por encima de 64, 5 o más miembros con una mínima fuera de `[t/2, t]` impiden las
+  11 firmas. El reemplazo por tarifa usa la misma regla. Antes, un nodo reiniciado tras una subida de tasa dejaba la L2 parada (en
+  la resistencia de 3 h, unos 125 de 180 minutos). Diseño en `docs/l2/federada.md` § 12; prueba
+  en `tasa_entre_nodos_distintos`; `Red::reiniciar` en el testkit.
+- **L2, reemplazo por tarifa del mismo lote (solo regtest, sin fusionar).** Si la tasa mínima
+  sube por encima de la de una propuesta guardada, o de un lote publicado que ya no está en un
+  bloque ni en la mempool, el coordinador pide otra versión **del mismo lote**. Es el mismo
+  número, la misma raíz, los mismos barridos y retiros, y gasta la misma salida puente. Solo
+  cambian la tarifa y el cambio del puente (`huella_lote`), así que en la cadena solo puede
+  confirmarse una de las dos.
+
+  Cada miembro comprueba la huella por su cuenta, que la tarifa sea mayor que la de las
+  versiones que ya firmó, el tope de 4 versiones y el de la tasa (el doble de la mínima de su
+  nodo), y que no haya firmado ningún lote posterior. Lo anota en `firmados.reg` (líneas
+  `v n huella hash tarifa`) antes de firmar. Las líneas de antes se siguen leyendo y no admiten
+  reemplazos.
+
+  Coordinador y miembros siguen la versión que se confirme, también la primera. El lote
+  siguiente espera a que el reemplazado sea firme. Si la propuesta deja de valer por otra causa,
+  no se reemplaza: la L2 se detiene con un aviso. Diseño en `docs/l2/federada.md` § 11, salida D.
+- **Prueba de resistencia en regtest** (`resistencia/`). 4 nodos y el servicio de la L2 durante
+  horas, con tráfico constante, cortes con SIGKILL, reinicios, particiones y reorganizaciones de
+  hasta 20 bloques. Comprueba cada cierto tiempo y al final la misma punta, el mismo UTXO, la
+  emisión, que no se pierda ninguna transacción aceptada por la L2 y que su estado coincida con
+  el reconstruido (`quantic-medicion l2-reconstruir`, nuevo). Registra memoria, disco y
+  descriptores. Tiene tope de tiempo y de disco, y una semilla para repetirla. El informe de la
+  primera corrida de 3 h está en `resistencia/resultados/`. Solo 127.0.0.1 y carpetas
+  temporales: no levanta ninguna red.
+- **Pruebas de mutación de la L2** (`docs/pruebas-mutacion.md`). Con cargo-mutants sobre
+  `l2-federada` y `l2-servicio` (miembros separados y espejos incluidos): 34 y 65 mutantes
+  sobrevivían. Hay pruebas nuevas para los huecos que importan: barrer dos veces un depósito,
+  una publicación sin la raíz, el margen de `T_d`, el retiro mínimo, las firmas de más o mal
+  formadas, la tarifa estimada, la reutilización de la propuesta guardada, un miembro
+  atrasado, la ventana de tasa en sus bordes, `/publicado` con otro lote del mismo número y el
+  tope del cuerpo del miembro. El documento explica por qué los demás no importan. Solo
+  pruebas: no cambia el código.
+- **L2: espejos de los lotes** (solo regtest; `docs/l2/servicio.md`, «Espejos»; D7). Nuevo
+  `quantic-l2-espejo`: sin llaves, copia cada lote de varias fuentes y lo verifica por su cuenta
+  antes de guardarlo (transacción en un bloque de su nodo y `Puente::reaplicar`). Lo sirve con el
+  mismo formato que el servicio. Detecta y anota a la fuente que miente: lote ilegible, de otro
+  número, que no se aplica, o distinto del verificado con ese número. Un fallo del disco o del
+  nodo propios no cuenta como mentira (`fallos_propios`): el lote se reintenta. Con el servicio
+  apagado, el
+  estado se reconstruye solo desde un espejo. Solo escucha y copia en loopback.
+- **L2: miembros separados** (solo regtest, llaves de PRUEBA; `docs/l2/servicio.md`, «Miembros
+  separados»). Nuevo `quantic-l2-miembro`: un proceso por miembro, con una sola llave y su propia
+  conexión RPC. Antes de firmar rehace el lote por su cuenta (transacciones, depósitos, créditos,
+  retiros y la transacción completa, byte a byte). Nunca firma dos lotes con el mismo número,
+  tampoco tras reiniciarse (`firmados.reg`, sincronizado antes de dar la firma). Si no puede leer
+  ese registro, si no es texto o si falta en una carpeta ya usada, no arranca. Para el último
+  caso, `--rehacer-firmados` lo crea con el lote siguiente marcado como dudoso, y ese lote no lo
+  firma nunca. Una anotación que falla se deshace; si no se puede deshacer, no firma nada más
+  hasta reiniciar. Avanza solo con
+  lotes que su nodo conoce, y los guarda y sirve todos (D7). Con `[[l2.miembros]]`, el servicio
+  no tiene llaves: pide las firmas, comprueba cada una con la llave pública del miembro
+  (`Gasto::comprobar_firma`, nuevo en `l2-federada`) y sin `k` válidas no publica nada. Los
+  mensajes entre los dos van autenticados con HMAC-SHA256 en los dos sentidos, con tope de
+  tamaño, tiempo y peticiones a la vez, y solo por loopback. Las reglas de `l2-federada` no
+  cambian.
+- **Borrador del programa de recompensas por fallos de seguridad** (`docs/recompensas.md`).
+  **No está activo, no promete pagos y no está publicado en ninguna plataforma**; los montos quedan
+  `PENDIENTE(usuario)`. Tiene alcance, cuatro niveles de gravedad con ejemplos de Quantic (robar
+  fondos de la L2 con menos de `k` firmas es Crítica, aunque la L2 sea una herramienta de testnet), lo que
+  queda fuera, reglas para investigar solo en regtest sin dañar a nadie y plazos. Coincide con
+  `SECURITY.md` (canal privado, 72 h, 90 días), que manda si algo difiere. Solo documentación.
+- **Medición: comparación L1 / L2 en regtest** (`medicion/l1l2.py`, `medicion/informe_l1l2.py` y
+  los subcomandos `l2-preparar`, `l2-firmar`, `l2-motor` y `costo` de `quantic-medicion`). Mide la
+  misma transferencia en la cadena base y en la L2 federada, con el servicio real: bytes, vB, costo
+  y tarifa de cada transacción de la L1 (transferencia, depósito y lotes), latencia de la API y del
+  armado del lote, tx/s por la API (que mide el tope de 1 000 peticiones por minuto, no la
+  capacidad) y tx/s del motor sin HTTP. Aparte calcula los tiempos con bloques de 120 s, la
+  capacidad por espacio y cuándo compensa usar la L2 para cada tamaño de lote. Junto a las tx/s
+  que acepta la mempool de la L1 va su capacidad por bloque (4,41 tx/s con 4 MB y 8,82 con 8 MB),
+  porque aceptar no es confirmar; `informe_l1l2.py --readme` escribe la misma tabla en el README. Piloto de 5
+  repeticiones en `medicion/resultados/l1l2-piloto/`: **es un ensayo, no un resultado de la tesis**.
+  La L2 es federada (11 de 15), sin salida unilateral, y en la prueba corre en una sola máquina con
+  llaves de prueba. No cambia el protocolo, las reglas del puente ni el tope del servicio.
 - **Explorador: direcciones y compromisos de la L2** ([`docs/explorador.md`](docs/explorador.md)).
   La página de una dirección muestra saldo, coinbase sin madurar, total recibido e historial de a 25.
   Necesita `addrindex`; sin él, avisa. La de compromisos L2 lista las raíces publicadas en la
@@ -64,8 +184,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   La prueba de punta a punta en regtest hace un depósito, transferencias, un lote y un retiro, con
   un corte con pendientes y otro entre guardar y publicar. Al final, alguien sin la carpeta del
   servicio reconstruye el estado desde los lotes publicados. El objetivo de fuzzing `decode_l2`
-  prueba los decodificadores de lo que el servicio lee de disco y de la API (todavía no está en
-  la matriz de `fuzz.yml`).
+  prueba los decodificadores de lo que el servicio lee de disco y de la API. Corre cada noche en
+  `fuzz.yml`, como los demás.
 - **Puente de la L2 federada con la cadena base, solo regtest** (`l2-federada/src/puente.rs`,
   `docs/l2/federada.md` § 5 y § 6). Usa la hoja 0x03 que ya existe:
   - la salida puente es `{ 11 de 15 } O { 5 de 7 del consejo Y older(T_r) }`;
@@ -84,6 +204,31 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   nodos regtest efímeros: doble acreditación, reembolso después del barrido, reorganización, firmas
   insuficientes, retiro repetido, emergencia antes de tiempo, montos que no cuadran y solvencia. No
   toca el nodo ni ningún crate del protocolo.
+- **Medición: latencia por etapas, segundo y tercer piloto, y 40 repeticiones** (`medicion/`). Un proxy TCP en 127.0.0.1
+  entre A y B separa la latencia en minado, anuncio, pedido, recepción y validación. bitcoind corre
+  con `-checkmempool=0`: la comprobación de depuración de regtest hacía cada envío O(tamaño de la
+  mempool), y esa era la caída de ~955 a ~86 tx/s. `resultados/piloto-2/` explica la dispersión de
+  la latencia de Quantic (el anuncio espera el `tick` de 250 ms del bucle de sincronización, y sin
+  `TCP_NODELAY` aparecen esperas de ~40 ms), y deja las opciones al dueño, sin
+  tocar el nodo. `resultados/piloto-3/` es el nodo con #131 y #132: la latencia de punta a punta
+  de Quantic baja de ~213 a ~122 ms y su CV de 0,27 a 0,07. En «lleno», el informe compara la
+  latencia desde el anuncio en los tres sistemas, porque ahí no se pueden separar recepción y
+  validación. Quedan fijadas 40 repeticiones por sistema y escenario (240 corridas, en una sola
+  sesión y en orden aleatorio): son el valor por omisión de `piloto.py`, que se niega a mezclar
+  sesiones en una misma carpeta. Los pilotos son ensayos, no resultados de la tesis, y las 240
+  corridas todavía no se hicieron.
+- **Medición para la tesis, fuera del nodo** (`medicion/`):
+  - `quantic-medicion` genera transacciones firmadas de 1 entrada sin mandarlas y vuelve a
+    verificar las entradas de un bloque con la función del consenso, en un hilo;
+  - `piloto.py` corre Quantic, el control solo con Schnorr (rama `experimental/solo-schnorr`, que
+    no es segura, no tiene PR y nunca se fusiona) y bitcoind, con el mismo patrón de carga, en
+    nodos regtest efímeros y en orden aleatorio, y guarda los datos en CSV;
+  - `informe.py` arma el informe.
+
+  Mide bytes por transacción y por entrada, verificación por entrada y por bloque, tx/s, bytes/s
+  y latencia de propagación (mediana y p95), con igual número de transacciones y con bloques
+  llenos. `medicion/resultados/piloto/` es un **piloto** de 5 repeticiones por escenario, con la
+  estimación de cuántas harán falta: no es el resultado de la tesis. No toca el nodo.
 - **Prototipo de la L2 federada** ([`l2-federada/`](l2-federada/README.md)): estado en memoria,
   transferencias, retiros y depósitos con la firma híbrida del nodo, armado y verificación de lotes
   sobre el encabezado `QTC-L2-BATCH-v1` y raíces de Merkle, con pruebas de los casos inválidos. Un
@@ -488,6 +633,105 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Docs L2: resultado de la frecuencia de reemplazos y diseño de una comisión que sigue a la tasa**
+  (solo documentación). En [`docs/l2/espera-tras-reemplazo.md`](docs/l2/espera-tras-reemplazo.md):
+  0 de 20 corridas con reemplazo (intervalo de Wilson al 95 %, de 0 a 16,1 %), el criterio acordado
+  y la decisión de mantener la regla de los 21 bloques. Se dicen los límites: solo subidas a 7 y
+  31, un lote por bloque, la espera tras un reemplazo sin medir, y la explicación como hipótesis.
+  Nuevo [`docs/l2/comision.md`](docs/l2/comision.md): tres opciones para que la comisión de la L2
+  siga a la tarifa de la cadena base, comparadas con las tarifas de esas 20 corridas, y la
+  elegida (B: la mediana de la tasa de los últimos 5 lotes en la cadena, sin contar los de hace 5
+  bloques o más). Explica el cálculo, el mínimo y el máximo, y la ventana de tolerancia de 3
+  bloques, con la cobertura si las carteras pagan la comisión del momento o el mínimo admitido.
+  También qué pasa con lo ya firmado, cómo la comprueban los miembros y las carteras, y cuánto
+  cuesta inflarla (unos 5,7 QTIC al día). El límite de gasto de § 13 no cambia.
+- **Documentación de la L2: la espera tras un reemplazo y las corridas con tasa alta** (solo
+  docs). En `docs/l2/federada.md` § 11, la espera del lote siguiente tras un reemplazo por tarifa
+  (21 bloques, unos 42 minutos con bloques de 120 s). En § 13, las dos corridas con tasa alta son
+  una sola muestra cada una y no se pueden comparar, porque solo una tuvo un reemplazo. Nuevo
+  diseño, sin código, con opciones para acortar esa espera
+  ([`docs/l2/espera-tras-reemplazo.md`](docs/l2/espera-tras-reemplazo.md)). En `miembro.rs`, el
+  comentario de `gasto_en_ventana` vuelve a su sitio.
+- **La L2 arranca sin cargar toda la historia** (`l2-servicio`): el coordinador, los miembros y
+  los espejos leen y aplican sus lotes de a uno (`Disco::recorrer_lotes`), en vez de tenerlos
+  todos en memoria a la vez. Las comprobaciones son las mismas: un lote dañado, uno que falta o
+  dos cambiados de lugar siguen impidiendo arrancar. El coordinador guarda en memoria solo los
+  lotes que todavía no son firmes, igual que después de su primera vuelta, y copia el puente solo
+  antes del último lote.
+- **Documentación de la L2 al día con main** (solo docs). En `architecture.md`, el coordinador,
+  los miembros y los espejos. En `audit-scope.md`, las pruebas de la L2 (servicio, miembros,
+  espejos), la mutación y la resistencia, como referencia de la segunda ronda. En
+  `pruebas-red.md`, una sección de resistencia, con `federada.py` y las dos corridas de 3 h.
+- **Prueba `leer_limitado_corta_aunque_no_se_diga_el_largo` sin carrera** (`l2-servicio`): su
+  servidor falso contesta un pedido por conexión y la cierra sin decirlo, así que el cliente podía
+  guardar la conexión y mandar el pedido siguiente por ella mientras se cerraba («Connection reset
+  by peer»; falló así en el macOS de #149). Ahora las dos respuestas del servidor falso llevan
+  `Connection: close`. No cambian el cliente, `leer_limitado` ni las comprobaciones.
+- **Prueba `enviar_de_punta_a_punta_y_rechazos` de la cartera web:** la salida del nodo ya no se
+  descarta. Va a `nodo-salida.log`, y si el nodo no responde en los 60 s de siempre, el fallo dice
+  si el proceso terminó, con qué estado y en qué puertos, y muestra esa salida. Con esa salida se
+  vio la causa del fallo intermitente («tiempo agotado: el nodo») de `check.sh`: el puerto RPC
+  elegido ya lo usaba otro proceso (`Address already in use`). Como en #122, el nodo se vuelve a
+  arrancar con otros puertos solo ante ese error (hasta 20 veces); cualquier otro error, o no
+  responder en los 60 s de siempre, hace fallar la prueba enseguida con la salida del nodo. El
+  tiempo de espera no cambia.
+- **Pruebas de red: `Red::reiniciar` espera a que el nodo reiniciado alcance la punta** (`quantic-testkit`).
+  Antes volvía en cuanto el anillo estaba conectado. Sin `production` la cadena vive en memoria, así
+  que el nodo reiniciado vuelve desde el génesis; `tasa_entre_nodos_distintos` minaba en él antes de
+  que terminara de bajarla y, a veces, creaba un bloque rival a la misma altura que la red (un
+  empate que nadie resolvía) o veía su cartera sin saldo. Falló así en el macOS de #152. Ahora
+  `reiniciar` también espera, con los mismos 60 s, a que todos los nodos tengan la misma punta.
+  Ninguna comprobación cambia.
+- **Prueba de los espejos sin carreras** (`dos_espejos_verifican_detectan_a_una_fuente_que_miente_y_reconstruyen`):
+  falló una vez en macOS (#147) porque el espejo B copió el lote 1 verdadero sin ver que el falso
+  de la mentirosa no se aplica: una ronda que pidió el lote a la mentirosa antes de que tuviera el
+  falso, o que verificó el falso justo antes del bloque, verificaba el verdadero después del
+  bloque. Ahora B copia del servicio a través de una puerta honrada que no da el lote 1 hasta que
+  B ha visto que el falso no se aplica. El espejo C espera al fallo propio que dice «mi disco», y
+  no al siguiente que cuente (podía ser otro «mi nodo falló»). Solo cambia la sincronización: las
+  comprobaciones son las mismas y los tiempos de espera también.
+- **L2: el caso de una propuesta guardada que queda bloqueada, anotado** (`docs/l2/federada.md`,
+  § 11). Si la tasa mínima sube por encima de la suya, o si la propuesta deja de valer, y ya la
+  firmaron 5 miembros o más, no quedan 11 que puedan firmar otro lote con ese número. La sección
+  describe tres salidas seguras, con sus riesgos, para decidirlas antes de llevar la L2 a
+  testnet. Solo documentación: no se programa nada.
+- **Nodo: tope de 64 MiB para las memtables de RocksDB**, sumando todas las familias de columnas
+  (`set_db_write_buffer_size`). Antes, cada una de las 11 familias podía guardar 64 MiB por búfer.
+  El tope limita los búferes de escritura, no el RSS total. No cambian ni el WAL ni el formato en
+  disco. Medido con 3 repeticiones por ritmo, en orden al azar: las memtables pasan de 71–87 a
+  55 MiB de pico, con la misma velocidad; 128 MiB no mejora más que la variación. Nueva opción
+  `estadisticas_almacen_s`, que anota la memoria de RocksDB (`KvStore::memoria`). En Linux con
+  glibc, `MALLOC_ARENA_MAX=2` baja el RSS pico un 24 % al ritmo rápido; queda documentado como
+  opción para operadores (`docs/despliegue.md` § 6). Una prueba mata con SIGKILL un proceso que
+  escribe y comprueba que no se pierde ninguna escritura confirmada.
+- **Servicio de la L2: la carpeta de datos se bloquea.** Una segunda instancia sobre la misma
+  carpeta no arranca (bloqueo exclusivo del sistema sobre `datos/.bloqueo`, que se suelta al terminar
+  el proceso). Antes, dos instancias podían escribir a la vez los mismos archivos.
+- **Documentación al día con el código** (solo docs). `especificacion-repositorio.md`: 13
+  objetivos de fuzzing (decía 5), full-RBF y CPFP ya implementados (#17, decía pendiente), y el
+  árbol y los trabajos de CI de hoy. `architecture.md`: los servicios fuera del nodo y la L2.
+  `threat-model.md`: defensas que ya estaban en main (cuerpo de bloque que no envenena su id,
+  baneo de pares, topes de la mempool, acceso al RPC, servicios web, riesgo de la federación).
+  `docs/l2/federada.md` y el README de `l2-federada` enlazan el servicio. `rpc.md`:
+  `submitpackage`.
+- **Servicio de la L2: `POST /tx` ya no vuelve a aplicar todas las pendientes ni reescribe su
+  archivo en cada petición.** El estado del último lote con las pendientes aplicadas se guarda en
+  memoria y se recalcula desde cero al arrancar, al armar un lote y cuando cambia la punta de la
+  cadena (también en una reorganización). Cada transacción nueva se añade a un registro
+  (`pendientes.reg`, con marca, largo y suma por entrada) y se sincroniza antes de responder
+  «aceptada». Un final que no forma una entrada sana se copia a un archivo aparte (sincronizado, sin
+  pisar copias; si no se puede, no arranca) y se descarta; un daño en medio detiene el arranque con
+  un error claro. No cambian las reglas de `quantic-l2-federada`, los topes ni las comprobaciones de
+  firma, nonce y saldo.
+- **ADR 0009 aceptado** (minería de testnet al principio), por decisión del dueño. Aceptarlo **no
+  autoriza a lanzar testnet ni a levantar ninguna red:** el génesis sigue en pausa. No cambia el
+  código.
+- **`fuzz.yml` corre también `decode_l2`.** Los decodificadores de la L2 entran en el fuzzing de
+  cada noche, 30 min, como los demás objetivos.
+- **Explorador: mejoras futuras anotadas** en `docs/explorador.md`. Son el índice de extensiones, la
+  paginación en el RPC y lo quemado por bloque; ninguna se hace ahora, y el explorador sigue sin
+  abrirse a mainnet. Además, el comentario de `quantic-crypto/src/schnorr.rs` decía KMAC256: ahora
+  dice SLIP-0021 y SLIP-0027. Solo cambia el comentario.
 - **Mínimos de semillas por red** ([ADR 0008](docs/adr/0008-minimos-semillas-testnet.md)).
   Mainnet sigue igual: ≥ 3 semillas DNS, ≥ 6 direcciones fijas y ≥ 4 ASN. Testnet: ≥ 1, ≥ 3 y
   ≥ 2. Los aplican `scripts/semillas-a-rust.py` (`MINIMOS`) y `quanticd
@@ -588,6 +832,93 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Prueba P2P inestable: `connect_reintenta_a_los_5_s_si_el_par_aun_no_escucha`** (solo pruebas,
+  `crates/quantic-testkit/tests/p2p_red.rs`). Reservaba un puerto efímero y lo soltaba para que B
+  escuchara ahí más tarde. Mientras tanto, otro proceso podía tomarlo, y el primer intento de A
+  conectaba con él (falló así una vez en el CI de un PR de Dependabot). Ahora B toma su puerto
+  desde el principio, con un socket enlazado que todavía no escucha: las conexiones se rechazan
+  y nadie más puede usarlo. Luego empieza a escuchar en ese mismo socket. Sin cambios en el código
+  del nodo. Repetida 50 veces sola y 10 veces con el resto del archivo: sin fallos.
+- **Scripts de medición: los mismos puertos que el arnés de resistencia** (`medicion/`, solo
+  pruebas). `piloto.py`, `l1l2.py` y `memoria_nodo.py` seguían tomando puertos efímeros, que el
+  sistema podía dar a otro proceso entre elegirlos y arrancar. Ahora toman los puertos de
+  `medicion/puertos.py`, un módulo común con `resistencia/`: fuera del rango efímero, sin
+  repetir y libres. Además comprueban que quien responde es el proceso arrancado (quanticd,
+  bitcoind o el servicio de la L2), y si no, paran ese proceso y la corrida. No cambian qué se
+  mide, las cargas, los parámetros ni el formato de los resultados. El CI corre estas pruebas y
+  las de `resistencia/pruebas` en el job `vectors`.
+- **Arnés de resistencia: puertos sin choques y ningún proceso que falte sin que se note**
+  (`resistencia/`, solo pruebas). Antes cada proceso tomaba un puerto efímero que el sistema podía
+  volver a dar a otro, también dentro de la misma corrida. Un nodo podía no arrancar en 60
+  intentos, y un miembro que no pudo abrir su puerto se daba por arrancado porque otro proceso
+  contestaba en él (una corrida siguió con 14 de 15 miembros). Ahora los puertos salen de fuera
+  del rango efímero, sin repetir y libres al elegirlos. Si en el primer arranque uno está ocupado,
+  se elige otro y se cambia en las configuraciones; los reinicios conservan el suyo. Antes del
+  tráfico, cada proceso tiene que seguir vivo, escuchar él mismo en sus puertos y responder. Con
+  pruebas propias en `resistencia/pruebas` (un puerto ocupado a propósito, un miembro que no
+  arranca, uno caído y uno cuyo puerto contesta otro proceso).
+- **Un `getblocktxn` sin respuesta dejaba a un nodo esperando un bloque hasta 3 minutos**
+  (`quantic-node`, sincronización). Un nodo que había servido un bloque compacto no respondía
+  al `getblocktxn` de ese bloque si su punta había avanzado más de 10 bloques mientras tanto, o
+  si ya no tenía el bloque. El que lo pidió esperaba todo el plazo del vuelo y después cortaba al
+  par. Ahora:
+  - de un bloque que ya no es reciente se responde con el bloque completo, como Bitcoin Core
+    (los índices se siguen comprobando antes);
+  - de uno que no se tiene o no se puede leer, con `notfound`;
+  - el compacto a medias se borra al llegar el bloque completo de ese par o su `notfound`. Antes
+    quedaba en memoria hasta que el par se desconectaba, y mientras tanto se ignoraba el
+    compacto del mismo bloque que mandara otro par.
+
+  No cambian el consenso, las firmas ni el formato de los mensajes.
+- **Tras un `notfound` de un bloque, se le volvía a pedir enseguida al mismo par**
+  (`quantic-node`, sincronización). El par quedaba con cupo libre y, como los pares se recorren
+  de menos a más ocupado, el mismo bloque le volvía a tocar en la misma vuelta, sin espera ni
+  tope. Ahora, después de un `notfound`, ese par no recibe ese bloque durante un plazo de 2 s, que
+  se dobla con cada `notfound` suyo del mismo bloque hasta un tope de 60 s. Si otro par lo tiene,
+  lo recibe en la misma vuelta. El par no recibe ningún castigo, porque un par honesto puede no
+  tener todavía el bloque o haberlo borrado. Lo anotado de cada par cabe en la ventana de
+  descarga, y un `notfound` con el plazo vigente no se olvida nunca: con el registro lleno, a ese
+  par no se le piden bloques nuevos hasta que haya sitio. Se olvida cuando el bloque ya está, o si
+  su plazo venció hace más de 10 minutos sin que se volviera a pedir. No cambian el consenso, las
+  firmas ni el formato de los mensajes.
+- **L2, `firmados.reg` con suma de comprobación por línea** (solo regtest). Antes, un dígito
+  cambiado en el número de lote de una línea pasaba por bueno: ese lote quedaba sin anotar y el
+  miembro podía firmarlo otra vez con otra transacción. Ahora cada línea es `n hash suma`, con una
+  suma encadenada que cubre el número. Una línea completa que no cuadra impide arrancar, también
+  si es la última. Una última línea sin terminar solo se descarta si puede ser una escritura
+  cortada. Las líneas del formato anterior impiden arrancar hasta convertirlas con
+  `quantic-l2-miembro --migrar-firmados`, que guarda el original.
+- **Servicio L2: `pendientes.reg` se puede deshacer también en Windows** (`l2-servicio/src/disco.rs`).
+  Se abría con `append`, que en Windows quita el permiso que `set_len` necesita. Una entrada
+  escrita a medias no se podía cortar, y no se aceptaban transacciones hasta el lote siguiente.
+  Ahora se abre para escribir y cada entrada va al final. La sincronización antes de responder
+  «aceptada» no cambia, y una prueba que corre también en Windows lo comprueba.
+- **El fuzzing de `fee_estimates.dat` no pasaba de la suma de control**
+  (`fuzz/fuzz_targets/decode_fee_estimates.rs`). El archivo exige el tamaño exacto y una suma
+  SHA3-384 antes de mirar nada más, así que en 87 millones de ejecuciones el objetivo no salió
+  de 45 aristas ni añadió una sola entrada al corpus. Ahora cada entrada se prueba también con
+  el tamaño y la suma correctos y tras el encabezado válido, y llega a las cubetas y las
+  cuentas. Las comprobaciones de antes siguen: la entrada tal cual se prueba igual.
+- **El servicio de la L2 ya no guarda en memoria todos los lotes publicados** (`docs/l2/servicio.md`,
+  punto 5). Antes los guardaba todos y, cada 10 s, preguntaba al nodo por cada uno: la memoria y
+  el trabajo crecían con toda la historia. En la prueba de resistencia de 3 h, la mediana de su
+  memoria pasó de 52 a 87 MiB en 68 minutos sin reinicios, y al final eran 368 consultas por
+  vuelta. Ahora olvida los que tienen más de `MAX_REORG`
+  confirmaciones, que ninguna reorganización puede deshacer; siguen en disco y en `GET /lote/<n>`.
+  `GET /estado` dice cuántos vigila (`lotes_en_vuelo`).
+- **Un bloque propio se anuncia enseguida.** Un bloque minado por RPC (`generatetoaddress`,
+  `submitauxblock`) esperaba la vuelta siguiente del bucle de sincronización, casi siempre su
+  `tick` de 250 ms, para anunciarse. Ahora el bucle se despierta cuando el RPC publica la punta
+  nueva, después de validar y guardar el bloque, y lo anuncia una sola vez por par, como antes. El
+  `tick` queda de respaldo. No cambian el consenso, el formato de los mensajes ni los límites por
+  par. La prueba `anuncio_bloque_propio` pone el `tick` en una hora: con el código anterior el
+  bloque no llegaba en 30 s, y ahora llega en unos 2 s. Lo encontró la medición de #129.
+- **P2P: `TCP_NODELAY` y una sola escritura por trama.** Las conexiones entrantes y salientes
+  activan `TCP_NODELAY`, y cada trama cifrada sale en una sola escritura: el largo cifrado y el
+  cuerpo, los mismos bytes en el mismo orden y con los mismos nonces. Antes salía en dos, y la
+  segunda podía esperar unos 40 ms al ACK de la primera (Nagle con ACK diferido). No cambian el
+  formato, el cifrado, los nonces ni los límites. Una prueba compara los bytes con los de siempre
+  y falla con las dos escrituras de antes. Lo encontró la medición de #129.
 - **Textos desactualizados (solo documentación).** `parametros-lanzamiento.md` pedía para testnet 3
   semillas DNS y 6 fijas; el código exige 1 y 3 (ADR 0008). El generador (`tabla-parametros`) ahora
   lee los mínimos de `lanzamiento::minimos_semillas` en vez de tenerlos escritos, y la tabla se
@@ -596,7 +927,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   corregido en `especificacion-repositorio.md`). La figura decía 13 crates; el workspace tiene 20, y
   ahora la figura nombra los que van fuera del nodo y tiene su fuente en
   `docs/img/capas-workspace.html`. Los ADR 0007 y 0008 pasan a aceptados, porque su decisión está en
-  main (#66, #91). El 0009 sigue propuesto: es de operación y no hay código que lo aplique.
+  main (#66, #91). El 0009 se aceptó después, por decisión del dueño (ver «Cambiado»).
 - **El mismo choque de puertos en `cartera_regtest.rs` y `generate_sobre_4mb.rs`.** El listener de
   `generate_sobre_4mb` escucha en un puerto que elige el sistema, y su nodo arranca con
   `Nodo::arrancar_libre`, que reintenta también el P2P. `cartera_regtest` usa el `puerto_libre` del

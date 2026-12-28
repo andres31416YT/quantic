@@ -23,6 +23,7 @@ federacion_llaves = "/home/usuario/.quantic-l2/federacion"
 consejo_llaves = "/home/usuario/.quantic-l2/consejo"
 # Archivo 0600 con las semillas de PRUEBA (32 bytes en hexadecimal, una por línea) de al menos
 # k miembros de la federación. Solo regtest: no es una derivación para fondos reales.
+# En lugar de esto, [[l2.miembros]] (al final): el servicio no tiene llaves y solo junta firmas.
 firmantes_archivo = "/home/usuario/.quantic-l2/firmantes"
 k = 11
 k_consejo = 5
@@ -37,3 +38,10 @@ cuenta_tarifas = "PENDIENTE(usuario)"
 puente_inicial = "PENDIENTE(usuario)"
 # Segundos entre lotes automáticos; 0 = solo cuando se pide POST /armar.
 intervalo_lote_s = 0
+
+# Miembros separados (sin firmantes_archivo): uno por miembro, al menos k. Cada uno es un
+# quantic-l2-miembro (ver miembro.regtest.toml.example). Solo loopback.
+# [[l2.miembros]]
+# url = "http://127.0.0.1:8101"
+# indice = 0            # su llave en federacion_llaves, desde 0
+# clave_archivo = "/home/usuario/.quantic-l2/hmac-0"   # 0600, la misma que tiene el miembro

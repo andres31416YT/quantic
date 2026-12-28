@@ -121,3 +121,32 @@ ni propagación.** La propagación de bloques de 8 MB entre nodos no está medid
 
 - Todo corre en una máquina: no hay latencia ni ancho de banda reales, y los nodos se reparten la CPU.
 - Es una sola corrida por cadena. Los tiempos cambian entre corridas; el plan, no.
+
+## Resistencia: horas con cortes y reorganizaciones
+
+`resistencia/resistencia.py` corre durante horas 4 nodos regtest y el servicio de la L2, con tráfico
+constante de la L1 y de la L2. Mata nodos y el servicio con SIGKILL, reinicia nodos y fuerza
+reorganizaciones de hasta 20 bloques. Cada 20 minutos comprueba:
+- la misma punta en los 4 nodos;
+- el UTXO entero en los 4;
+- la emisión exacta;
+- que ninguna transacción que la L2 aceptó se perdió, con la raíz de la L2 igual a la reconstruida
+  desde los lotes.
+
+Cada minuto anota la memoria, los descriptores y el disco de cada proceso. `resistencia/informe.py`
+dice si algo crece sin parar.
+
+`resistencia/federada.py` hace lo mismo con la L2 federada completa: el coordinador, 15 miembros
+con una llave cada uno y 2 espejos. Además tumba miembros (de 1 a 4, y 5 a la vez), espejos, y llena
+las mempools para subir la tasa. Comprueba también que ningún miembro firma dos lotes distintos
+con el mismo número, que los espejos coinciden con el coordinador y que el puente cubre la deuda.
+
+Las corridas de 3 h, con su semilla, su informe y sus notas, están en `resistencia/resultados/`:
+- `2026-12-23-semilla-20261223` (`resistencia.py`): no encontró fallos de la cadena ni de la L2. Su
+  `informe.md` cuenta 878 «fallos», y `notas.md` explica por qué no lo son.
+- `2026-12-23-federada-semilla-20261224` (`federada.py`): no encontró fallos de seguridad, pero la
+  L2 estuvo detenida unos 125 de los 180 minutos porque los miembros comparaban la tasa con la
+  mínima de su propio nodo. #153 lo arregla; repetida con la misma semilla, la L2 no se detuvo
+  (los detalles están en #153).
+
+Cómo repetirlas está en [`resistencia/README.md`](../resistencia/README.md).

@@ -13,7 +13,10 @@ use quantic_p2p::{
     connman::{ConnMan, ConnManConfig, ConnType, Timing},
     peer::{LocalNonces, PeerContext, Timeouts},
 };
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::{
+    net::{TcpListener, TcpSocket},
+    sync::mpsc,
+};
 
 fn fast() -> Timing {
     Timing {
@@ -165,11 +168,12 @@ async fn entrantes_llenas_rechazan_si_todas_estan_protegidas() {
 /// los 60 (#55). Con la espera fija de antes, esta prueba no llega a conectar en 20 s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn connect_reintenta_a_los_5_s_si_el_par_aun_no_escucha() {
-    // Se reserva un puerto y se libera: B escuchará ahí más tarde.
-    let b_addr = {
-        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        l.local_addr().unwrap()
-    };
+    // B toma su puerto desde el principio, pero todavía no escucha: las conexiones a él se
+    // rechazan, y nadie más puede tomarlo mientras tanto (ni siquiera A como puerto de salida).
+    // Antes se reservaba un puerto efímero y se soltaba, y otro proceso podía contestar en él.
+    let b_sock = TcpSocket::new_v4().unwrap();
+    b_sock.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let b_addr = b_sock.local_addr().unwrap();
     let backoff = Timing {
         manual_retry: Duration::from_secs(60),
         manual_retry_min: Duration::from_secs(5),
@@ -188,7 +192,7 @@ async fn connect_reintenta_a_los_5_s_si_el_par_aun_no_escucha() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(a.ready_count(ConnType::Manual), 0);
 
-    let b_l = TcpListener::bind(b_addr).await.unwrap();
+    let b_l = b_sock.listen(1024).unwrap();
     let (_b, _) = node_on(b_l, ConnManConfig::default(), fast());
     let start = Instant::now();
     while a.ready_count(ConnType::Manual) != 1 {

@@ -72,6 +72,18 @@ fn puerto() -> u16 {
     }
 }
 
+/// Intentos de arrancar el nodo con otros puertos si los elegidos estaban en uso.
+const INTENTOS_PUERTO: usize = 20;
+
+/// Si lo que escribió el nodo dice que no pudo escuchar porque el puerto estaba en uso (lo
+/// mismo que `quantic_testkit::red::dice_puerto_ocupado`, en Linux, macOS y Windows).
+fn puerto_ocupado(log: &str) -> bool {
+    log.contains("Address already in use")
+        || log.contains("os error 98")
+        || log.contains("os error 48")
+        || log.contains("os error 10048")
+}
+
 /// target/<perfil>/deps/regtest-… → target/<perfil>/<nombre>
 fn binario(nombre: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -215,42 +227,73 @@ fn mismas_direcciones_que_la_cli() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enviar_de_punta_a_punta_y_rechazos() {
     let d = carpeta("e2e");
-    let (p2p, rpc, web) = (puerto(), puerto(), puerto());
-    std::fs::write(
-        d.0.join("nodo.toml"),
-        format!(
-            "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{p2p}'\n\
-             rpc_listen = '127.0.0.1:{rpc}'\ndnsseed = false\nfixedseeds = false\n\
-             rpcauth = ['{}']\nrpcwhitelist = ['cartera-web:{}']\n",
-            d.0.join("datos").display(),
-            rpcauth(),
-            quantic_cartera_web::METODOS.join(",")
-        ),
-    )
-    .unwrap();
+    let web = puerto();
     let arrancar = |exe: PathBuf, cfg: &Path| {
         let mut c = Command::new(exe);
         c.arg("--config").arg(cfg);
         c.stdout(Stdio::null()).stderr(Stdio::null());
         Proceso(c.spawn().unwrap())
     };
-    let _nodo = arrancar(binario("quanticd"), &d.0.join("nodo.toml"));
+    // Los puertos del nodo se eligen antes de que los abra: si otro proceso tomó alguno en el
+    // medio, el nodo termina diciendo que estaba en uso y se vuelve a arrancar con otros, solo
+    // ante ese error (como `quantic_testkit::red`). Cualquier otra forma de no arrancar, o no
+    // responder en 60 s, hace fallar la prueba con lo que escribió el nodo.
+    let salida_nodo = d.0.join("nodo-salida.log");
     let cookie = d.0.join("datos/regtest/.cookie");
-    let abrir = || {
-        let c = std::fs::read_to_string(&cookie).ok()?;
-        Some(Rpc::new(
-            format!("http://127.0.0.1:{rpc}"),
-            c.trim().to_string(),
-        ))
-    };
-    esperar("el nodo", || async {
-        match abrir() {
-            Some(r) => r.call("getblockchaininfo", vec![]).await.is_ok(),
-            None => false,
+    let mut intentos = 0;
+    let (nodo, rpc, _nodo_proc) = 'arranque: loop {
+        intentos += 1;
+        let (p2p, rpc) = (puerto(), puerto());
+        let _ = std::fs::remove_dir_all(d.0.join("datos"));
+        std::fs::write(
+            d.0.join("nodo.toml"),
+            format!(
+                "network = 'regtest'\ndatadir = '{}'\nlisten = '127.0.0.1:{p2p}'\n\
+                 rpc_listen = '127.0.0.1:{rpc}'\ndnsseed = false\nfixedseeds = false\n\
+                 rpcauth = ['{}']\nrpcwhitelist = ['cartera-web:{}']\n",
+                d.0.join("datos").display(),
+                rpcauth(),
+                quantic_cartera_web::METODOS.join(",")
+            ),
+        )
+        .unwrap();
+        // La salida del nodo va a un archivo, para mostrarla si no llega a responder.
+        let mut nodo_proc = {
+            let mut c = Command::new(binario("quanticd"));
+            c.arg("--config").arg(d.0.join("nodo.toml"));
+            let f = std::fs::File::create(&salida_nodo).unwrap();
+            c.stdout(f.try_clone().unwrap()).stderr(f);
+            Proceso(c.spawn().unwrap())
+        };
+        let abrir = || {
+            let c = std::fs::read_to_string(&cookie).ok()?;
+            Some(Rpc::new(
+                format!("http://127.0.0.1:{rpc}"),
+                c.trim().to_string(),
+            ))
+        };
+        let t = Instant::now();
+        loop {
+            if let Some(r) = abrir()
+                && r.call("getblockchaininfo", vec![]).await.is_ok()
+            {
+                break 'arranque (r, rpc, nodo_proc);
+            }
+            let estado = nodo_proc.0.try_wait();
+            let terminado = matches!(estado, Ok(Some(_)));
+            let texto = std::fs::read_to_string(&salida_nodo).unwrap_or_default();
+            if terminado && puerto_ocupado(&texto) && intentos < INTENTOS_PUERTO {
+                break;
+            }
+            if terminado || t.elapsed() >= Duration::from_secs(60) {
+                panic!(
+                    "el nodo no responde (intento {intentos}; puertos p2p {p2p}, rpc {rpc}; \
+                     proceso: {estado:?})\n--- salida del nodo ---\n{texto}"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-    })
-    .await;
-    let nodo = abrir().unwrap();
+    };
 
     // En mainnet, o con un nodo de otra red, el servidor no arranca.
     for (red, parte) in [

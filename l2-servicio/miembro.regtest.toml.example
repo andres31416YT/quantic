@@ -1,0 +1,34 @@
+# Miembro de la federación de la L2: SOLO REGTEST y llave de PRUEBA. Se niega a arrancar en
+# testnet y en mainnet, y solo escucha en loopback (127.0.0.1 o ::1). Ver docs/l2/servicio.md,
+# «Miembros separados».
+#
+# Usa su propio usuario RPC (o su propio nodo). En el quantic.toml del nodo regtest:
+#   txindex = true
+#   rpcauth = ["m0:<sal>$<hmac>"]
+#   rpcwhitelist = ["m0:getblockchaininfo,getmempoolinfo,getrawtransaction,gettxout,sendrawtransaction"]
+# (sendrawtransaction no lo usa, pero comparte la lista con el servicio).
+
+[servidor]
+red = "regtest"
+escuchar = "127.0.0.1:8101"
+rpc_usuario = "m0"
+# Archivo 0600 con la contraseña RPC.
+rpc_contrasena_archivo = "/home/usuario/.quantic-l2-m0/clave-rpc"
+
+[miembro]
+# Lotes verificados y registro de firmas dadas (firmados.reg).
+datos = "/home/usuario/.quantic-l2-m0/datos"
+# Archivo 0600 con UNA semilla de PRUEBA (32 bytes en hexadecimal). Solo regtest.
+llave_archivo = "/home/usuario/.quantic-l2-m0/llave"
+# Archivo 0600 con la clave que comparte con el coordinador (hexadecimal, al menos 16 bytes).
+clave_coordinador_archivo = "/home/usuario/.quantic-l2-m0/hmac"
+# Los mismos parámetros que el servicio.
+federacion_llaves = "/home/usuario/.quantic-l2-m0/federacion"
+consejo_llaves = "/home/usuario/.quantic-l2-m0/consejo"
+k = 11
+k_consejo = 5
+t_r = 40
+t_d = 60
+c_dep = 30
+cuenta_tarifas = "PENDIENTE(usuario)"
+puente_inicial = "PENDIENTE(usuario)"

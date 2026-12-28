@@ -33,7 +33,9 @@ se aceptan plazos en bloques, para poder llegar a ellos en una prueba, pero nunc
 confirmaciones, ni llaves compartidas con el consejo, ni un `T_d` que no deje barrer a tiempo.
 
 **Qué no tiene, a propósito:** fondos reales, servicio en red ni persistencia. Nada de esto es
-consenso, y el nodo no lo usa. Como el diseño, es solo para testnet y regtest.
+consenso, y el nodo no lo usa. Como el diseño, es solo para testnet y regtest. El servicio y la
+persistencia están aparte, en [`l2-servicio`](../l2-servicio) ([docs/l2/servicio.md](../docs/l2/servicio.md)),
+solo para regtest.
 
 ```sh
 cargo build -p quantic-node   # las pruebas del puente arrancan quanticd regtest

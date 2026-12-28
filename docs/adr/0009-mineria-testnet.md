@@ -1,6 +1,8 @@
 # ADR 0009: quién mina la testnet al principio, y qué asegura la AuxPoW
 
-- Estado: propuesto (2026-12-18), antes del génesis de testnet
+- Estado: aceptado (2026-12-22, decisión del dueño; propuesto el 2026-12-18), antes del génesis
+  de testnet. **Aceptarlo no autoriza a lanzar testnet ni a levantar ninguna red:** el génesis
+  sigue en pausa hasta que el dueño lo decida.
 - Afecta a: la operación de testnet y la de mainnet. **Sin cambios de código** (ni consenso, ni
   firmas, ni parámetros).
 - Relacionado: [`mineria-fusionada.md`](../mineria-fusionada.md), [`testnet.md`](../testnet.md),

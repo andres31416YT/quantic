@@ -4,6 +4,9 @@ set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+# Los arneses de fuzzing de la L2 (feature `fuzzing`, que nada más activa) compilan y pasan su prueba.
+cargo clippy -p quantic-l2-servicio --features fuzzing --all-targets -- -D warnings
+cargo test -p quantic-l2-servicio --features fuzzing --lib fuzz::
 # Particiones y reorganizaciones en una red regtest de 4 nodos (127.0.0.1), marcadas lentas.
 cargo test -p quantic-node --test reorg_red -- --ignored
 # Versión corta de la carga y el spam contra esa red.

@@ -1,0 +1,35 @@
+# Espejo de los lotes de la L2: SOLO REGTEST. Se niega a arrancar en testnet y en mainnet, solo
+# escucha en loopback y solo copia de fuentes en loopback. No tiene llaves. Ver
+# docs/l2/servicio.md, «Espejos».
+#
+# Usa su propio usuario RPC (o su propio nodo, mejor: así es independiente). En el quantic.toml
+# del nodo regtest:
+#   txindex = true
+#   rpcauth = ["espejo:<sal>$<hmac>"]
+#   rpcwhitelist = ["espejo:getblockchaininfo,getmempoolinfo,getrawtransaction,gettxout,sendrawtransaction"]
+
+[servidor]
+red = "regtest"
+escuchar = "127.0.0.1:8201"
+rpc_usuario = "espejo"
+# Archivo 0600 con la contraseña RPC.
+rpc_contrasena_archivo = "/home/usuario/.quantic-l2-espejo/clave-rpc"
+
+[espejo]
+# Lotes verificados.
+datos = "/home/usuario/.quantic-l2-espejo/datos"
+# Los mismos parámetros que el servicio.
+federacion_llaves = "/home/usuario/.quantic-l2-espejo/federacion"
+consejo_llaves = "/home/usuario/.quantic-l2-espejo/consejo"
+k = 11
+k_consejo = 5
+t_r = 40
+t_d = 60
+c_dep = 30
+cuenta_tarifas = "PENDIENTE(usuario)"
+puente_inicial = "PENDIENTE(usuario)"
+# De dónde copia: el servicio, miembros u otros espejos (solo loopback). Les pide cada lote a
+# todas y anota a la que mienta.
+fuentes = ["http://127.0.0.1:8090", "http://127.0.0.1:8101"]
+# Segundos entre rondas de copia.
+cada_s = 10

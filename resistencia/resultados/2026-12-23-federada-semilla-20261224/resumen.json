@@ -1,0 +1,809 @@
+{
+ "semilla": 20261224,
+ "horas": 3.0,
+ "motivo_fin": "horas cumplidas",
+ "duracion_s": 10823,
+ "fallos": [
+  "21:10:39 L2: 1000 transacciones aceptadas que no est\u00e1n ni en un lote ni pendientes (1000 sin lote, 1000 pendientes)"
+ ],
+ "eventos": [
+  {
+   "hora": "18:11:45",
+   "tipo": "tasa",
+   "s": 1.9,
+   "tasa_antes": 2,
+   "pagan": 16,
+   "enviadas": 279,
+   "tasa_despues": 17,
+   "tasas_nodos": [
+    17,
+    17,
+    17,
+    17
+   ]
+  },
+  {
+   "hora": "18:15:47",
+   "tipo": "reorg",
+   "s": 5.8,
+   "profundidad": 5,
+   "rama_perdedora": [
+    0,
+    1
+   ]
+  },
+  {
+   "hora": "18:19:33",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    4
+   ],
+   "fuera_s": 191,
+   "caidos_ahora": [
+    4
+   ]
+  },
+  {
+   "hora": "18:24:09",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    7,
+    8,
+    14
+   ],
+   "fuera_s": 150,
+   "caidos_ahora": [
+    7,
+    8,
+    14
+   ]
+  },
+  {
+   "hora": "18:30:51",
+   "tipo": "matar_nodo",
+   "s": 24.7,
+   "nodo": 1,
+   "fuera_s": 24.3
+  },
+  {
+   "hora": "18:36:40",
+   "tipo": "matar_servicio",
+   "s": 7.9,
+   "fuera_s": 7.3
+  },
+  {
+   "hora": "18:41:02",
+   "tipo": "matar_nodo",
+   "s": 30.4,
+   "nodo": 1,
+   "fuera_s": 28.7
+  },
+  {
+   "hora": "18:46:17",
+   "tipo": "matar_nodo",
+   "s": 5.8,
+   "nodo": 3,
+   "fuera_s": 5.5
+  },
+  {
+   "hora": "18:49:53",
+   "tipo": "espejo",
+   "s": 17.6,
+   "espejo": 0,
+   "fuera_s": 17.2
+  },
+  {
+   "hora": "18:54:46",
+   "tipo": "espejo",
+   "s": 30.8,
+   "espejo": 1,
+   "fuera_s": 29.0
+  },
+  {
+   "hora": "19:01:29",
+   "tipo": "reorg",
+   "s": 6.1,
+   "profundidad": 8,
+   "rama_perdedora": [
+    2,
+    3
+   ]
+  },
+  {
+   "hora": "19:07:41",
+   "tipo": "matar_nodo",
+   "s": 29.3,
+   "nodo": 3,
+   "fuera_s": 27.2
+  },
+  {
+   "hora": "19:14:22",
+   "tipo": "reiniciar_nodo",
+   "s": 0.2,
+   "nodo": 2
+  },
+  {
+   "hora": "19:20:49",
+   "tipo": "reorg",
+   "s": 5.7,
+   "profundidad": 6,
+   "rama_perdedora": [
+    0,
+    1
+   ]
+  },
+  {
+   "hora": "19:26:01",
+   "tipo": "matar_nodo",
+   "s": 19.1,
+   "nodo": 3,
+   "fuera_s": 17.5
+  },
+  {
+   "hora": "19:31:19",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    10,
+    13,
+    14
+   ],
+   "fuera_s": 211,
+   "caidos_ahora": [
+    10,
+    13,
+    14
+   ]
+  },
+  {
+   "hora": "19:36:17",
+   "tipo": "tasa",
+   "s": 2.0,
+   "tasa_antes": 8,
+   "pagan": 30,
+   "enviadas": 279,
+   "tasa_despues": 31,
+   "tasas_nodos": [
+    31,
+    31,
+    31,
+    31
+   ]
+  },
+  {
+   "hora": "19:42:41",
+   "tipo": "reiniciar_nodo",
+   "s": 0.3,
+   "nodo": 3
+  },
+  {
+   "hora": "19:47:06",
+   "tipo": "matar_servicio",
+   "s": 10.6,
+   "fuera_s": 9.8
+  },
+  {
+   "hora": "19:50:37",
+   "tipo": "reiniciar_nodo",
+   "s": 0.5,
+   "nodo": 3
+  },
+  {
+   "hora": "19:56:03",
+   "tipo": "cinco_caidos",
+   "s": 5.6,
+   "caen": [
+    0,
+    1,
+    4,
+    8,
+    14
+   ],
+   "lote_antes": 79,
+   "lote_durante": 79,
+   "armar_durante": [
+    502,
+    502
+   ],
+   "lote_al_volver": 80
+  },
+  {
+   "hora": "20:00:35",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    2,
+    7
+   ],
+   "fuera_s": 86,
+   "caidos_ahora": [
+    2,
+    7
+   ]
+  },
+  {
+   "hora": "20:04:01",
+   "tipo": "reiniciar_nodo",
+   "s": 0.5,
+   "nodo": 2
+  },
+  {
+   "hora": "20:08:10",
+   "tipo": "matar_nodo",
+   "s": 22.0,
+   "nodo": 0,
+   "fuera_s": 20.1
+  },
+  {
+   "hora": "20:13:05",
+   "tipo": "reorg",
+   "s": 6.0,
+   "profundidad": 5,
+   "rama_perdedora": [
+    0,
+    1
+   ]
+  },
+  {
+   "hora": "20:20:06",
+   "tipo": "reorg",
+   "s": 5.9,
+   "profundidad": 3,
+   "rama_perdedora": [
+    0,
+    1
+   ]
+  },
+  {
+   "hora": "20:24:39",
+   "tipo": "matar_nodo",
+   "s": 22.4,
+   "nodo": 3,
+   "fuera_s": 21.6
+  },
+  {
+   "hora": "20:29:30",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    1,
+    7,
+    13,
+    14
+   ],
+   "fuera_s": 176,
+   "caidos_ahora": [
+    1,
+    7,
+    13,
+    14
+   ]
+  },
+  {
+   "hora": "20:34:43",
+   "tipo": "reorg",
+   "s": 5.8,
+   "profundidad": 8,
+   "rama_perdedora": [
+    2,
+    3
+   ]
+  },
+  {
+   "hora": "20:40:05",
+   "tipo": "reorg",
+   "s": 5.3,
+   "profundidad": 3,
+   "rama_perdedora": [
+    0,
+    1
+   ]
+  },
+  {
+   "hora": "20:46:02",
+   "tipo": "matar_servicio",
+   "s": 3.8,
+   "fuera_s": 2.0
+  },
+  {
+   "hora": "20:51:14",
+   "tipo": "matar_nodo",
+   "s": 19.7,
+   "nodo": 0,
+   "fuera_s": 17.9
+  },
+  {
+   "hora": "20:56:27",
+   "tipo": "reorg",
+   "s": 5.6,
+   "profundidad": 5,
+   "rama_perdedora": [
+    2,
+    3
+   ]
+  },
+  {
+   "hora": "21:00:55",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    13,
+    14
+   ],
+   "fuera_s": 92,
+   "caidos_ahora": [
+    13,
+    14
+   ]
+  },
+  {
+   "hora": "21:05:46",
+   "tipo": "matar_nodo",
+   "s": 21.8,
+   "nodo": 0,
+   "fuera_s": 21.4
+  },
+  {
+   "hora": "21:09:03",
+   "tipo": "miembros",
+   "s": 0.0,
+   "caen": [
+    1,
+    6
+   ],
+   "fuera_s": 237,
+   "caidos_ahora": [
+    1,
+    6
+   ]
+  }
+ ],
+ "chequeos": [
+  {
+   "hora": "18:30:51",
+   "final": false,
+   "misma_punta": true,
+   "altura": 271,
+   "utxo": 1829,
+   "utxo_valor": 162567736135,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 162600000000,
+   "coinbase_total": 162600000000,
+   "tarifas_total": 32263865,
+   "l2_lote": 46,
+   "l2_aceptadas": 1116,
+   "l2_incluidas": 1111,
+   "l2_pendientes": 6,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 48,
+   "firmas_versiones": 688,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    45,
+    45
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5215747515,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 5.4
+  },
+  {
+   "hora": "18:50:56",
+   "final": false,
+   "misma_punta": true,
+   "altura": 364,
+   "utxo": 2759,
+   "utxo_valor": 218354947488,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 218400000000,
+   "coinbase_total": 218400000000,
+   "tarifas_total": 45052512,
+   "l2_lote": 46,
+   "l2_aceptadas": 2110,
+   "l2_incluidas": 1111,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 48,
+   "firmas_versiones": 688,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    46,
+    46
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5215747515,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 4.4
+  },
+  {
+   "hora": "19:11:01",
+   "final": false,
+   "misma_punta": true,
+   "altura": 469,
+   "utxo": 3707,
+   "utxo_valor": 281343996044,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 281400000000,
+   "coinbase_total": 281400000000,
+   "tarifas_total": 56003956,
+   "l2_lote": 46,
+   "l2_aceptadas": 2110,
+   "l2_incluidas": 1111,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 48,
+   "firmas_versiones": 688,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    46,
+    46
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5215747515,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 5.6
+  },
+  {
+   "hora": "19:31:06",
+   "final": false,
+   "misma_punta": true,
+   "altura": 576,
+   "utxo": 4883,
+   "utxo_valor": 345534470273,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 345600000000,
+   "coinbase_total": 345600000000,
+   "tarifas_total": 65529727,
+   "l2_lote": 46,
+   "l2_aceptadas": 2110,
+   "l2_incluidas": 1111,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 48,
+   "firmas_versiones": 688,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    46,
+    46
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5215747515,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 6.9
+  },
+  {
+   "hora": "19:51:13",
+   "final": false,
+   "misma_punta": true,
+   "altura": 676,
+   "utxo": 6442,
+   "utxo_valor": 405484040094,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 405600000000,
+   "coinbase_total": 405600000000,
+   "tarifas_total": 115959906,
+   "l2_lote": 70,
+   "l2_aceptadas": 2697,
+   "l2_incluidas": 2687,
+   "l2_pendientes": 11,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 71,
+   "firmas_versiones": 1048,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    70,
+    70
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5201494827,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 11.4
+  },
+  {
+   "hora": "20:11:25",
+   "final": false,
+   "misma_punta": true,
+   "altura": 778,
+   "utxo": 7404,
+   "utxo_valor": 466641026488,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 466800000000,
+   "coinbase_total": 466800000000,
+   "tarifas_total": 158973512,
+   "l2_lote": 105,
+   "l2_aceptadas": 3807,
+   "l2_incluidas": 3608,
+   "l2_pendientes": 200,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 107,
+   "firmas_versiones": 1573,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    105,
+    105
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5183330841,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 13.5
+  },
+  {
+   "hora": "20:31:38",
+   "final": false,
+   "misma_punta": true,
+   "altura": 887,
+   "utxo": 8278,
+   "utxo_valor": 532036007604,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 532200000000,
+   "coinbase_total": 532200000000,
+   "tarifas_total": 163992396,
+   "l2_lote": 105,
+   "l2_aceptadas": 4607,
+   "l2_incluidas": 3608,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 107,
+   "firmas_versiones": 1573,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    105,
+    105
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5183330841,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 13.1
+  },
+  {
+   "hora": "20:51:51",
+   "final": false,
+   "misma_punta": true,
+   "altura": 1001,
+   "utxo": 9351,
+   "utxo_valor": 600434477536,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 600600000000,
+   "coinbase_total": 600600000000,
+   "tarifas_total": 165522464,
+   "l2_lote": 105,
+   "l2_aceptadas": 4607,
+   "l2_incluidas": 3608,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 0,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 107,
+   "firmas_versiones": 1573,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    105,
+    105
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5183330841,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 15.3
+  },
+  {
+   "hora": "21:10:25",
+   "final": true,
+   "misma_punta": true,
+   "altura": 1139,
+   "utxo": 10202,
+   "utxo_valor": 683233159730,
+   "utxo_diferencias": 0,
+   "emision_ok": true,
+   "subsidio_teorico": 683400000000,
+   "coinbase_total": 683400000000,
+   "tarifas_total": 166840270,
+   "l2_lote": 105,
+   "l2_aceptadas": 4607,
+   "l2_incluidas": 3608,
+   "l2_pendientes": 1000,
+   "l2_perdidas": 1000,
+   "l2_raiz_ok": true,
+   "firmas_numeros": 107,
+   "firmas_versiones": 1573,
+   "firmas_dobles": 0,
+   "espejos_lote": [
+    105,
+    105
+   ],
+   "espejos_distintos": 0,
+   "espejos_mentiras": 0,
+   "valor_puente": 5183330841,
+   "deuda": "229999999",
+   "puente_cubre": true,
+   "s": 15.4
+  }
+ ],
+ "l2_aceptadas": 4607,
+ "l2_dudosas": 0,
+ "l2_rechazos_inesperados": 0,
+ "l2_saldo_agotado_en": null,
+ "l2_lotes_armados": 103,
+ "l1_enviadas": 3515,
+ "l1_rechazadas": 566,
+ "arranques_nodos": [
+  4,
+  3,
+  3,
+  7
+ ],
+ "arranques_servicio": 4,
+ "caidas_miembros": [
+  {
+   "hora": "18:19:33",
+   "miembros": [
+    4
+   ],
+   "lote_antes": 22,
+   "dur_s": 191,
+   "lote_despues": 29
+  },
+  {
+   "hora": "18:24:09",
+   "miembros": [
+    7,
+    8,
+    14
+   ],
+   "lote_antes": 32,
+   "dur_s": 150,
+   "lote_despues": 38
+  },
+  {
+   "hora": "19:31:19",
+   "miembros": [
+    10,
+    13,
+    14
+   ],
+   "lote_antes": 46,
+   "dur_s": 211,
+   "lote_despues": 46
+  },
+  {
+   "hora": "20:00:35",
+   "miembros": [
+    2,
+    7
+   ],
+   "lote_antes": 90,
+   "dur_s": 86,
+   "lote_despues": 94
+  },
+  {
+   "hora": "20:29:30",
+   "miembros": [
+    1,
+    7,
+    13,
+    14
+   ],
+   "lote_antes": 105,
+   "dur_s": 176,
+   "lote_despues": 105
+  },
+  {
+   "hora": "21:00:55",
+   "miembros": [
+    13,
+    14
+   ],
+   "lote_antes": 105,
+   "dur_s": 92,
+   "lote_despues": 105
+  },
+  {
+   "hora": "21:09:03",
+   "miembros": [
+    1,
+    6
+   ],
+   "lote_antes": 105,
+   "dur_s": 237,
+   "lote_despues": 105
+  }
+ ],
+ "cinco_caidos": [
+  {
+   "caen": [
+    0,
+    1,
+    4,
+    8,
+    14
+   ],
+   "lote_antes": 79,
+   "lote_durante": 79,
+   "armar_durante": [
+    502,
+    502
+   ],
+   "lote_al_volver": 80
+  }
+ ],
+ "subidas_tasa": [
+  {
+   "hora": "18:11:45",
+   "tasa_antes": 2,
+   "pagan": 16,
+   "enviadas": 279,
+   "tasa_despues": 17,
+   "tasas_nodos": [
+    17,
+    17,
+    17,
+    17
+   ]
+  },
+  {
+   "hora": "19:36:17",
+   "tasa_antes": 8,
+   "pagan": 30,
+   "enviadas": 279,
+   "tasa_despues": 31,
+   "tasas_nodos": [
+    31,
+    31,
+    31,
+    31
+   ]
+  }
+ ],
+ "arranques_miembros": [
+  2,
+  4,
+  2,
+  1,
+  3,
+  1,
+  2,
+  4,
+  3,
+  1,
+  2,
+  1,
+  1,
+  4,
+  6
+ ],
+ "arranques_espejos": [
+  2,
+  2
+ ]
+}
