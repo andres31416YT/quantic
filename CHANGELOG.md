@@ -633,6 +633,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Docs L2: resultado de la frecuencia de reemplazos y diseño de una comisión que sigue a la tasa**
+  (solo documentación). En [`docs/l2/espera-tras-reemplazo.md`](docs/l2/espera-tras-reemplazo.md):
+  0 de 20 corridas con reemplazo (intervalo de Wilson al 95 %, de 0 a 16,1 %), el criterio acordado
+  y la decisión de mantener la regla de los 21 bloques. Se dicen los límites: solo subidas a 7 y
+  31, un lote por bloque, la espera tras un reemplazo sin medir, y la explicación como hipótesis.
+  Nuevo [`docs/l2/comision.md`](docs/l2/comision.md): tres opciones para que la comisión de la L2
+  siga a la tarifa de la cadena base, comparadas con las tarifas de esas 20 corridas, y la
+  recomendada (la mediana de la tasa de los últimos 5 lotes en la cadena). Explica el cálculo, el
+  mínimo y el máximo, qué pasa con lo ya firmado y cómo la comprueban los miembros. El límite de
+  gasto de § 13 no cambia.
 - **Documentación de la L2: la espera tras un reemplazo y las corridas con tasa alta** (solo
   docs). En `docs/l2/federada.md` § 11, la espera del lote siguiente tras un reemplazo por tarifa
   (21 bloques, unos 42 minutos con bloques de 120 s). En § 13, las dos corridas con tasa alta son

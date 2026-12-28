@@ -1,7 +1,8 @@
 # Acortar la espera tras un reemplazo por tarifa (solo diseño)
 
-Estado: propuesta para discutir. No hay código, y nada de esto cambia el consenso, las firmas ni
-el formato de las transacciones de la cadena base.
+Estado: diseño, sin código. Nada de esto cambia el consenso, las firmas ni el formato de las
+transacciones de la cadena base. **Decisión (2026-12-27): la regla de los 21 bloques se queda**,
+tras medir con qué frecuencia hace falta esperar (ver «Medición»).
 
 ## El problema
 
@@ -81,17 +82,47 @@ Que el `n + 1` salga cuando la versión del `n` tenga, por ejemplo, 1 o 6 confir
 No acorta la espera: hace menos probable que haya que esperar.
 - Mantener `lotes_por_bloque = 1`, el valor por defecto. Con el ritmo de antes, la cadena de
   lotes sin confirmar llegó al límite de ancestros, el lote 33 salió de la mempool y hubo que
-  reemplazarlo. Con un lote por bloque, la cadena se queda corta. La única corrida con tasa alta
-  y un lote por bloque no tuvo reemplazos, pero es una sola muestra.
+  reemplazarlo. Con un lote por bloque, la cadena se queda corta. Con tasa alta y un lote por bloque
+  no hubo reemplazos en 20 corridas (ver «Medición»).
 - Publicar con margen sobre la tasa mínima. Paga más tarifa siempre, cuenta para el límite de
   gasto, y una subida mayor que el margen sigue obligando a reemplazar. No la recomiendo.
 
+## Medición (2026-12-27)
+
+20 corridas en regtest, con los binarios de main a1168d1 y `lotes_por_bloque = 1`. Cada una:
+30 minutos de tráfico (≈ 0,95 transferencias por segundo), bloques cada 100–140 s y dos subidas
+de tasa que llenan las mempools de los 4 nodos, a 7 y a 31 quanta/vB, al minuto 1 y unos 13
+minutos después. Las semillas 1 a 20 cambian la carga, los bloques y la hora de las subidas, no
+su tamaño.
+
+**Criterio, acordado antes de correr:** con reemplazo en 0 o 1 de las 20, la regla se queda; en
+2 o 3, no se decide y se mide más; en 4 o más, se propone la opción 1. Una parada solo cuenta
+como anormal si la L2 sigue sin lote más de 2 bloques después de cumplirse los 21.
+
+**Resultado: 0 de 20 corridas con reemplazo** (intervalo de Wilson al 95 %: de 0 a 16,1 %). Las 20
+tuvieron las dos subidas y los 15 miembros en todos los lotes, sin fallos, sin transacciones
+perdidas y con los 4 nodos en la misma punta. La racha más larga sin lote fue de 3 bloques
+(unos 2 minutos), sin contar los que se minan deprisa al cerrar cada corrida.
+
+**Límites.**
+- Solo subidas a 7 y a 31, y solo con un lote por bloque. No dice nada de subidas de otro tamaño,
+  del ritmo de antes (`lotes_por_bloque = 0`) ni de bloques más rápidos o más lentos.
+- Con 20 corridas, una frecuencia de hasta un 16 % es compatible con el resultado: el «0» no
+  quiere decir «nunca».
+- **La espera tras un reemplazo no se midió**, porque no hubo ninguno. Las cifras de la espera
+  (21 bloques, unos 42 minutos) siguen saliendo de la regla y de la corrida del § 13.
+- *Hipótesis, sin verificar:* con un lote por bloque, el lote en vuelo entra en el bloque
+  siguiente antes de que el coordinador vea la mínima nueva, así que nunca queda por debajo de
+  ella sin estar en un bloque. En el ritmo de antes la cadena de lotes sin confirmar era larga,
+  y uno se quedó fuera de la mempool (§ 13).
+
+Resultados y scripts: fuera del repositorio público, con el resto de las mediciones.
+
 ## Recomendación
 
-1. **Por ahora, no cambiar la regla.** La espera cuesta continuidad, no seguridad ni
-   transacciones, y con `lotes_por_bloque = 1` debería ser rara. Hay que medirlo: varias corridas
-   con tasa alta de cada ritmo, contando los reemplazos y el tiempo parado.
-2. **Si las mediciones muestran que la espera pasa a menudo**, programar la opción 1 en regtest,
+1. **No cambiar la regla** (decidido el 2026-12-27). La espera cuesta continuidad, no seguridad ni
+   transacciones, y con `lotes_por_bloque = 1` no apareció en 20 corridas con tasa alta.
+2. **Si en testnet la espera resulta frecuente**, programar la opción 1 en regtest,
    en un PR propio. Que lleve la regla nueva del miembro, la línea nueva de `firmados.reg`, una
    prueba de mutación de la doble firma y pruebas con una reorganización que cambie la versión
    del `n`. Para testnet hay que decidirlo aparte y pasarlo por la auditoría, porque toca la

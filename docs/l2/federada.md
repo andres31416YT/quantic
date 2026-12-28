@@ -597,7 +597,8 @@ con un lote por bloque (entra 1 000, sale 524 por transacción) y baja con tasas
 ≈ 4 930 en la única corrida de un lote por bloque con tasa alta): con un coordinador honrado, el
 puente solo se sostiene si la tasa de la cadena base es baja. Para sostenerse con la tasa alta
 medida haría falta una comisión de unos 5 000 quanta, y de unos 10 000 en el tope de 64; o una
-comisión que siga a la tasa. Es una propuesta: la comisión todavía no cambia.
+comisión que siga a la tasa. Hay un diseño en [`comision.md`](comision.md), medido con las 20
+corridas de frecuencia (solo diseño): la comisión todavía no cambia.
 
 ## Decisiones
 
