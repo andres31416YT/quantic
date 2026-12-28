@@ -640,9 +640,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   31, un lote por bloque, la espera tras un reemplazo sin medir, y la explicación como hipótesis.
   Nuevo [`docs/l2/comision.md`](docs/l2/comision.md): tres opciones para que la comisión de la L2
   siga a la tarifa de la cadena base, comparadas con las tarifas de esas 20 corridas, y la
-  recomendada (la mediana de la tasa de los últimos 5 lotes en la cadena). Explica el cálculo, el
-  mínimo y el máximo, qué pasa con lo ya firmado y cómo la comprueban los miembros. El límite de
-  gasto de § 13 no cambia.
+  elegida (B: la mediana de la tasa de los últimos 5 lotes en la cadena, sin contar los de hace 5
+  bloques o más). Explica el cálculo, el mínimo y el máximo, y la ventana de tolerancia de 3
+  bloques, con la cobertura si las carteras pagan la comisión del momento o el mínimo admitido.
+  También qué pasa con lo ya firmado, cómo la comprueban los miembros y las carteras, y cuánto
+  cuesta inflarla (unos 5,7 QTIC al día). El límite de gasto de § 13 no cambia.
 - **Documentación de la L2: la espera tras un reemplazo y las corridas con tasa alta** (solo
   docs). En `docs/l2/federada.md` § 11, la espera del lote siguiente tras un reemplazo por tarifa
   (21 bloques, unos 42 minutos con bloques de 120 s). En § 13, las dos corridas con tasa alta son

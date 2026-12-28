@@ -1,8 +1,8 @@
 # Comisión de la L2 que sigue a la tarifa de la cadena base (solo diseño)
 
-Estado: propuesta para discutir. No hay código. No cambia el consenso, las firmas, el formato de
-las transacciones de la cadena base ni el de las de la L2, ni la regla del estado de la L2. No
-debilita el límite de gasto (`federada.md` § 13).
+Estado: diseño elegido, la opción B (2026-12-27). No hay código. No cambia el consenso, las
+firmas, el formato de las transacciones de la cadena base ni el de las de la L2, ni la regla del
+estado de la L2. No debilita el límite de gasto (`federada.md` § 13).
 
 ## El problema
 
@@ -56,11 +56,11 @@ coordinador no la mueve sin llenar bloques enteros.
   cubre lo mismo que la comisión fija (18 %–24 %). La tarifa base no se guardó en esas corridas;
   se toma la de reposo, 1.
 
-### B. La tasa de los últimos lotes en la cadena (recomendada)
+### B. La tasa de los últimos lotes en la cadena (elegida)
 
 `r` = la mediana de la tasa (tarifa / vsize) de los **últimos 5 lotes que ya están en un bloque**,
-en la cadena del que calcula. Cambia con cada bloque que confirma un lote: con un lote por bloque,
-en cada bloque.
+en la cadena del que calcula, sin contar los que entraron hace 5 bloques o más (ver «La opción B
+en detalle»). Cambia con cada bloque: con un lote por bloque, en cada uno.
 
 - Sale de la cadena y de los lotes, que tienen todos los miembros y los espejos: todos calculan
   la misma `C` en la misma punta.
@@ -82,30 +82,34 @@ el § 12 para la tasa de cada lote.
 ### Con las tarifas de las 20 corridas
 
 Para cada lote se calcula la `C` que habrían pagado sus transferencias, y se suma frente a lo que
-costó el lote. En la opción C, `r` es la tasa del lote anterior, que es la mínima que había cuando
-llegaron.
+costó el lote. Aquí todas las carteras pagan la `C` del momento en que firman (en B, la del bloque
+del lote anterior). Las de A y C se calculan lote a lote; la de B, bloque a bloque, con la altura
+de cada lote en el registro del coordinador.
 
 | | fija (1 000) | A. base | B. últimos lotes | C. momento |
 |---|---|---|---|---|
-| cubre lo gastado (mín.–máx. de las 20) | 18 %–24 % | 18 %–24 % | **96 %–121 %** | 122 %–165 % |
+| cubre lo gastado (mín.–máx. de las 20) | 18 %–24 % | 18 %–24 % | **96 %–115 %** | 122 %–165 % |
 | cubre lo gastado (mediana) | 20 % | 20 % | **104 %** | 133 % |
-| comisión por transferencia (mediana) | 1 000 | 1 000 | 2 389 | 10 580 |
-| comisión por transferencia (p90 y máx.) | 1 000 | 1 000 | 10 580 | 10 580 y 10 922 |
 | la calculan todos igual | sí | sí | sí | no |
 
+**Esto supone que todas las carteras pagan la `C` del momento.** Si pagan el mínimo que admite la
+ventana de tolerancia (ver abajo), B cubre mucho menos: con una ventana larga, la `C` admitida se
+queda en la de antes de las subidas, y se cubre lo mismo que con la comisión fija.
+
 Cada corrida dura 30 minutos y la tasa se multiplica por 15 en 13 minutos: es un caso duro para
-cualquier comisión con retraso. B cubre menos del 100 % en una sola de las 20 (96 %). C cobra de
-más (un tercio de media), porque usa 75 transferencias de referencia y los lotes con tasa alta
-llevaron unas 94. Con 10 lotes en vez de 5, B cubrió entre el 67 % y el 87 %. Con 100
-transferencias de referencia en vez de 75, entre el 73 % y el 92 %. Los parámetros importan, y se
-fijan con datos de testnet antes de nada.
+cualquier comisión con retraso. C cobra de más (un tercio de media), porque usa 75 transferencias
+de referencia y los lotes con tasa alta llevaron unas 94. Contando lote a lote, con 10 lotes en
+vez de 5, B cubrió entre el 67 % y el 87 %; con 100 transferencias de referencia en vez de 75,
+entre el 73 % y el 92 %. Los parámetros importan, y se fijan con datos de testnet antes de nada.
 
 ## La opción B en detalle
 
-**Cálculo.** En la punta `h`, `C(h) = min(C_max, max(C_min, ⌈1,25 × r(h) × 273⌉))`, con `r(h)` la
-mediana de las tasas de los 5 últimos lotes con al menos una confirmación en `h`. Con menos de 5
-(al arrancar), `C(h) = C_min`. Un retiro paga `C(h)` más lo que ocupa su salida en la transacción
-del lote, a `1,25 × r(h)`.
+**Cálculo.** En la punta `h`, `C(h) = min(C_max, max(C_min, ⌈1,25 × r(h) × 273⌉))`. `r(h)` es la
+mediana de las tasas de los 5 últimos lotes que entraron en un bloque en los últimos 5 bloques
+(en `h − 4` a `h`). Si son menos de 5, los que faltan cuentan con la tarifa base del consenso de
+ese bloque, que sale de la cadena. Con poco tráfico, o al arrancar, `C` baja así hacia `C_min`
+en vez de quedarse con lotes viejos. Un retiro paga `C(h)` más lo que ocupa su salida en la
+transacción del lote, a `1,25 × r(h)`.
 
 **Cada cuánto cambia.** Con cada punta nueva. Si una reorganización cambia los últimos lotes,
 también cambia `C`.
@@ -117,34 +121,88 @@ también cambia `C`.
   Por encima, el puente pone la diferencia, y el límite de gasto de § 13 sigue acotando lo que
   sale.
 
-**Transacciones ya firmadas cuando sube.** La `tarifa` va firmada y nadie puede cambiarla.
-- Una transferencia vale para un lote en `h` si su tarifa es al menos el **mínimo de `C` en los
-  últimos 30 bloques** (una hora): lo firmado con la `C` de hace un rato sigue entrando.
-- Si pasan 30 bloques y sigue por debajo, el coordinador la saca de las pendientes y la marca
-  como «comisión vencida». No se pierde nada: la `nonce` no se gastó, así que la cartera la
-  vuelve a firmar con la misma `nonce` y la `C` nueva. Las siguientes de esa cuenta esperan a esa,
-  como hoy.
+**La ventana de tolerancia.** La `tarifa` va firmada y nadie puede cambiarla, así que una
+transferencia firmada justo antes de una subida tiene que poder entrar. Vale para un lote en `h`
+si su tarifa es al menos **el mínimo de `C` en los últimos `G` bloques**. Una cartera honrada paga
+la `C` del momento; el mínimo de la ventana es solo la tolerancia. Pero una cartera puede pagar
+ese mínimo a propósito, y con una ventana larga la comisión se queda en la de antes de subir.
+
+Con los 461 lotes de las 20 corridas (33 643 transferencias):
+
+| Ventana `G` | si pagan la `C` del momento: cubre (mín.–máx., mediana) | vencen | si pagan el mínimo admitido: cubre | vencen |
+|---|---|---|---|---|
+| 1 bloque (sin tolerancia) | 104 %–123 %, 114 % | 11,3 % | 104 %–123 %, 114 % | 0–11,3 % |
+| 2 bloques | 96 %–121 %, 104 % | 1,1 % | 96 %–121 %, 104 % | 0–12,1 % |
+| **3 bloques** | **96 %–115 %, 104 %** | **0** | **80 %–104 %, 95 %** | 0–10,7 % |
+| 5 bloques | 96 %–115 %, 104 % | 0 | 61 %–86 %, 73 % | 0–12,9 % |
+| 10 bloques | 96 %–115 %, 104 % | 0 | 29 %–36 %, 32 % | 0–4,7 % |
+| 30 bloques | 96 %–115 %, 104 % | 0 | 18 %–24 %, 20 % | 0 |
+
+- «Vencen» son las transferencias que, al llegar su lote, pagan menos que el mínimo admitido.
+  En la realidad se volverían a firmar y entrarían en un lote siguiente. Aquí cuentan con la
+  `C` nueva.
+- No se sabe en qué bloque se firmó cada transferencia. Las cifras suponen que todas las del lote
+  `i` se firmaron en el bloque del lote `i − 1`, lo peor. Con la otra punta (firmadas en el bloque
+  de su propio lote) no vence ninguna: de ahí los rangos «0–…».
+- **Los datos no alcanzan para las ventanas largas.** Cada corrida tiene unos 15 bloques de
+  tráfico más los del cierre, así que una ventana de 10 o 30 bloques abarca casi toda la corrida,
+  también lo de antes de las subidas. En las corridas todo entró en el lote siguiente: tampoco se
+  vio qué pasa si una transferencia espera varios lotes.
+
+**Ventana recomendada: 3 bloques** (unos 6 minutos). Con carteras honradas no vence ninguna
+transferencia en estos datos. Si todas pagan el mínimo, B sigue cubriendo entre el 80 % y el
+104 %, cuatro veces lo de la comisión fija. Con 2 bloques se cubre algo más, pero vencen el
+1,1 % de las honradas. Se revisa en testnet con transferencias que esperen varios lotes.
+
+**Transacciones ya firmadas cuando sube.**
+- Si su tarifa queda por debajo del mínimo de la ventana, el coordinador la saca de las
+  pendientes y la devuelve como «comisión vencida», con la `C` nueva. No se pierde nada: la
+  `nonce` no se gastó, así que la cartera la vuelve a firmar con la misma `nonce`. Las siguientes
+  de esa cuenta esperan a esa, como hoy.
 - Lo que ya está en un lote no cambia. Cuando `C` baja, lo pagado de más no se devuelve.
 
 **Cómo la comprueban los miembros.**
 1. **Contra el fraude por abajo.** Al rehacer un lote antes de firmarlo, cada miembro calcula `C`
    con su propio nodo y no firma si alguna transferencia o retiro paga menos que el mínimo de la
-   ventana de 30 bloques. Así el coordinador tampoco puede dejar pasar transferencias gratis
-   pagadas con el sobrante. Es una regla de firma, como las de § 12, no del estado: los lotes ya
-   publicados no cambian.
+   ventana. Así el coordinador tampoco puede dejar pasar transferencias gratis pagadas con el
+   sobrante. Es una regla de firma, como las de § 12, no del estado: los lotes ya publicados no
+   cambian.
 2. **Contra el inflado.** `C` sale de la cadena y de los lotes, así que no depende de lo que diga
-   el coordinador. Cada miembro y cada espejo la publica en su `/estado` (`comision`). Las carteras
-   la piden a dos fuentes o más: no firman si la del coordinador pasa de la menor de las otras, ni
-   si pasa de `C_max`. Es lo mismo que ya hace `cartera-web` con la tasa de la cadena base que le
-   pide el servidor.
-3. **Contra subir `r` a propósito.** Para que la mediana suba, el coordinador tendría que publicar
-   3 de cada 5 lotes a una tasa alta. Los miembros no firman por encima de `max(2·m, 64)` (§ 12),
-   lo pagan del sobrante, cuenta en el límite de § 13 y queda en la cadena y en `firmados.reg` de
-   cada miembro. Lo cobrado de más va a la cuenta de tarifas de la federación, no al
-   coordinador, así que no gana nada. En el peor caso, mantener `C` en `C_max` un día entero le
-   costaría unos 9,4 QTIC (720 lotes a 64), por debajo del límite de 12, y los usuarios pagarían
-   como mucho `C_max`. Por eso `C_max` va atado al tope de 64. Se propone además que un miembro
-   anote un `AVISO` cuando firma un lote a más de 1,5 veces su propia mínima.
+   el coordinador. Cada miembro y cada espejo la publica en su `/estado`, con la altura y el hash
+   del bloque en que la calculó, y las `C` de los últimos `G` bloques.
+3. **Contra subir `r` a propósito.** Para mantener `C` en `C_max`, al coordinador le basta con que
+   3 de cada 5 lotes vayan a 64. Con un lote por bloque son 432 lotes al día: **unos 5,7 QTIC al
+   día** (432 × 64 × 20 478 quanta), por debajo del límite de 12 de § 13. Sin la regla de los
+   5 bloques, con poco tráfico costaría mucho menos: con 10 lotes al día, unos 6 a 64 (≈ 0,08
+   QTIC), y `C` se quedaría en `C_max` entre lote y lote, horas si hace falta. Con la regla, los
+   lotes de hace 5 bloques o más no cuentan y los que faltan van con la tarifa base. Así hacen
+   falta 3 lotes a 64 en cada 5 bloques, con cualquier tráfico: 5,7 QTIC al día como mínimo. Cada
+   uno de esos lotes, además, necesita al menos una transferencia (los miembros no firman lotes
+   vacíos), que paga la `C` inflada.
+   - Lo paga del sobrante, cuenta en § 13 y queda en la cadena y en `firmados.reg` de cada
+     miembro. Lo cobrado de más va a la cuenta de tarifas de la federación, no al coordinador,
+     así que no gana nada.
+   - § 13 no lo detiene, porque cabe en el límite. Por eso los miembros tienen que verlo: se
+     propone que cada uno anote un `AVISO` cuando firma un lote a más de 1,5 veces su propia
+     mínima, y otro cuando `C` está en `C_max` con su mínima por debajo de 32.
+   - Los usuarios pagan como mucho `C_max`, que va atado al tope de 64.
+
+**Qué hace la cartera.**
+- Pide la `C` al coordinador y al menos a dos fuentes más (miembros o espejos). Cada una da su
+  altura, el hash de su punta y las `C` de los últimos `G` bloques.
+- **Si las fuentes están en bloques distintos,** compara la `C` del coordinador con la que cada
+  fuente dio para esa misma altura y hash. Si una fuente va atrasada y todavía no la tiene, espera
+  un bloque y pregunta de nuevo. Si va por otra rama (otro hash en esa altura), no cuenta.
+- **Si la del coordinador pasa de `C_max`, no firma.** Por debajo, firma si al menos una fuente da
+  la misma `C`, o una mayor, para esa altura.
+- **Si un espejo miente con una cifra muy baja,** la cartera no la usa para pagar. Paga siempre la
+  `C` del coordinador si alguien la confirma. Una fuente que da menos que el coordinador y que
+  todas las demás se anota como discordante y se le pregunta menos. Si nadie confirma la del
+  coordinador, la cartera no firma sola: enseña las cifras y deja decidir al usuario. Una fuente
+  que miente hacia abajo puede hacer esperar, pero no perder dinero. Si paga de menos, los
+  miembros no firman el lote y la transferencia vuelve como «comisión vencida».
+- **Si el coordinador y una fuente mienten juntos hacia arriba,** el usuario paga como mucho
+  `C_max`, y cualquiera con su propio nodo puede ver que la cifra no es la de la regla.
 
 **El límite de gasto no cambia.** § 13 cuenta solo las tarifas de los lotes en la cadena base, con
 los mismos valores por defecto. Lo que entra por comisiones no lo amplía ni se descuenta de él.
@@ -152,8 +210,8 @@ los mismos valores por defecto. Lo que entra por comisiones no lo amplía ni se 
 ## Lo que falta antes de programarla
 
 - Medir en testnet: transferencias por lote, la tarifa base y la propina por separado, y cuántas
-  transferencias vencen con la ventana de 30 bloques.
-- Decidir `k`, `V`, la ventana de 5 lotes, la de 30 bloques, `C_min` y `C_max` con esos datos.
+  transferencias vencen con la ventana de 3 bloques, sobre todo las que esperan varios lotes.
+- Decidir `k`, `V`, los 5 lotes, los 5 bloques, la ventana `G`, `C_min` y `C_max` con esos datos.
 - `/estado` con `comision`, en el coordinador, los miembros y los espejos, y la comprobación en las
   carteras.
 - La regla de firma nueva del miembro, con su prueba de mutación (una transferencia por debajo del
