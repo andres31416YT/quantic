@@ -820,6 +820,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   `QTC-*-v1` no cambian.
 
 ### Corregido
+- **Prueba P2P inestable: `connect_reintenta_a_los_5_s_si_el_par_aun_no_escucha`** (solo pruebas,
+  `crates/quantic-testkit/tests/p2p_red.rs`). Reservaba un puerto efímero y lo soltaba para que B
+  escuchara ahí más tarde. Mientras tanto, otro proceso podía tomarlo, y el primer intento de A
+  conectaba con él (falló así una vez en el CI de un PR de Dependabot). Ahora B toma su puerto
+  desde el principio, con un socket enlazado que todavía no escucha: las conexiones se rechazan
+  y nadie más puede usarlo. Luego empieza a escuchar en ese mismo socket. Sin cambios en el código
+  del nodo. Repetida 50 veces sola y 10 veces con el resto del archivo: sin fallos.
 - **Scripts de medición: los mismos puertos que el arnés de resistencia** (`medicion/`, solo
   pruebas). `piloto.py`, `l1l2.py` y `memoria_nodo.py` seguían tomando puertos efímeros, que el
   sistema podía dar a otro proceso entre elegirlos y arrancar. Ahora toman los puertos de
