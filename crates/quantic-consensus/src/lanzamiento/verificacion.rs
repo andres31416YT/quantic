@@ -225,7 +225,7 @@ pub fn comprobaciones_lanzamiento(p: &ChainParams) -> Vec<Comprobacion> {
     );
 
     let coin = match p.network {
-        Network::Mainnet => 9733,
+        Network::Mainnet => 1_364_478_275,
         Network::Testnet | Network::Regtest => 1,
     };
     c(
@@ -431,7 +431,7 @@ mod tests {
         p.bip44_coin_type = 1;
         assert!(nombres(&pendientes_lanzamiento(&p)).contains(&"tipo de moneda (SLIP-0044)"));
         let mut t = ChainParams::testnet();
-        t.bip44_coin_type = 9733;
+        t.bip44_coin_type = 1_364_478_275;
         assert!(nombres(&pendientes_lanzamiento(&t)).contains(&"tipo de moneda (SLIP-0044)"));
     }
 

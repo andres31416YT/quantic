@@ -633,6 +633,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **Cartera: el número de moneda de mainnet pasa de 9733 a 1364478275** (`"QTIC"` en ASCII,
+  0x51544943). Otra moneda que ya tiene usuarios pidió el 9733 en SLIP-0044
+  (satoshilabs/slips#2142). El registro del número nuevo sigue pendiente (#15).
+  - **Aviso:** cambian las direcciones de mainnet derivadas antes con la misma frase. La ruta es
+    `m/"QTC-WALLET-v1"/"1364478275"/…`, y una frase da en mainnet otras llaves y otras direcciones.
+    No hay red pública, así que nadie pierde fondos.
+  - Testnet y regtest siguen con la moneda 1: sus rutas y direcciones no cambian.
+  - Cambian `ChainParams::mainnet().bip44_coin_type`, la comprobación de lanzamiento, la prueba
+    de parámetros congelados, los vectores `spec/vectors/cartera.json` (regenerados con su
+    generador), la ayuda de `quantic-cli address`, `docs/cartera.md`, la tabla de parámetros y el
+    ADR-0007. El puerto P2P 9733 (y 19733 y 29733) no cambia.
 - **Docs L2: resultado de la frecuencia de reemplazos y diseño de una comisión que sigue a la tasa**
   (solo documentación). En [`docs/l2/espera-tras-reemplazo.md`](docs/l2/espera-tras-reemplazo.md):
   0 de 20 corridas con reemplazo (intervalo de Wilson al 95 %, de 0 a 16,1 %), el criterio acordado

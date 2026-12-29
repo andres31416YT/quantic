@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn enteros_en_decimal_canonico() {
         assert_eq!(int_label(0), "0");
-        assert_eq!(int_label(9733), "9733");
+        assert_eq!(int_label(1_364_478_275), "1364478275");
         assert_eq!(int_label(u32::MAX), "4294967295");
         for v in [1u32, 7, 10, 100, 2_147_483_647] {
             let s = int_label(v);

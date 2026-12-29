@@ -93,12 +93,12 @@ def caso(raiz, ruta, con_nodos):
 
 FRASE = " ".join(["abandon"] * 23 + ["art"])
 RUTAS = [
-    (9733, 0, 0, 0),                    # mainnet: primera dirección de recepción
-    (9733, 0, 0, 1),
-    (9733, 0, 1, 0),                    # primera dirección de cambio
-    (9733, 1, 0, 0),                    # segunda cuenta
-    (9733, 2**31 - 1, 1, 2**31 - 1),    # máximos
-    (1, 0, 0, 0),                       # testnet y regtest
+    (1364478275, 0, 0, 0),                    # mainnet: primera dirección de recepción
+    (1364478275, 0, 0, 1),
+    (1364478275, 0, 1, 0),                    # primera dirección de cambio
+    (1364478275, 1, 0, 0),                    # segunda cuenta
+    (1364478275, 2**31 - 1, 1, 2**31 - 1),    # máximos
+    (1, 0, 0, 0),                             # testnet y regtest
 ]
 
 

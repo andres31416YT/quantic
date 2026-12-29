@@ -80,7 +80,7 @@ fn mainnet() {
     assert_eq!(p.magic, *b"QTI\x01");
     assert_eq!((p.default_port, p.rpc_port), (9733, 9734));
     assert_eq!(p.hrp, "qt");
-    assert_eq!(p.bip44_coin_type, 9733);
+    assert_eq!(p.bip44_coin_type, 1_364_478_275);
     assert_eq!(p.pow_limit_bits, 0x1d00_ffff);
     // Dificultad inicial (16-dic-2026): ancla de 1 PH/s y 1 h de vida media en 2 160 bloques.
     assert_eq!(p.asert_anchor_bits, Some(0x1a00_99b9));
