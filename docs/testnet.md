@@ -4,14 +4,27 @@
 > tener. No se compran, no se venden y no se cambian por QTIC de mainnet. La red puede reiniciarse
 > desde cero, y entonces se pierden ([§4](#4-política-de-reinicio)). Si alguien se las quiere
 > vender, es una estafa.
+>
+> **Código sin auditoría externa.** La testnet corre con código que todavía no pasó la auditoría
+> externa: esa auditoría es una puerta de la mainnet, no de la testnet
+> ([ADR 0010](adr/0010-auditoria-puerta-mainnet.md)). Si aparece un fallo grave, la red puede
+> reiniciarse ([§4](#4-política-de-reinicio)).
 
 **Estado: borrador.** Describe la fase 1 de la hoja de ruta (`especificacion-repositorio.md`).
 No crea el génesis de testnet ni cambia `params.rs`. Hoy `genesis()` devuelve `None` para
 testnet y el nodo corre sin cadena. El génesis se crea en su propia ceremonia
 ([`ceremonia-genesis.md`](ceremonia-genesis.md)) y solo con autorización explícita.
 
-**Puerta de entrada:** la de la fase 0, es decir auditoría externa de `crypto`, `script`,
-`consensus` y `chainstate` sin hallazgos críticos abiertos ([`audit-scope.md`](audit-scope.md)).
+**Puerta de entrada** (la de la fase 0). Se lanza cuando se cumple todo esto:
+
+1. Las pruebas propias y el CI, en verde en el commit que se lance.
+2. La autorrevisión de [`auditoria/`](auditoria/README.md) al día con ese commit
+   ([`autorrevision.md`](auditoria/autorrevision.md)).
+3. `quanticd --network testnet --verificar-lanzamiento` sin pendientes.
+4. La autorización explícita del responsable del proyecto.
+
+La auditoría externa no es requisito para lanzar la testnet. Es una puerta de la mainnet (§5,
+[ADR 0010](adr/0010-auditoria-puerta-mainnet.md)).
 
 ## Qué es
 
@@ -144,9 +157,10 @@ son una tarea de la fase 1 y usan la RPC existente (`rpc.md`).
 ## 4. Política de reinicio
 
 Reiniciar testnet significa un génesis nuevo, con una ceremonia y una autorización nuevas. Solo
-se hace si una división de consenso deja la red sin arreglo posible, o si un hard fork planeado
-no se puede ensayar de otra forma. Se avisa con al menos 2 semanas, salvo emergencia. Las
-monedas de testnet no tienen valor y no se migran.
+se hace si una división de consenso deja la red sin arreglo posible, si un hard fork planeado
+no se puede ensayar de otra forma, o si aparece un fallo grave (la testnet corre sin auditoría
+externa) que solo se arregla con un génesis nuevo. Se avisa con al menos 2 semanas, salvo
+emergencia. Las monedas de testnet no tienen valor y no se migran.
 
 ## 5. Criterios de salida de la fase 1
 
@@ -157,10 +171,12 @@ La fase 1 termina, y se puede preparar la ceremonia de mainnet, cuando se cumple
    `invalid` en uno es `active` en otro), o que un bloque válido según `consensus-rules.md` sea
    rechazado. Si ocurre, el reloj vuelve a cero cuando se publica el arreglo. Las
    reorganizaciones normales y el modo seguro no la reinician, salvo que vengan de una división.
-2. **Segunda auditoría externa** sin hallazgos críticos abiertos. Cubre lo que cambió desde la
+2. **Primera auditoría externa** de `crypto`, `script`, `consensus` y `chainstate`
+   ([`audit-scope.md`](audit-scope.md)), sin hallazgos críticos abiertos.
+3. **Segunda auditoría externa** sin hallazgos críticos abiertos. Cubre lo que cambió desde la
    primera, y además lo que la primera dejó fuera: P2P y transporte, RPC, cartera, mempool,
    sembrador y `quantic-ckp`.
-3. Pools que suman al menos el **10 % del hashrate de BTC** comprometidos a la minería
+4. Pools que suman al menos el **10 % del hashrate de BTC** comprometidos a la minería
    fusionada en mainnet (lo pide la hoja de ruta).
 
 Además, antes de pasar a mainnet:

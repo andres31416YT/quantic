@@ -158,7 +158,7 @@ quantic/
 │   ├── architecture.md · consensus-rules.md · p2p-protocol.md · rpc.md · threat-model.md
 │   ├── especificacion-repositorio.md   # este documento
 │   ├── img/                     # diagramas de capas y hoja de ruta
-│   ├── adr/0001-rust … 0009-mineria-testnet.md
+│   ├── adr/0001-rust … 0010-auditoria-puerta-mainnet.md
 │   ├── l2/ federada.md · servicio.md · diseno-encabezado-lote.md · espera-tras-reemplazo.md · comision.md
 │   └── qip/0000-plantilla.md
 ├── spec/vectors/                 # vectores JSON de consenso
@@ -544,12 +544,16 @@ El esqueleto ya cubre las reglas de consenso, la criptografía y el transporte; 
 
 ![Hoja de ruta: 4 etapas y 3 puertas](img/hoja-de-ruta.png)
 
+> La imagen todavía muestra la puerta antigua de la fase 0 (la auditoría externa). Vale la lista
+> de abajo: la auditoría externa pasó a la puerta de la fase 1
+> ([ADR 0010](adr/0010-auditoria-puerta-mainnet.md)).
+
 Propuesta de hoja de ruta; sin fechas hasta estimar la fase 0. Cada fase empieza solo cuando su puerta se cumple.
 
 1. **Fase 0 · Núcleo completo.** Índice de bloques, sincronización por encabezados, bloques compactos, poda, RPC completa con `getauxblock`. Pruebas diferenciales de ML-DSA (Wycheproof, ACVP), red regtest de 4 nodos, benchmarks reales.
-   - *Puerta:* auditoría externa de `crypto`, `script` y `consensus` sin hallazgos críticos abiertos.
+   - *Puerta:* pruebas propias y CI en verde en el commit que se lance, autorrevisión de `docs/auditoria/` al día, `--verificar-lanzamiento` sin pendientes y autorización explícita del responsable. Sin auditoría externa ([ADR 0010](adr/0010-auditoria-puerta-mainnet.md)).
 2. **Fase 1 · Testnet pública.** Minería fusionada con la testnet de Bitcoin, ceremonia de checkpoints de prueba, límite adaptativo medido. Carteras de terceros, explorador de bloques, pools piloto.
-   - *Puerta:* 3 meses sin división de consenso, segunda auditoría, pools con ≥ 10 % del hashrate de BTC comprometidos.
+   - *Puerta:* 3 meses sin división de consenso, primera auditoría externa (`crypto`, `script`, `consensus` y `chainstate`) y segunda, ambas sin hallazgos críticos abiertos, pools con ≥ 10 % del hashrate de BTC comprometidos.
 3. **Lanzamiento de mainnet.** Génesis, ceremonia de 7 custodios, checkpoints horarios, verificación doble obligatoria. Bloques de 120 s con límite 4–8 MB, 7 confirmaciones por defecto.
    - *Puerta:* GHOSTDAG validado en testnet y QIP aprobada (Falcon-1024 solo con FIPS 206 publicado).
 4. **Fases 2 y 3 del diseño.** Fase 2: GHOSTDAG con bloques de 1 MB cada 10 s y ML-DSA-87; Falcon-1024 cuando esté estandarizado. Fase 3: prueba STARK por bloque, solo con parámetros de seguridad demostrables.

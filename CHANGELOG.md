@@ -633,6 +633,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   resultados, README y dependencias fijadas; CI comprueba que los scripts compilan.
 
 ### Cambiado
+- **La auditoría externa pasa a ser puerta de la mainnet, no de la testnet** (decisión del
+  responsable del 28/12/2026, [ADR 0010](docs/adr/0010-auditoria-puerta-mainnet.md)). Solo
+  documentación.
+  - **Puerta de la testnet (fase 0):** las pruebas propias y el CI en verde en el commit que se
+    lance, la autorrevisión de `docs/auditoria/` al día, `--verificar-lanzamiento` sin pendientes y
+    la autorización explícita del responsable.
+  - **Criterios de salida de la fase 1** (antes de la mainnet): se suma la primera auditoría externa
+    (`crypto`, `script`, `consensus` y `chainstate`) junto a la segunda, ambas sin hallazgos
+    críticos abiertos. No se quita ni se ablanda ningún otro criterio.
+  - `testnet.md` avisa de que la testnet corre sin auditoría externa y puede reiniciarse si aparece
+    un fallo grave, y su política de reinicio incluye ese caso.
+  - Cambian `testnet.md`, `despliegue.md`, `ceremonia-genesis.md`, la hoja de ruta de
+    `especificacion-repositorio.md` y el README. La imagen `docs/img/hoja-de-ruta.png` todavía
+    muestra la puerta antigua: no tiene fuente en el repositorio, y una nota lo aclara.
+  - Esto no autoriza a lanzar la testnet.
 - **Cartera: el número de moneda de mainnet pasa de 9733 a 1364478275** (`"QTIC"` en ASCII,
   0x51544943). Otra moneda que ya tiene usuarios pidió el 9733 en SLIP-0044
   (satoshilabs/slips#2142). El registro del número nuevo sigue pendiente (#15).

@@ -67,8 +67,12 @@ en `/etc/quantic/regtest.toml` y `systemctl start quanticd@regtest`.
 
 Orden estricto. Cada paso con **[autorización]** espera el visto bueno del responsable.
 
-1. **Puerta de la fase 0:** auditoría externa sin hallazgos críticos abiertos
-   ([`audit-scope.md`](audit-scope.md), [`testnet.md`](testnet.md)).
+1. **Puerta de la fase 0** ([`testnet.md`](testnet.md), «Puerta de entrada»): las pruebas propias
+   y el CI en verde en el commit que se lance, la autorrevisión de
+   [`auditoria/`](auditoria/README.md) al día, `quanticd --network testnet --verificar-lanzamiento`
+   sin pendientes y la autorización explícita del responsable. La auditoría externa no es
+   requisito para la testnet, sino para la mainnet
+   ([ADR 0010](adr/0010-auditoria-puerta-mainnet.md)).
 2. **[autorización] Ceremonia de testnet** con custodios de prueba
    ([`ceremonia-genesis.md`](ceremonia-genesis.md), criterios de S4 relajados).
 3. **[autorización] Llenar `spec/lanzamiento/testnet/`:** `custodios.json`, `semillas.toml` y
@@ -107,7 +111,9 @@ Orden estricto. Cada paso con **[autorización]** espera el visto bueno del resp
 
 ## 4. Mainnet
 
-1. **Criterios de salida de la fase 1** cumplidos ([`testnet.md`](testnet.md) §5).
+1. **Criterios de salida de la fase 1** cumplidos ([`testnet.md`](testnet.md) §5). Entre ellos,
+   la primera auditoría externa (`crypto`, `script`, `consensus` y `chainstate`) y la segunda,
+   ambas sin hallazgos críticos abiertos ([`audit-scope.md`](audit-scope.md)).
 2. **[autorización] Ceremonia de mainnet** con los 7 custodios definitivos (S4 completo).
 3. **[autorización]** Llenar `spec/lanzamiento/mainnet/` y pasar los datos a Rust como en
    testnet (paso 4, con `mainnet`). `scripts/verificar-lanzamiento.sh mainnet` sale con 0 y el
