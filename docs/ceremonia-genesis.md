@@ -47,8 +47,12 @@ fijan la hora, el mensaje y los parámetros.
 
 1. Se elige a los 7 custodios y se publica la lista con su país y su organización.
 2. Se fija la versión del código (commit y etiqueta firmada) que tendrá el génesis. Antes debe
-   cumplirse la puerta de la fase 0: auditoría externa sin hallazgos críticos abiertos
-   ([`audit-scope.md`](audit-scope.md)).
+   cumplirse la puerta de su red:
+   - **Testnet:** la de la fase 0 ([`testnet.md`](testnet.md), «Puerta de entrada»), sin
+     auditoría externa.
+   - **Mainnet:** los criterios de salida de la fase 1 ([`testnet.md`](testnet.md) §5), entre
+     ellos la primera y la segunda auditoría externa sin hallazgos críticos abiertos
+     ([`audit-scope.md`](audit-scope.md), [ADR 0010](adr/0010-auditoria-puerta-mainnet.md)).
 3. Cada custodio compila `quantic-ckp` desde ese commit y compara la suma SHA3-384 con la
    publicada y con la de al menos otro custodio.
 

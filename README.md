@@ -242,6 +242,8 @@ Todos los valores, red por red: [`docs/parametros-lanzamiento.md`](docs/parametr
 
 Cada fase empieza solo cuando su puerta se cumple. Detalle y tareas de la fase 0 en
 [`docs/especificacion-repositorio.md`](docs/especificacion-repositorio.md#hoja-de-ruta-y-criterios-de-aceptación).
+La imagen todavía muestra la auditoría externa en la puerta de la fase 0; ahora está en la de la
+fase 1, antes de la mainnet ([ADR 0010](docs/adr/0010-auditoria-puerta-mainnet.md)).
 
 ## Licencia
 
