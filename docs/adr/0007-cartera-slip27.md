@@ -53,4 +53,5 @@ Detalle, vectores y argumento de seguridad en `docs/cartera.md`.
 - SLIP-0027 está en estado *Draft*. Si cambia antes del génesis, se revisa esta decisión; después
   del génesis, la derivación queda fija para las direcciones `"qt-v1"`, y un cambio futuro usa
   otra etiqueta de tipo de dirección por QIP.
-- El número de moneda (9733) sigue pendiente del registro en SLIP-0044.
+- El número de moneda (1364478275, `"QTIC"` en ASCII; antes 9733, que pidió otra moneda en
+  satoshilabs/slips#2142) sigue pendiente del registro en SLIP-0044.

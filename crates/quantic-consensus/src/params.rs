@@ -197,9 +197,10 @@ impl ChainParams {
             emergency_from_height: None,
             // S6: categoría 5, igual que la hoja A y los checkpoints.
             recovery_params: slhdsa::Params::Sha2_256s,
-            // QTIC. Registro en SLIP-0044 pedido (issue #15); si el registro asigna otro número,
-            // se cambia aquí antes del génesis.
-            bip44_coin_type: 9733,
+            // "QTIC" en ASCII (0x51544943). El 9733 lo pidió otra moneda que ya tiene usuarios
+            // (satoshilabs/slips#2142). Registro en SLIP-0044 pedido (issue #15); si el registro
+            // asigna otro número, se cambia aquí antes del génesis.
+            bip44_coin_type: 1_364_478_275,
         }
     }
     /// Red de pruebas.

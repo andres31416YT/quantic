@@ -110,9 +110,10 @@ enum Cmd {
     },
     /// Muestra la dirección `index` de una frase (pedida sin eco, o de `--frase-archivo`).
     /// Ruta `m/"QTC-WALLET-v1"/moneda/cuenta/"qt-v1"/…/"0"/índice` (SLIP-0027, `docs/cartera.md`);
-    /// la moneda sale de la red (`--network` o `--hrp`: 9733 en mainnet, 1 en testnet y regtest). La ruta se
-    /// imprime en stderr y la dirección en stdout. Consulta al nodo (como los comandos de
-    /// cartera) si la dirección ya recibió fondos, y lo avisa: reutilizarla enlaza los pagos.
+    /// la moneda sale de la red (`--network` o `--hrp`: 1364478275 en mainnet, 1 en testnet y
+    /// regtest). La ruta se imprime en stderr y la dirección en stdout. Consulta al nodo (como los
+    /// comandos de cartera) si la dirección ya recibió fondos, y lo avisa: reutilizarla enlaza los
+    /// pagos.
     Address {
         #[arg(long, default_value_t = 0)]
         index: u32,

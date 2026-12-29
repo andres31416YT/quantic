@@ -12,7 +12,7 @@ Valores leídos del código. Origen: S1–S13 (fijados el 5-dic-2026) y "especif
 | Puerto P2P | 9733 | S2 | fijo |
 | Puerto RPC (solo 127.0.0.1) | 9734 | P2P + 1 | fijo |
 | HRP Bech32m | `qt` | S2, SLIP-0173 | fijo |
-| Tipo de moneda (cartera) | 9733 | SLIP-0044, ADR-0007 | fijo |
+| Tipo de moneda (cartera) | 1364478275 | SLIP-0044, ADR-0007 | fijo |
 | Intervalo entre bloques | 120 s | especificación | fijo |
 | Vida media de ASERT | 43200 s (12 h) | S7, ADR-0006 | fijo |
 | Fase de arranque de ASERT | vida media 3600 s (1 h) hasta el bloque 2160 | dificultad-inicial.md (16-dic-2026) | fijo |

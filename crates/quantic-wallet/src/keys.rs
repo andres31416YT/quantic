@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn esquemas_distintos_dan_insumos_distintos() {
         let w = Wallet::from_mnemonic(FRASE, "").unwrap();
-        let p = WalletPath::receive(9733, 0, 0).unwrap();
+        let p = WalletPath::receive(1_364_478_275, 0, 0).unwrap();
         let ml = w.mldsa_seed(&p);
         let slh256 = w.slh_seed(&p, slhdsa::Params::Sha2_256s);
         let slh192 = w.slh_seed(&p, slhdsa::Params::Sha2_192s);
@@ -255,10 +255,10 @@ mod tests {
         }
         // Rama de cambio, otra cuenta y otra moneda también cambian el insumo.
         for q in [
-            WalletPath::change(9733, 0, 0).unwrap(),
-            WalletPath::receive(9733, 1, 0).unwrap(),
+            WalletPath::change(1_364_478_275, 0, 0).unwrap(),
+            WalletPath::receive(1_364_478_275, 1, 0).unwrap(),
             WalletPath::receive(1, 0, 0).unwrap(),
-            WalletPath::receive(9733, 0, 1).unwrap(),
+            WalletPath::receive(1_364_478_275, 0, 1).unwrap(),
         ] {
             assert_ne!(w.mldsa_seed(&q)[..], ml[..]);
         }

@@ -109,7 +109,7 @@ impl WalletPath {
 }
 
 impl fmt::Display for WalletPath {
-    /// `m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/…/"0"/"0"`: el nivel del esquema queda como `…`
+    /// `m/"QTC-WALLET-v1"/"1364478275"/"0"/"qt-v1"/…/"0"/"0"`: el nivel del esquema queda como `…`
     /// porque una dirección usa tres esquemas.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -131,14 +131,14 @@ mod tests {
 
     #[test]
     fn texto_de_la_ruta() {
-        let p = WalletPath::new(9733, 2, 1, 17).unwrap();
+        let p = WalletPath::new(1_364_478_275, 2, 1, 17).unwrap();
         assert_eq!(
             p.to_string(),
-            "m/\"QTC-WALLET-v1\"/\"9733\"/\"2\"/\"qt-v1\"/…/\"1\"/\"17\""
+            "m/\"QTC-WALLET-v1\"/\"1364478275\"/\"2\"/\"qt-v1\"/…/\"1\"/\"17\""
         );
         assert_eq!(
             p.display_for("ML-DSA-87"),
-            "m/\"QTC-WALLET-v1\"/\"9733\"/\"2\"/\"qt-v1\"/\"ML-DSA-87\"/\"1\"/\"17\""
+            "m/\"QTC-WALLET-v1\"/\"1364478275\"/\"2\"/\"qt-v1\"/\"ML-DSA-87\"/\"1\"/\"17\""
         );
     }
 
@@ -171,7 +171,7 @@ mod tests {
         for (c, a, ch, i) in [
             (0, 0, 0, 0),
             (1, 10, 1, 100),
-            (9733, 7, 0, 1000),
+            (1_364_478_275, 7, 0, 1000),
             (MAX_LEVEL, MAX_LEVEL, 1, MAX_LEVEL),
         ] {
             let l = WalletPath::new(c, a, ch, i).unwrap().labels("ML-DSA-87");

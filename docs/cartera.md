@@ -15,7 +15,7 @@ Key(N)            = N[32:64]
 ```
 
 - Las etiquetas son cadenas de bytes. Un entero va en **decimal ASCII**, sin ceros a la
-  izquierda (`0` → `"0"`, `9733` → `"9733"`).
+  izquierda (`0` → `"0"`, `1364478275` → `"1364478275"`).
 - El valor de entrada de un insumo es `Key(N)[0:largo]` del nodo de su ruta.
 - Todo es endurecido: **no hay derivación pública ni xpub**.
 
@@ -31,7 +31,7 @@ m / "QTC-WALLET-v1" / moneda / cuenta / "qt-v1" / <esquema> / cambio / índice /
 | Nivel | Valor | Notas |
 |---|---|---|
 | aplicación | `"QTC-WALLET-v1"` | etiqueta registrada (`docs/consensus-rules.md`) |
-| moneda | `"9733"` en mainnet (QTIC), `"1"` en testnet y regtest | SLIP-0044, `ChainParams::bip44_coin_type`; registro pedido (#15) |
+| moneda | `"1364478275"` en mainnet (`"QTIC"` en ASCII, 0x51544943), `"1"` en testnet y regtest | SLIP-0044, `ChainParams::bip44_coin_type`; registro pedido (#15). Antes era 9733, que pidió otra moneda (satoshilabs/slips#2142) |
 | cuenta | `"0"`, `"1"`, … hasta 2³¹ − 1 | cuentas separadas de la misma frase |
 | tipo de dirección | `"qt-v1"` | las direcciones del génesis; un tipo futuro (QIP) usa otra etiqueta |
 | esquema | ver tabla | nivel propio, como exige SLIP-0027 |
@@ -49,13 +49,13 @@ dirección (así una cuenta se puede entregar como un solo nodo) y encima de cam
 solo enumeran llaves. Ejemplo, primera dirección de recepción de mainnet:
 
 ```text
-m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"ML-DSA-87"/"0"/"0"/"seed"
-m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"SLH-DSA-SHA2-256s"/"0"/"0"/"SK.seed"   (y "SK.prf", "PK.seed")
-m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/"BIP-340"/"0"/"0"/"sk"/"0"
+m/"QTC-WALLET-v1"/"1364478275"/"0"/"qt-v1"/"ML-DSA-87"/"0"/"0"/"seed"
+m/"QTC-WALLET-v1"/"1364478275"/"0"/"qt-v1"/"SLH-DSA-SHA2-256s"/"0"/"0"/"SK.seed"   (y "SK.prf", "PK.seed")
+m/"QTC-WALLET-v1"/"1364478275"/"0"/"qt-v1"/"BIP-340"/"0"/"0"/"sk"/"0"
 ```
 
 `quantic-cli address` muestra la ruta en stderr con el nivel del esquema como `…`:
-`m/"QTC-WALLET-v1"/"9733"/"0"/"qt-v1"/…/"0"/"0"`.
+`m/"QTC-WALLET-v1"/"1364478275"/"0"/"qt-v1"/…/"0"/"0"`.
 
 ### Extensión de Quantic: Schnorr BIP-340
 
