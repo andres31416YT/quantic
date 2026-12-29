@@ -645,7 +645,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado
   - `testnet.md` avisa de que la testnet corre sin auditoría externa y puede reiniciarse si aparece
     un fallo grave, y su política de reinicio incluye ese caso.
   - Cambian `testnet.md`, `despliegue.md`, `ceremonia-genesis.md`, la hoja de ruta de
-    `especificacion-repositorio.md` y el README. La imagen `docs/img/hoja-de-ruta.png` todavía
+    `especificacion-repositorio.md`, el README y `l2/espera-tras-reemplazo.md` (un cambio en la
+    regla de la doble firma de la L2 va a testnet con revisión propia y autorización, y a mainnet
+    con la auditoría externa). La imagen `docs/img/hoja-de-ruta.png` todavía
     muestra la puerta antigua: no tiene fuente en el repositorio, y una nota lo aclara.
   - Esto no autoriza a lanzar la testnet.
 - **Cartera: el número de moneda de mainnet pasa de 9733 a 1364478275** (`"QTIC"` en ASCII,

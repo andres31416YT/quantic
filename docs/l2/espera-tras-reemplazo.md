@@ -125,8 +125,10 @@ Resultados y scripts: fuera del repositorio público, con el resto de las medici
 2. **Si en testnet la espera resulta frecuente**, programar la opción 1 en regtest,
    en un PR propio. Que lleve la regla nueva del miembro, la línea nueva de `firmados.reg`, una
    prueba de mutación de la doble firma y pruebas con una reorganización que cambie la versión
-   del `n`. Para testnet hay que decidirlo aparte y pasarlo por la auditoría, porque toca la
-   regla de la doble firma.
+   del `n`. Para testnet hay que decidirlo aparte, con una revisión propia de ese cambio y la
+   autorización explícita del responsable, porque toca la regla de la doble firma. Antes de usarlo
+   en mainnet tiene que pasar por la auditoría externa
+   ([ADR 0010](../adr/0010-auditoria-puerta-mainnet.md)).
 3. **La opción 2** queda como complemento para cuando el nodo acepte paquetes. Evita reemplazos,
    pero no cubre el caso del límite de ancestros.
 4. **La opción 3 queda descartada.**
